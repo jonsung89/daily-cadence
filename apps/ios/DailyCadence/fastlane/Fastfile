@@ -28,12 +28,28 @@ platform :ios do
     # 3. Build the IPA. Uses Xcode's automatic-signing setup
     #    (the same signing you've been using via Organizer), so
     #    no provisioning-profile juggling needed.
+    #
+    #    The export step authenticates with the same ASC API key
+    #    and lets Apple manage the distribution certificate
+    #    (cloud signing, like Organizer's "Upload" flow). Without
+    #    this, export needs an Apple Distribution cert + private
+    #    key in the local keychain — which is how the 2026-07-16
+    #    release broke: the cert had vanished from the keychain
+    #    and export died with "No signing certificate found".
+    #
+    #    ("app-store" is xcodebuild-deprecated in favor of
+    #    "app-store-connect", but gym 2.233 only accepts the old
+    #    name — swap after a fastlane update.)
     build_app(
       scheme: "DailyCadence",
       export_method: "app-store",
       output_directory: "build",
       output_name: "DailyCadence.ipa",
-      clean: true
+      clean: true,
+      export_xcargs: "-allowProvisioningUpdates " \
+        "-authenticationKeyPath #{ENV.fetch('ASC_KEY_PATH')} " \
+        "-authenticationKeyID #{ENV.fetch('ASC_KEY_ID')} " \
+        "-authenticationKeyIssuerID #{ENV.fetch('ASC_ISSUER_ID')}"
     )
 
     # 4. Upload to TestFlight. `skip_waiting_for_build_processing`
@@ -63,7 +79,11 @@ platform :ios do
       export_method: "app-store",
       output_directory: "build",
       output_name: "DailyCadence.ipa",
-      clean: true
+      clean: true,
+      export_xcargs: "-allowProvisioningUpdates " \
+        "-authenticationKeyPath #{ENV.fetch('ASC_KEY_PATH')} " \
+        "-authenticationKeyID #{ENV.fetch('ASC_KEY_ID')} " \
+        "-authenticationKeyIssuerID #{ENV.fetch('ASC_ISSUER_ID')}"
     )
   end
 end
