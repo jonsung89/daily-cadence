@@ -1,16 +1,16 @@
 import SwiftUI
-import UserNotifications
 
-/// Reminders page — pre-permission for push notifications. Apple's
-/// recommendation is to explain *why* before the system prompt fires;
+/// Reminders page — pre-permission for OS notifications. Apple's
+/// recommendation is to explain *why* before the system prompt fires:
 /// the system prompt only fires once per install, and a denied prompt
 /// requires the user to flip the switch in Settings.app to recover.
-/// So we explain first, then call `requestAuthorization`.
 ///
-/// The actual reminder *scheduling* (and copy/cadence) lands later —
-/// it needs an APNs backend (Edge Function or Next.js) to fire from.
-/// Getting permission now opens the gate so the feature can ship
-/// without re-prompting.
+/// Reminders v1, Chunk 5 — copy updated to reflect what reminders
+/// actually do in v1 (user-set reminders only — no "haven't logged
+/// in" prompts; those need a server-side scheduler that ships in
+/// v1.1). Routed through `LocalReminderScheduler.requestPermissionIfNeeded()`
+/// so the path is shared with the in-editor lazy prompt and stays
+/// idempotent across re-presentations.
 struct OnboardingRemindersPage: View {
     let pageIndex: Int
     let pageCount: Int
@@ -23,7 +23,7 @@ struct OnboardingRemindersPage: View {
             pageIndex: pageIndex,
             pageCount: pageCount,
             title: "Stay on track",
-            body: "DailyCadence can send a gentle reminder when you haven't logged in a while. No spam, no marketing. Just your own cadence.",
+            body: "We'll only ping you about reminders you set. No spam, no marketing — just the moments you've asked us to remember.",
             primaryLabel: inFlight ? "Asking…" : "Enable reminders",
             secondaryLabel: "Maybe later",
             isPrimaryEnabled: !inFlight,
@@ -43,11 +43,10 @@ struct OnboardingRemindersPage: View {
         inFlight = true
         defer { inFlight = false }
         // We don't branch on granted/denied — both outcomes advance to
-        // the next page. iOS-side state lives in the system, and we'll
-        // surface re-enable prompts in the eventual Reminders settings
-        // UI rather than here.
-        _ = try? await UNUserNotificationCenter.current()
-            .requestAuthorization(options: [.alert, .sound, .badge])
+        // the next page. The system surfaces the prompt itself; if the
+        // user denies, the Settings → Notifications row in v1 reflects
+        // that state so they can recover later.
+        _ = await LocalReminderScheduler.shared.requestPermissionIfNeeded()
         onDone()
     }
 }

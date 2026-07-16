@@ -42,6 +42,44 @@ struct MockNote: Identifiable, Hashable {
     /// > be expressed as a single `TextStyle`.
     let titleStyle: TextStyle?
 
+    /// Minutes-before-`occurredAt` that the OS notification center should
+    /// fire. Empty = the note is not a reminder. Mirrors the
+    /// `notes.notification_offsets int[]` column. The reminder editor
+    /// lets the user toggle these chips; the time-horizon cascade in
+    /// `ReminderOffsetCascade` seeds reasonable defaults.
+    let notificationOffsets: [Int]
+
+    /// Recurrence rule for repeating reminders. `nil` = doesn't repeat
+    /// (also implicitly true when this note isn't a reminder at all).
+    /// Mirrors the `notes.repeat_rule jsonb` column. Next-occurrence
+    /// spawning lands in Chunk 6.
+    let repeatRule: RepeatRule?
+
+    /// Free-form tags applied to this note. Mirrors the `notes.tags
+    /// text[]` column. Stored in canonical form (lowercased,
+    /// hyphen-separated) — `Tag.normalize` is the gatekeeper at every
+    /// input site. Schema enforces `cardinality(tags) <= 8` via CHECK.
+    /// Searching `#dental` two years from now should surface every
+    /// note tagged `dental`, regardless of type.
+    let tags: [String]
+
+    /// When the user marked this reminder done. `nil` = still active
+    /// (or the note isn't a reminder). Read-only on the iOS side —
+    /// dedicated `NotesRepository.markCompleted` PATCH sets it; the
+    /// general UPDATE path leaves it untouched.
+    let completedAt: Date?
+
+    /// When the user marked this reminder as "didn't happen as
+    /// planned." Mutually exclusive with `completedAt` in practice
+    /// (the long-press menu surfaces them as separate actions).
+    let cancelledAt: Date?
+
+    /// For recurring reminders that spawned a next occurrence, the
+    /// previous occurrence's id. Walking the chain backward gives the
+    /// longitudinal history ("find last dental visit"). `nil` = the
+    /// first occurrence in its chain, or not a recurring reminder.
+    let recurredFromId: UUID?
+
     /// Typed content variants. Mirrors the `kind` field in the design
     /// system's `Timeline.jsx` keepItems (`title` / `body` / `stat` / `list`
     /// / `quote`). In production these will be driven by per-type editor
@@ -105,13 +143,46 @@ struct MockNote: Identifiable, Hashable {
         }
     }
 
+    /// Builds the next occurrence of a recurring reminder per the
+    /// note's `repeatRule`. Returns `nil` for non-reminder notes,
+    /// notes without a `repeatRule`, or notes without an `occurredAt`.
+    ///
+    /// Pure — no I/O. The caller (`TimelineStore.markCompleted`)
+    /// persists the returned note via `NotesRepository.insert`.
+    /// Spec §4.4 — content fields copied verbatim, `occurredAt`
+    /// advanced by the rule, resolution fields cleared, fresh `id`,
+    /// `recurredFromId` set to this note's id.
+    func nextOccurrence(calendar: Calendar = .current) -> MockNote? {
+        guard let rule = repeatRule, let occurredAt else { return nil }
+        return MockNote(
+            id: UUID(),
+            occurredAt: rule.nextOccurrence(after: occurredAt, calendar: calendar),
+            type: type,
+            content: content,
+            background: background,
+            titleStyle: titleStyle,
+            notificationOffsets: notificationOffsets,
+            repeatRule: repeatRule,
+            tags: tags,
+            completedAt: nil,
+            cancelledAt: nil,
+            recurredFromId: id
+        )
+    }
+
     init(
         id: UUID = UUID(),
         occurredAt: Date?,
         type: NoteType,
         content: Content,
         background: Background? = nil,
-        titleStyle: TextStyle? = nil
+        titleStyle: TextStyle? = nil,
+        notificationOffsets: [Int] = [],
+        repeatRule: RepeatRule? = nil,
+        tags: [String] = [],
+        completedAt: Date? = nil,
+        cancelledAt: Date? = nil,
+        recurredFromId: UUID? = nil
     ) {
         self.id = id
         self.occurredAt = occurredAt
@@ -121,6 +192,12 @@ struct MockNote: Identifiable, Hashable {
         // Collapse "TextStyle with no overrides" to nil so empty styling
         // doesn't leak into persistence later.
         self.titleStyle = (titleStyle?.isEmpty ?? true) ? nil : titleStyle
+        self.notificationOffsets = notificationOffsets
+        self.repeatRule = repeatRule
+        self.tags = tags
+        self.completedAt = completedAt
+        self.cancelledAt = cancelledAt
+        self.recurredFromId = recurredFromId
     }
 
     /// Display string for the timeline rail's left column. Locale-aware

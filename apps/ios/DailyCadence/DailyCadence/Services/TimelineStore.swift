@@ -155,6 +155,9 @@ final class TimelineStore {
             queue: .main
         ) { [weak self] _ in
             self?.refreshCurrentDay()
+            // Reminders v1 — midnight rollover may shift the time-horizon
+            // bucket for an upcoming reminder; refresh the OS pending set.
+            Task { await LocalReminderScheduler.shared.refreshAll() }
         }
     }
 
@@ -252,6 +255,21 @@ final class TimelineStore {
     }
 
     // MARK: - Multi-day reads (paged timeline)
+
+    /// Searches the in-memory loaded-day cache for a note by id.
+    /// Returns `nil` if the note isn't currently loaded — prefetch
+    /// covers the selected day ± ~7 days, so notes scheduled further
+    /// out won't be found. Used by `RootView`'s notification-tap
+    /// router to find the day to switch to. Future v1.x: fall back
+    /// to a server fetch when the note isn't in cache.
+    func findLoadedNote(by noteId: UUID) -> MockNote? {
+        for (_, dayNotes) in notesByDay {
+            if let match = dayNotes.first(where: { $0.id == noteId }) {
+                return match
+            }
+        }
+        return nil
+    }
 
     /// Phase F.1.2.pageflip — read accessor for any day's notes,
     /// reading from the `notesByDay` cache. Returns `[]` for days
@@ -557,6 +575,10 @@ final class TimelineStore {
         // `mergeFetched` reads it and a leaked entry would pin a
         // phantom note in `notes`.
         defer { pendingInsertIds.remove(note.id) }
+        // Reminders v1 — every successful or failed insert may toggle a
+        // reminder's pending state on the OS. Debounced so a burst of
+        // inserts (bulk-import, future) collapses into one reschedule.
+        defer { Task { await LocalReminderScheduler.shared.scheduleDebouncedRefresh() } }
         do {
             // No UUID swap — `note.id` is the client-supplied id used by
             // both client and server (NoteRowInsert.id = note.id). Same
@@ -597,6 +619,8 @@ final class TimelineStore {
             log.warning("Skipping persist for updated note: auth not ready (in-memory edit only)")
             return
         }
+        // Reminders v1 — every update may toggle a reminder.
+        defer { Task { await LocalReminderScheduler.shared.scheduleDebouncedRefresh() } }
         do {
             try await repository.update(updated, userId: userId)
             lastError = nil
@@ -611,7 +635,158 @@ final class TimelineStore {
         }
     }
 
+    // MARK: - Reminder state mutations (Chunk 6b)
+
+    /// Optimistically marks a reminder note as completed in-memory
+    /// + persists the PATCH server-side. Reversed by
+    /// `clearReminderResolution(noteId:)`. Also drops the note's
+    /// pending OS notifications (a completed reminder shouldn't
+    /// fire). On persist failure, surfaces `lastError` but doesn't
+    /// revert — the user already saw the card flip to completed and
+    /// re-flipping is jarring; they can long-press again to retry.
+    ///
+    /// **Recurrence next-occurrence spawning** (Reminders v1, §4.4) —
+    /// if the just-completed note is recurring (`repeatRule != nil`),
+    /// also spawns the next occurrence as a new row pointing back to
+    /// this one via `recurred_from_id`. The user's annual anniversary
+    /// completed → next year's row exists immediately, ready to fire
+    /// its own notifications when the time comes. This is what makes
+    /// "find last dental visit" work: every occurrence is its own
+    /// row with its own attached photos / notes / tags, chained
+    /// backward through history via the audit field.
+    func markCompleted(noteId: UUID) {
+        guard let index = notes.firstIndex(where: { $0.id == noteId }) else { return }
+        let original = notes[index]
+        notes[index] = applyResolution(.completed, to: original)
+        notesByDay[selectedDate] = notes
+        log.info("Marked completed locally: id=\(noteId)")
+        Task { await LocalReminderScheduler.shared.cancel(noteId: noteId) }
+        Task { await self.persistMarkCompleted(noteId: noteId) }
+        if original.repeatRule != nil {
+            Task { await self.spawnNextOccurrence(from: original) }
+        }
+    }
+
+    /// Optimistically marks a reminder note as cancelled in-memory
+    /// + persists. Mirrors `markCompleted`. Same drop-pending-fires
+    /// behavior since a cancelled reminder shouldn't fire either.
+    func markCancelled(noteId: UUID) {
+        guard let index = notes.firstIndex(where: { $0.id == noteId }) else { return }
+        notes[index] = applyResolution(.cancelled, to: notes[index])
+        notesByDay[selectedDate] = notes
+        log.info("Marked cancelled locally: id=\(noteId)")
+        Task { await LocalReminderScheduler.shared.cancel(noteId: noteId) }
+        Task { await self.persistMarkCancelled(noteId: noteId) }
+    }
+
+    /// Clears completion / cancellation. Card returns to scheduled
+    /// or overdue depending on `occurredAt`. Triggers a scheduler
+    /// refresh so any future-dated reminder re-registers its
+    /// pending OS notifications.
+    func clearReminderResolution(noteId: UUID) {
+        guard let index = notes.firstIndex(where: { $0.id == noteId }) else { return }
+        notes[index] = applyResolution(nil, to: notes[index])
+        notesByDay[selectedDate] = notes
+        log.info("Cleared reminder resolution locally: id=\(noteId)")
+        Task { await LocalReminderScheduler.shared.scheduleDebouncedRefresh() }
+        Task { await self.persistClearReminderResolution(noteId: noteId) }
+    }
+
+    /// In-memory mutation helper — rebuilds a `MockNote` with the
+    /// resolution fields set to the requested state. Mutex semantics
+    /// (completed and cancelled can't both be non-nil).
+    private enum Resolution { case completed, cancelled }
+    private func applyResolution(_ resolution: Resolution?, to note: MockNote) -> MockNote {
+        let completedAt: Date? = (resolution == .completed) ? .now : nil
+        let cancelledAt: Date? = (resolution == .cancelled) ? .now : nil
+        return MockNote(
+            id: note.id,
+            occurredAt: note.occurredAt,
+            type: note.type,
+            content: note.content,
+            background: note.background,
+            titleStyle: note.titleStyle,
+            notificationOffsets: note.notificationOffsets,
+            repeatRule: note.repeatRule,
+            tags: note.tags,
+            completedAt: completedAt,
+            cancelledAt: cancelledAt,
+            recurredFromId: note.recurredFromId
+        )
+    }
+
+    private func persistMarkCompleted(noteId: UUID) async {
+        do {
+            try await repository.markCompleted(noteId: noteId)
+            lastError = nil
+        } catch {
+            lastError = error.localizedDescription
+            log.error("markCompleted persist failed: \(error.localizedDescription)")
+        }
+    }
+
+    private func persistMarkCancelled(noteId: UUID) async {
+        do {
+            try await repository.markCancelled(noteId: noteId)
+            lastError = nil
+        } catch {
+            lastError = error.localizedDescription
+            log.error("markCancelled persist failed: \(error.localizedDescription)")
+        }
+    }
+
+    private func persistClearReminderResolution(noteId: UUID) async {
+        do {
+            try await repository.clearReminderResolution(noteId: noteId)
+            lastError = nil
+        } catch {
+            lastError = error.localizedDescription
+            log.error("clearReminderResolution persist failed: \(error.localizedDescription)")
+        }
+    }
+
+    /// Persists the next occurrence of a recurring reminder.
+    ///
+    /// Bypasses `add(_:)` because that path appends to the currently-
+    /// displayed day's `notes` array, and a next-year occurrence
+    /// shouldn't briefly flicker into today's timeline. Instead we
+    /// insert directly via the repository, then invalidate the
+    /// destination day's cache so a future navigation refetches and
+    /// surfaces it cleanly. The scheduler refresh ensures the new
+    /// note's offsets register with the OS notification center.
+    ///
+    /// On error, surfaces `lastError` but doesn't surface UI feedback
+    /// — the worst case is a recurring note that didn't spawn its
+    /// next occurrence and the user manually creates one next time.
+    /// A v1.x midnight sweep will pick up un-spawned recurrences.
+    private func spawnNextOccurrence(from original: MockNote) async {
+        guard let next = original.nextOccurrence() else { return }
+        guard let userId = AuthStore.shared.currentUserId else {
+            log.warning("Skipping spawn: auth not ready")
+            return
+        }
+        do {
+            _ = try await repository.insert(next, userId: userId)
+            // Invalidate the day where the new occurrence lives so
+            // navigating there refetches and surfaces it.
+            if let nextDay = next.occurredAt.map({ Calendar.current.startOfDay(for: $0) }) {
+                notesByDay.removeValue(forKey: nextDay)
+            }
+            await LocalReminderScheduler.shared.scheduleDebouncedRefresh()
+            log.info("Spawned next occurrence: original=\(original.id) → next=\(next.id) at \(String(describing: next.occurredAt))")
+        } catch {
+            lastError = error.localizedDescription
+            log.error("spawnNextOccurrence failed: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: -
+
     private func persistDelete(_ noteId: UUID) async {
+        // Reminders v1 — drop any pending OS notifications for this note
+        // up front (cheaper + more correct than waiting for refreshAll
+        // to re-evaluate; the row is gone server-side now).
+        Task { await LocalReminderScheduler.shared.cancel(noteId: noteId) }
         do {
             try await repository.delete(id: noteId)
             lastError = nil

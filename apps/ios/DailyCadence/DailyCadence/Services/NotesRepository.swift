@@ -169,6 +169,101 @@ final class NotesRepository {
         log.info("Soft-deleted note id=\(id)")
     }
 
+    /// Marks a reminder note as completed by PATCHing only
+    /// `completed_at`. Also clears `cancelled_at` so the two
+    /// resolution states stay mutually exclusive (user can't be both
+    /// done and cancelled).
+    ///
+    /// Dedicated PATCH (vs. routing through `update()`) because the
+    /// general edit flow doesn't carry resolution state in
+    /// `NoteRowInsert` — including it there would cause every editor
+    /// save to clear completed_at unintentionally.
+    func markCompleted(noteId: UUID) async throws {
+        struct CompletedPatch: Encodable {
+            let completed_at: Date
+            let cancelled_at: Date?
+        }
+        try await AppSupabase.client
+            .from("notes")
+            .update(CompletedPatch(completed_at: .now, cancelled_at: nil))
+            .eq("id", value: noteId)
+            .execute()
+        log.info("Marked completed: id=\(noteId)")
+    }
+
+    /// Marks a reminder note as cancelled. Mirrors `markCompleted`'s
+    /// mutex behavior — clears `completed_at` so the two resolution
+    /// states can't coexist.
+    func markCancelled(noteId: UUID) async throws {
+        struct CancelledPatch: Encodable {
+            let cancelled_at: Date
+            let completed_at: Date?
+        }
+        try await AppSupabase.client
+            .from("notes")
+            .update(CancelledPatch(cancelled_at: .now, completed_at: nil))
+            .eq("id", value: noteId)
+            .execute()
+        log.info("Marked cancelled: id=\(noteId)")
+    }
+
+    /// Clears both resolution timestamps — used when the user
+    /// "un-marks" a completed or cancelled reminder via long-press
+    /// → Restore. Goes from a resolved state back to scheduled /
+    /// overdue depending on `occurred_at`.
+    func clearReminderResolution(noteId: UUID) async throws {
+        struct UnsetPatch: Encodable {
+            let completed_at: Date?
+            let cancelled_at: Date?
+        }
+        try await AppSupabase.client
+            .from("notes")
+            .update(UnsetPatch(completed_at: nil, cancelled_at: nil))
+            .eq("id", value: noteId)
+            .execute()
+        log.info("Cleared resolution: id=\(noteId)")
+    }
+
+    /// Reminder candidates for `LocalReminderScheduler.refreshAll()` —
+    /// upcoming, non-deleted/completed/cancelled notes for `userId`. The
+    /// partial index `notes_notification_due_idx` (added in the reminders
+    /// migration) covers this query when its WHERE-clause matches.
+    ///
+    /// `notification_offsets` non-empty is filtered client-side rather
+    /// than server-side, sidestepping a dependency on the
+    /// `not.is.null` PostgREST filter shape; the row limit caps the
+    /// over-fetch waste at a few KB. The scheduler's ~32-pending cap
+    /// further trims fires by date in `computeRequests`.
+    func fetchUpcomingReminders(userId: UUID, limit: Int = 64) async throws -> [ReminderCandidate] {
+        struct ReminderRow: Decodable {
+            let id: UUID
+            let title: String?
+            let occurred_at: Date
+            let notification_offsets: [Int]?
+        }
+        let rows: [ReminderRow] = try await AppSupabase.client
+            .from("notes")
+            .select("id, title, occurred_at, notification_offsets")
+            .eq("user_id", value: userId)
+            .gt("occurred_at", value: Date.now)
+            .is("deleted_at", value: nil)
+            .is("completed_at", value: nil)
+            .is("cancelled_at", value: nil)
+            .order("occurred_at", ascending: true)
+            .limit(limit)
+            .execute()
+            .value
+        return rows.compactMap { row in
+            guard let offsets = row.notification_offsets, !offsets.isEmpty else { return nil }
+            return ReminderCandidate(
+                noteId: row.id,
+                title: row.title ?? "",
+                occurredAt: row.occurred_at,
+                notificationOffsets: offsets
+            )
+        }
+    }
+
     // MARK: - note_types cache
 
     private func ensureNoteTypesLoaded() async throws {
@@ -241,7 +336,13 @@ final class NotesRepository {
             occurred_at: note.occurredAt,
             title_style: note.titleStyle.flatMap(TitleStyleDTO.init(from:)),
             background_id: backgroundId,
-            position: nil
+            position: nil,
+            // Empty array → null so the partial reminder index drops the
+            // row (a non-reminder note shouldn't be in the firing query).
+            notification_offsets: note.notificationOffsets.isEmpty ? nil : note.notificationOffsets,
+            repeat_rule: note.repeatRule,
+            tags: note.tags,
+            recurred_from_id: note.recurredFromId
         )
     }
 
@@ -539,7 +640,13 @@ final class NotesRepository {
             type: type,
             content: content,
             background: background,
-            titleStyle: row.title_style?.toTextStyle()
+            titleStyle: row.title_style?.toTextStyle(),
+            notificationOffsets: row.notification_offsets ?? [],
+            repeatRule: row.repeat_rule,
+            tags: row.tags ?? [],
+            completedAt: row.completed_at,
+            cancelledAt: row.cancelled_at,
+            recurredFromId: row.recurred_from_id
         )
     }
 }
@@ -575,6 +682,10 @@ private struct NoteRow: Decodable {
     let completed_at: Date?
     let cancelled_at: Date?
     let deleted_at: Date?
+    let notification_offsets: [Int]?
+    let repeat_rule: RepeatRule?
+    let tags: [String]?
+    let recurred_from_id: UUID?
     let position: Double?
     let created_at: Date
     let updated_at: Date
@@ -627,6 +738,17 @@ private struct NoteRowInsert: Encodable {
     let title_style: TitleStyleDTO?
     let background_id: UUID?
     let position: Double?
+    let notification_offsets: [Int]?
+    let repeat_rule: RepeatRule?
+    /// Always emitted (never nil). Schema's `tags text[] not null
+    /// default '{}'` rejects null, so we send an explicit empty array
+    /// for non-tagged notes rather than letting the column default
+    /// kick in — predictable client behaviour either way.
+    let tags: [String]
+    /// Set on next-occurrence spawns (`MockNote.nextOccurrence`); nil
+    /// for user-authored notes. The DB column is nullable; omitting it
+    /// for non-recurrence inserts keeps the chain field clean.
+    let recurred_from_id: UUID?
 }
 
 /// `body jsonb` shape: array of typed blocks. `kind` discriminator follows

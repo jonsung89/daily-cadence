@@ -188,11 +188,33 @@ struct RootView: View {
                         }
                     }
                 }
+                // Reminders v1 — sync OS pending notifications now that
+                // auth + the timeline data are warm. Idempotent; safe to
+                // re-run on auth re-emits and day-switches (the scheduler
+                // is an actor, calls serialize).
+                await LocalReminderScheduler.shared.refreshAll()
             }
             .onChange(of: scenePhase) { _, newPhase in
                 if newPhase == .active {
                     TimelineStore.shared.refreshCurrentDay()
+                    // Reminders v1 — re-sync OS pending notifications on
+                    // every foreground transition (covers across-suspension
+                    // gaps where the schedule could have drifted from the
+                    // current set of reminder notes).
+                    Task { await LocalReminderScheduler.shared.refreshAll() }
                 }
+            }
+            // Reminders v1 — notification-tap deep-link. When the user
+            // taps a delivered reminder banner, NotificationDelegate
+            // writes the note's id into `NotificationRouter.shared`.
+            // We observe, switch to Today, and select the note's day
+            // so the user lands on the right context. Clearing the
+            // pending id after consumption prevents repeat triggers
+            // across body re-renders.
+            .onChange(of: NotificationRouter.shared.pendingTappedNoteId) { _, newValue in
+                guard let noteId = newValue else { return }
+                routeTappedNotification(noteId: noteId)
+                NotificationRouter.shared.pendingTappedNoteId = nil
             }
             // Keyboard observers drive `keyboardVisible`, which
             // toggles the TabBar visibility in the bottom safeAreaInset.
@@ -253,6 +275,20 @@ struct RootView: View {
             withAnimation(.smooth(duration: 0.5)) {
                 openProgress = 1
             }
+        }
+    }
+
+    /// Navigates to a tapped notification's note. Switches to the
+    /// Today tab + selects the note's day if we can find it in cache.
+    /// If the note isn't loaded (e.g., scheduled outside the prefetch
+    /// window), falls back to "switch to Today tab" — the user lands
+    /// on a known surface and can navigate manually.
+    @MainActor
+    private func routeTappedNotification(noteId: UUID) {
+        selection = .today
+        if let note = TimelineStore.shared.findLoadedNote(by: noteId),
+           let day = note.occurredAt.map({ Calendar.current.startOfDay(for: $0) }) {
+            TimelineStore.shared.selectDate(day)
         }
     }
 

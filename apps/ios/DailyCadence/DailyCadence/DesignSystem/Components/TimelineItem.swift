@@ -32,49 +32,163 @@ enum TimelineLineStyle {
 }
 
 struct TimelineItem<Trailing: View>: View {
-    let time: String
+    /// Source date for the timestamp column. The view formats this
+    /// into a stacked two-line display (digits over AM/PM) so the
+    /// column can be ~36pt wide instead of the prior 56pt single-line.
+    /// Locale-aware — 24-hour locales render only the digits line.
+    /// Pass `nil` for evergreen notes (the column shows a `—` placeholder).
+    let occurredAt: Date?
     let type: NoteType
     let lineStyle: TimelineLineStyle
+    /// Reminders v1 — when non-nil, the rail's pigment dot is replaced
+    /// with a bell glyph whose color reflects the reminder's state
+    /// (type pigment for scheduled, alert red for overdue, warm gray
+    /// for resolved). `nil` for non-reminder rows — the regular
+    /// pigment dot still renders.
+    let reminderState: ReminderState?
     @ViewBuilder let trailing: () -> Trailing
 
     init(
-        time: String,
+        occurredAt: Date?,
         type: NoteType,
         lineStyle: TimelineLineStyle = .full,
+        reminderState: ReminderState? = nil,
         @ViewBuilder trailing: @escaping () -> Trailing
     ) {
-        self.time = time
+        self.occurredAt = occurredAt
         self.type = type
         self.lineStyle = lineStyle
+        self.reminderState = reminderState
         self.trailing = trailing
+    }
+
+    /// Three-line stack: hour (semibold) over minute (regular) over
+    /// period (smaller, dimmer, hidden in 24-hour locales). Hour and
+    /// minute share size so they line up as a typographic block;
+    /// weight carries the hour-emphasis instead of size. `monospacedDigit`
+    /// keeps "08" and "39" exactly the same width.
+    @ViewBuilder
+    private var timeColumn: some View {
+        VStack(alignment: .center, spacing: 0) {
+            if let occurredAt {
+                let parts = Self.formatTime(occurredAt)
+                Text(parts.hour)
+                    .font(.system(size: 16, weight: .heavy))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.DS.ink)
+                Text(parts.minute)
+                    .font(.system(size: 16, weight: .regular))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.DS.ink)
+                if let period = parts.period {
+                    Text(period)
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundStyle(Color.DS.ink.opacity(0.6))
+                        .padding(.top, 1)
+                }
+            } else {
+                Text("\u{2014}")  // em-dash placeholder
+                    .font(.system(size: 16, weight: .regular))
+                    .foregroundStyle(Color.DS.ink.opacity(0.6))
+            }
+        }
+        .lineLimit(1)
+    }
+
+    /// Splits a date into the three parts the stacked column renders.
+    /// Always two-digit hour and minute so every line in the stack
+    /// occupies an identical pixel width — the column reads as a
+    /// digital-clock block rather than a ragged left edge between
+    /// single-digit and double-digit hours.
+    ///
+    /// Locale-aware:
+    ///   - 12-hour locales (en_US, etc.): "06" / "45" / "PM"
+    ///   - 24-hour locales (de_DE, etc.): "18" / "45" + nil period
+    ///
+    /// Static + pure so callers can verify formatting via
+    /// `TimelineItemTests` without instantiating the view.
+    static func formatTime(_ date: Date) -> (hour: String, minute: String, period: String?) {
+        let cal = Calendar.current
+        let comps = cal.dateComponents([.hour, .minute], from: date)
+        let hour24 = comps.hour ?? 0
+        let minute = comps.minute ?? 0
+
+        // `j` template skeleton — Apple's recommended way to ask
+        // "what's the locale's preferred hour format?" Returns "h" /
+        // "ha" for 12-hour, "H" / "HH" for 24-hour.
+        let template = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current) ?? "h"
+        let is12Hour = template.contains("h")
+
+        if is12Hour {
+            let hour12 = (hour24 == 0) ? 12 : (hour24 > 12 ? hour24 - 12 : hour24)
+            let period = hour24 < 12 ? "AM" : "PM"
+            return (
+                String(format: "%02d", hour12),
+                String(format: "%02d", minute),
+                period
+            )
+        } else {
+            return (
+                String(format: "%02d", hour24),
+                String(format: "%02d", minute),
+                nil
+            )
+        }
+    }
+
+    /// Color for the rail's bell glyph (when in reminder mode), keyed
+    /// off lifecycle state. Matches the leading-bar color the card's
+    /// `barColor(for:)` produces so the rail + card read as unified.
+    private func railMarkerColor(for state: ReminderState) -> Color {
+        switch state {
+        case .scheduled: return type.color
+        case .completed, .cancelled: return Color.DS.warmGray
+        }
     }
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            // Time column
-            Text(time)
-                .font(.system(size: 10, design: .monospaced))
-                .foregroundStyle(Color.DS.fg2)
-                // 56pt fits the longest 8-character time ("12:59 PM" /
-                // "10:38 AM") at 10pt monospaced with breathing room.
-                // Prior 44pt was sized for 7-char times ("9:02 AM") and
-                // wrapped 10-something AM/PM times to two lines.
-                .lineLimit(1)
-                .frame(width: 56, alignment: .trailing)
-                .padding(.top, 18)
+            // Three-line stacked time column. Each line is at most 2
+            // characters wide ("12" / "59" / "PM"). Hour + minute
+            // share font size + monospaced digits so the two lines
+            // are exactly the same pixel width and stack as a clean
+            // typographic block; weight does the emphasis work
+            // (semibold hour, regular minute). Centered so the digits
+            // align on a shared vertical axis even when the AM/PM
+            // glyph below is a slightly different rendered width.
+            timeColumn
+                // `.trailing` so the digits hug the rail side of the
+                // column instead of floating in the middle — visually
+                // tightens the time → rail relationship and balances
+                // the whitespace on either side of the time block
+                // against the screen edge. The VStack's own
+                // `.center` alignment is what keeps hour / minute /
+                // period stacked on a shared axis.
+                .frame(width: 32, alignment: .trailing)
+                .padding(.top, 13)
 
-            // Rail column — line + dot centered in a 20pt-wide lane
+            // Rail column — line + dot/bell centered in a 20pt-wide lane
             ZStack(alignment: .top) {
-                // Vertical rail line — drawn first so the dot can cover it
+                // Vertical rail line — drawn first so the marker covers it
                 railLine
-                // Dot with cream ring so the line appears "broken" at the dot
+                // Marker with cream ring so the line appears "broken" at it.
+                // Reminder rows swap the inner pigment circle for a bell
+                // glyph in the same pigment color — same visual footprint,
+                // different shape.
                 ZStack {
                     Circle()
                         .fill(Color.DS.bg1)
                         .frame(width: 20, height: 20)
-                    Circle()
-                        .fill(type.color)
-                        .frame(width: 12, height: 12)
+                    if let state = reminderState {
+                        Image(systemName: "bell.fill")
+                            .font(.system(size: 11, weight: .regular))
+                            .foregroundStyle(railMarkerColor(for: state))
+                            .accessibilityLabel("Reminder")
+                    } else {
+                        Circle()
+                            .fill(type.color)
+                            .frame(width: 12, height: 12)
+                    }
                 }
                 .padding(.top, 14)
             }
@@ -118,27 +232,27 @@ struct TimelineItem<Trailing: View>: View {
 
 #Preview("Three items, light") {
     VStack(spacing: 0) {
-        TimelineItem(time: "7:32 AM", type: .workout, lineStyle: .belowDotOnly) {
+        TimelineItem(occurredAt: MockNotes.todayAt(7, 32), type: .workout, lineStyle: .belowDotOnly) {
             NoteCard(
                 type: .workout,
                 title: "Leg day — felt strong",
                 message: "PR attempt on squats today. 225 × 6."
             )
         }
-        TimelineItem(time: "12:15 PM", type: .meal, lineStyle: .full) {
+        TimelineItem(occurredAt: MockNotes.todayAt(12, 15), type: .meal, lineStyle: .full) {
             NoteCard(
                 type: .meal,
                 title: "Sushi bowl with coworkers"
             )
         }
-        TimelineItem(time: "6:20 PM", type: .activity, lineStyle: .full) {
+        TimelineItem(occurredAt: MockNotes.todayAt(18, 20), type: .activity, lineStyle: .full) {
             NoteCard(
                 type: .activity,
                 title: "4.2 mile walk",
                 message: "Looped around the neighborhood at dusk."
             )
         }
-        TimelineItem(time: "11:02 PM", type: .sleep, lineStyle: .aboveDotOnly) {
+        TimelineItem(occurredAt: MockNotes.todayAt(23, 2), type: .sleep, lineStyle: .aboveDotOnly) {
             NoteCard(
                 type: .sleep,
                 title: "Lights out",
@@ -153,20 +267,20 @@ struct TimelineItem<Trailing: View>: View {
 
 #Preview("Three items, dark") {
     VStack(spacing: 0) {
-        TimelineItem(time: "7:32 AM", type: .workout, lineStyle: .belowDotOnly) {
+        TimelineItem(occurredAt: MockNotes.todayAt(7, 32), type: .workout, lineStyle: .belowDotOnly) {
             NoteCard(
                 type: .workout,
                 title: "Leg day — felt strong",
                 message: "PR attempt on squats today. 225 × 6."
             )
         }
-        TimelineItem(time: "12:15 PM", type: .meal, lineStyle: .full) {
+        TimelineItem(occurredAt: MockNotes.todayAt(12, 15), type: .meal, lineStyle: .full) {
             NoteCard(
                 type: .meal,
                 title: "Sushi bowl with coworkers"
             )
         }
-        TimelineItem(time: "11:02 PM", type: .sleep, lineStyle: .aboveDotOnly) {
+        TimelineItem(occurredAt: MockNotes.todayAt(23, 2), type: .sleep, lineStyle: .aboveDotOnly) {
             NoteCard(
                 type: .sleep,
                 title: "Lights out",

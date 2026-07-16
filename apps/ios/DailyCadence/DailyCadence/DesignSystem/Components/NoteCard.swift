@@ -65,6 +65,33 @@ struct NoteCard: View {
     /// card falls back to its own `.fullScreenCover`.
     let mediaTapHandler: MediaTapHandler?
 
+    /// Reminders v1, Chunk 6 (UI-pull-forward) — the note's `occurredAt`
+    /// as a `Date`. Drives the schedule pill in `ReminderHeaderRow` when
+    /// the card is reminder-shaped. Distinct from `time` (already-formatted
+    /// String) so the row can format relative to *now* rather than
+    /// reusing whatever string the timeline rail already produced.
+    let occurredAt: Date?
+
+    /// Minutes-before-`occurredAt` that the OS will fire alerts. Empty =
+    /// not a reminder; the card renders with the regular `TypeBadge` and
+    /// no leading pigment bar.
+    let notificationOffsets: [Int]
+
+    /// Recurrence rule. Drives the small repeat icon at the end of the
+    /// reminder row.
+    let repeatRule: RepeatRule?
+
+    /// `notes.completed_at` projected through. Drives the
+    /// `ReminderState` resolution that paints the card's leading-bar
+    /// color + the row label. Read-only on the iOS side — dedicated
+    /// repository PATCH sets it.
+    let completedAt: Date?
+
+    /// `notes.cancelled_at` projected through. Same role as
+    /// `completedAt` for the cancelled state (gray bar + "Cancelled"
+    /// row label + 60% card opacity).
+    let cancelledAt: Date?
+
     /// Maximum rendered height for any timeline card. Tall portrait media
     /// or long messages are clipped to this. Slightly higher than `KeepCard`
     /// since the timeline is single-column and cards can afford more height.
@@ -92,7 +119,12 @@ struct NoteCard: View {
         onRequestDelete: ((UUID) -> Void)? = nil,
         onTap: (() -> Void)? = nil,
         mediaTapHandler: MediaTapHandler? = nil,
-        onRequestEditMediaDetails: ((UUID) -> Void)? = nil
+        onRequestEditMediaDetails: ((UUID) -> Void)? = nil,
+        occurredAt: Date? = nil,
+        notificationOffsets: [Int] = [],
+        repeatRule: RepeatRule? = nil,
+        completedAt: Date? = nil,
+        cancelledAt: Date? = nil
     ) {
         self.type = type
         self.title = title
@@ -106,6 +138,35 @@ struct NoteCard: View {
         self.onTap = onTap
         self.mediaTapHandler = mediaTapHandler
         self.onRequestEditMediaDetails = onRequestEditMediaDetails
+        self.occurredAt = occurredAt
+        self.notificationOffsets = notificationOffsets
+        self.repeatRule = repeatRule
+        self.completedAt = completedAt
+        self.cancelledAt = cancelledAt
+    }
+
+    /// Lifecycle state for reminder-shaped notes. Computed once in the
+    /// body via this view-helper so each render uses a fresh `now` for
+    /// scheduled→overdue transitions across midnight.
+    private var reminderState: ReminderState? {
+        ReminderState.resolve(
+            occurredAt: occurredAt,
+            notificationOffsets: notificationOffsets,
+            completedAt: completedAt,
+            cancelledAt: cancelledAt
+        )
+    }
+
+    /// Color of the leading 3pt bar. State-driven so a single token
+    /// swap covers scheduled / completed / cancelled styling without
+    /// restructuring the layout. Past unresolved reminders stay in
+    /// type pigment — they read as journal entries with reminder
+    /// lineage, not active alarms.
+    private func barColor(for state: ReminderState) -> Color {
+        switch state {
+        case .scheduled: return type.color
+        case .completed, .cancelled: return Color.DS.warmGray
+        }
     }
 
     /// Reads pin state through `PinStore.shared` inside `body` so the card
@@ -113,6 +174,16 @@ struct NoteCard: View {
     private var isPinned: Bool {
         guard let noteId else { return false }
         return PinStore.shared.isPinned(noteId)
+    }
+
+    /// `true` when the note is a cancelled reminder. Cheap derivation
+    /// since `cancelledAt` is non-nil only on the cancel path; spares
+    /// a full `ReminderState.resolve` call on every body re-render
+    /// (the body reads `reminderState` once anyway, but the opacity
+    /// modifier is at the .body root and would benefit from a stable
+    /// cheap check).
+    private var isCancelled: Bool {
+        cancelledAt != nil && occurredAt != nil && !notificationOffsets.isEmpty
     }
 
     var body: some View {
@@ -144,8 +215,23 @@ struct NoteCard: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .stroke(Color.DS.border1, lineWidth: 1)
         )
+        // Reminders v1 — leading 3pt bar with state-driven color.
+        // Drawn before `clipShape` so the rounded corners trim its
+        // top + bottom cleanly.
+        .overlay(alignment: .leading) {
+            if let state = reminderState {
+                Rectangle()
+                    .fill(barColor(for: state))
+                    .frame(width: 3)
+                    .accessibilityLabel("Reminder")
+            }
+        }
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .dsShadow(.level1)
+        // Cancelled cards read as "didn't happen" — fade them so a
+        // glance down the timeline shows them as muted journal-history
+        // rather than active items competing for attention.
+        .opacity(isCancelled ? 0.6 : 1.0)
         // Phase E.5.15 — pin glyph as status indicator only. Shown
         // exclusively when the note IS pinned (tap to unpin). Pinning
         // an unpinned note happens via `.contextMenu`. Keeps the
@@ -189,6 +275,34 @@ struct NoteCard: View {
                         Label("Edit details", systemImage: "text.bubble")
                     }
                 }
+                // Reminder-state actions — surfaced only for reminder-
+                // shaped cards. Resolved states get a Restore
+                // affordance so the user can undo a misclick;
+                // unresolved states get the Mark done / Cancel pair.
+                // Calls `TimelineStore.shared` directly (same pattern
+                // as the Pin button above) since these are pure local
+                // mutations with no parent-screen coordination needed
+                // (no confirmation dialog, no screen-level state).
+                if let state = reminderState {
+                    if state.isResolved {
+                        Button {
+                            TimelineStore.shared.clearReminderResolution(noteId: noteId)
+                        } label: {
+                            Label(state.restoreLabel, systemImage: "arrow.uturn.backward")
+                        }
+                    } else {
+                        Button {
+                            TimelineStore.shared.markCompleted(noteId: noteId)
+                        } label: {
+                            Label("Mark done", systemImage: "checkmark.circle")
+                        }
+                        Button(role: .destructive) {
+                            TimelineStore.shared.markCancelled(noteId: noteId)
+                        } label: {
+                            Label("Cancel", systemImage: "xmark.circle")
+                        }
+                    }
+                }
                 if let onRequestDelete {
                     Button(role: .destructive) {
                         onRequestDelete(noteId)
@@ -204,7 +318,15 @@ struct NoteCard: View {
 
     private var textScaffold: some View {
         VStack(alignment: .leading, spacing: 6) {
-            TypeBadge(type: type, time: time)
+            if let state = reminderState {
+                ReminderHeaderRow(
+                    state: state,
+                    repeatRule: repeatRule,
+                    size: .compact
+                )
+            } else {
+                TypeBadge(type: type, time: time)
+            }
             Text(title)
                 .font(titleStyle.resolvedFont(defaultFontId: "inter", size: 16, weight: .semibold))
                 .foregroundStyle(titleStyle.resolvedColor(default: Color.DS.ink))

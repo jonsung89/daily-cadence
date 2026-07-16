@@ -24,6 +24,7 @@ Catching a doc/code drift later is much harder than keeping them in step.
 - [Today screen](#today-screen)
 - [Note editor (text)](#note-editor-text)
 - [Note editor (media)](#note-editor-media)
+- [Reminders](#reminders)
 - [Photo crop tool](#photo-crop-tool)
 - [Media viewer](#media-viewer)
 - [Settings](#settings)
@@ -452,6 +453,108 @@ Shown automatically when the user picks a video longer than `MediaImporter.video
 ### No draft store for media
 
 - Media notes don't use `NoteDraftStore`. The asset itself is the substance — forcing a re-pick on accidental dismiss is less disruptive than re-typing a long text body.
+
+---
+
+## Reminders
+
+A reminder in DailyCadence is **a regular note with a future `occurred_at` and one or more notification offsets**. There's no separate reminder entity — reminders compose with the rest of the note model (type, body, media, tags, backgrounds) and surface in search the same way as journal entries. The longitudinal-memory promise: searching `#dental` two years from now returns last visit's notes alongside next month's reminder, no special-case query.
+
+### FAB → Reminder
+
+The Today screen's FAB Menu has a third action below Note and Photo / Video: **Reminder** (bell icon). Tapping it opens the note editor pre-configured for time-anchored use:
+
+- Note type defaults to `appointment` (broad shape covering medical visits, vehicle service, deadlines, follow-ups). The user can switch via the type chip; `milestone` is one tap away for birthdays / anniversaries.
+- `occurred_at` defaults to **tomorrow at 9:00 AM**.
+- Notification offsets prefilled via the time-horizon cascade (below).
+- The schedule slot is expanded and focused.
+- The tag input is prominent and ready, with no pre-filled tag.
+
+Nav title reads "New reminder" instead of "New note" so the entry path is unambiguous. If the user clears the schedule and offsets while editing, the note saves as a regular note (no `occurred_at`, no offsets) — same editor, soft fall-through.
+
+### Editor slots
+
+Reminder-specific slots appear in the editor below the existing date+time row, gated on `occurred_at` being in the future:
+
+- **Notification offsets row** — multi-select chip row. Presets: `1 month before`, `1 week before`, `1 day before`, `1 hour before`, `15 min before`, `at time`. The bell icon at the row's leading edge marks it as a reminder slot.
+- **Repeat chip** — opens `RepeatPickerSheet` (`.medium` detent). Cadences: `Doesn't repeat`, `Daily`, `Weekly`, `Monthly`, `Yearly`. (`Every N days` custom-interval picker is v1.x — the model decodes it already.)
+- **Tag input** — always present, not reminder-specific. See Tags subsection below.
+
+Location field deferred to v2 alongside geofencing.
+
+### Time-horizon cascade
+
+When the user sets or changes the schedule, the offset chips auto-suggest a cascade scaled to how far away the event is:
+
+| event is …       | suggested offsets                                    |
+|------------------|------------------------------------------------------|
+| < 24 hours       | `1 hour before` + `at time`                          |
+| 1–7 days         | `1 day before` + `1 hour before`                     |
+| 7–30 days        | `1 week before` + `1 day before` + `1 hour before`   |
+| > 30 days        | `1 month before` + `1 week before` + `1 day before`  |
+
+Once the user manually toggles any chip on this reminder, the cascade stops re-suggesting (sticky intent — DailyCadence never overrides what the user explicitly set). Deliberate improvement over iOS Reminders' bare "at time" default, which silently fails the most common use case (you get pinged when you should already be there).
+
+### Notifications
+
+Local notifications via `UNUserNotificationCenter` (server-push deferred to v1.1). Lazy permission flow — the system prompt fires the moment the user toggles their first notification offset on a note (or earlier, on the onboarding "Stay on track" screen). If denied, the offsets row shows an inline amber warning ("Notifications off — tap to enable in Settings") that deep-links to Settings.app and auto-clears when permission flips. Settings → **Notifications** also surfaces the current authorization state with the same deep-link.
+
+Each (note, offset) pair becomes one `UNNotificationRequest` with stable identifier `"reminder.{noteId}.{offsetMinutes}"`. iOS caps each app at ~64 pending local notifications; DailyCadence prefers the soonest offsets and re-registers on every refresh — app launch (after first sync), `scenePhase == .active`, `significantTimeChange` (midnight rollover), and post-write debounce. Triggers use `UNCalendarNotificationTrigger` with `DateComponents` resolved in the user's local time zone (fires at the wall-clock target; survives suspension and DST).
+
+Notification payloads carry the note's `title`, a state-aware **subtitle** showing how soon the event is from the moment the alert fires (`In 1 hour` / `Tomorrow` / `Now` / etc.), and a `threadIdentifier` per note so multiple cascade alerts for the same reminder collapse into one expandable group in iOS's notification center.
+
+Tap a delivered notification → app routes to the Today tab and selects the note's day. (Routing is best-effort — if the note isn't in the prefetched ±7-day window, we land on Today and the user navigates manually.)
+
+### Tags
+
+Free-form tags (`#dental`, `#dr-park`, `#tax-2026`) attach to any note, not just reminders. Lowercase, hyphens-not-spaces, alphanumeric — typed in any case, stored normalized, displayed title-cased.
+
+The tag input surfaces a suggestion picker (`TagPickerSheet`, `.medium`/`.large` detents) when focused. Suggestions ranked: recently used → user's frequency-ranked history → curated starter set (`dental`, `medical`, `vision`, `car`, `home`, `bills`, `subscription`, `travel`, `work`, `tax`, `gift`, `pets-vet`, `kids`) → a "Create '#typed-string'" row at the bottom. Suggestions are **type-aware** — when the editor's note type is `appointment`, tags previously used on `appointment`-typed notes weight 2× higher than the user's all-time history.
+
+When the user types a title that obviously matches an existing tag (e.g., "Dental cleaning at Dr. Park"), a single non-modal **Suggested: #dental** chip surfaces above the tag input. Tap to add; long-press dismisses for that draft. A small synonym table covers semantic-but-not-substring aliases (`tooth → dental`, `dr → medical`, `glasses → vision`, etc.).
+
+Validation: max 8 tags per note, max 32 chars per tag.
+
+### Recurrence
+
+Recurring reminders are defined by a `repeat_rule` on the note row of the form `{kind: yearly|monthly|weekly|daily|interval_days, interval: N, anchor: due}`.
+
+When the user marks a recurring reminder done via the long-press menu, the device **immediately spawns the next occurrence as a new note row**: every content field copied (title, body, type, background, tags, media), `occurred_at` advanced by the rule, completion / cancellation cleared, and `recurred_from_id` set to the prior row's id. Each occurrence gets its own dated row with its own attached photos / notes. Searching `#dental` in 2027 surfaces both 2026's completed appointment (with that visit's notes) and the upcoming 2027 reminder; the chain walks backward via `recurred_from_id`.
+
+(Spawning is on-completion only in v1. A midnight sweep that auto-spawns next occurrences for recurring reminders the user never explicitly completed is a v1.1 backend addition.)
+
+### Reminder card visual treatment
+
+Reminder-shaped notes (non-empty `notification_offsets` + non-nil `occurred_at`) render distinctly from journal cards in both Timeline and Board:
+
+- **Leading 3pt pigment bar** down the card's left edge (Apple Calendar pattern). State-keyed color: type pigment for active reminders, warm gray for resolved (completed / cancelled).
+- **`ReminderHeaderRow`** replaces the regular `TypeBadge`. On Timeline, just the relative-day pill ("Tomorrow" / "Wed" / "May 15") — the rail's left column already shows the time + a bell glyph in the dot slot, so the row drops both. On Board, the full pill with bell + day + time.
+- **Repeat icon** (small `repeat` SF Symbol) trails the schedule pill when `repeat_rule` is set.
+- **Cancelled cards** render at 60% opacity to fade them visually without removing them.
+- **Completed cards** keep all their content (body, media, tags) and just swap the row label to "Completed {relative time}" in fg2.
+
+Past-but-unresolved reminders are intentionally **not** flagged "Overdue" or painted red. DailyCadence is journal-first: most reminders are events the user remembered (doctor's appointment, anniversary) rather than todos that need action. Apple Reminders' red-date pattern fits a TODO model that doesn't fit ours; loud alarms on past anniversaries / appointments would be wrong. The user can long-press → Mark Done if they want explicit resolution tracking.
+
+### Long-press menu on reminder cards
+
+In addition to the existing pin / edit-details / delete actions, reminder cards surface state-aware items:
+
+- **Active reminders** (`scheduled`): Mark Done / Cancel.
+- **Resolved reminders** (`completed` or `cancelled`): Restore (cancelled) / Mark as not done (completed).
+
+Marking done on a recurring reminder spawns the next occurrence (see Recurrence). Mark Done and Cancel are mutually exclusive — setting one clears the other server-side via dedicated PATCH methods on `NotesRepository` (don't go through the general edit flow, which would touch unrelated fields).
+
+Reschedule (a third action listed in the spec) is currently expressed via the existing "tap card → editor → adjust date" flow. A dedicated long-press Reschedule action is v1.x.
+
+### Special days (anniversaries, birthdays, …)
+
+Special days use the `milestone` note type — same primitive as a reminder plus a yearly recurrence rule. Tags differentiate the kind: `#wedding-anniversary`, `#friend-birthday`, `#work-anniversary`, etc. (One type, not two, because birthdays and anniversaries share identical UI behavior; tags carry granularity.)
+
+The "Year N" badge that walks the `recurred_from_id` chain is v1.x — needs either a server-side CTE or a depth-denormalized column to render efficiently. The repeat icon on the row already conveys "this recurs."
+
+### Onboarding pre-permission
+
+Page 5 of the onboarding flow (illustrated by `RemindersIllustration` — crescent moon + scattered sparkles) explains: "We'll only ping you about reminders you set. No spam, no marketing — just the moments you've asked us to remember." Tapping **Enable reminders** triggers the OS permission prompt via `LocalReminderScheduler.requestPermissionIfNeeded()` (same path used by the in-editor lazy prompt — idempotent, won't re-prompt if already decided). Tapping **Maybe later** advances the flow without prompting; reminders still save, they just don't fire push until permission is granted later.
 
 ---
 

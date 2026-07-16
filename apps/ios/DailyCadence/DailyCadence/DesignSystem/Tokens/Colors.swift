@@ -86,6 +86,27 @@ extension Color {
         static let recipe       = dynamicColor(light: 0xCC462D, dark: 0xE16E50)
         static let recipeSoft   = dynamicColor(light: 0xF7DBD2, dark: 0x3F231C)
 
+        // Appointment — slate teal. Sits in a different hue family from
+        // sleep (navy) so the two cool note types stay distinguishable
+        // at small dot sizes. Reads "calendar / clinical / scheduled."
+        static let appointment      = dynamicColor(light: 0x4A8085, dark: 0x7CADB3)
+        static let appointmentSoft  = dynamicColor(light: 0xD4E0E2, dark: 0x1E2D2F)
+
+        // Milestone — rose. More saturated than mood's dusty mauve and
+        // pinker than blush's pastel; reads "anniversary / celebration"
+        // without sliding into birthday-cake-loud territory.
+        static let milestone        = dynamicColor(light: 0xB85C7C, dark: 0xD17F9D)
+        static let milestoneSoft    = dynamicColor(light: 0xF1D8E1, dark: 0x3A2128)
+
+        // MARK: - Status / alert
+        //
+        // Reminders v1 — overdue reminders need a clear "this needs
+        // attention" color that doesn't collide with any of the
+        // semantic note-type pigments (especially recipe's paprika red,
+        // which is a *type* color, not an alert state). Lifted in dark
+        // mode for contrast on the dark surface.
+        static let alert        = dynamicColor(light: 0xD64545, dark: 0xE57373)
+
         // MARK: - Foreground / background roles
         //
         // Role tokens alias to base tokens so they inherit dynamic behavior

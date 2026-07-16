@@ -25,6 +25,12 @@ struct TimelineScreen: View {
     @State private var boardLayout: BoardLayoutMode = .cards
     @State private var isEditorPresented = false
 
+    /// Reminders v1, Chunk 5 — when the FAB Reminder action fires, this
+    /// holds the preset that pre-configures the editor (`appointment`
+    /// type + tomorrow 9 AM + cascade offsets). Cleared on sheet
+    /// dismiss so the next plain Note tap doesn't carry a stale preset.
+    @State private var editorPreset: NoteDraftPreset?
+
     /// Drives the photo/video editor flow when the user picks
     /// "Photo or video" from the FAB menu (Phase E.3).
     @State private var isMediaPickerPresented = false
@@ -324,7 +330,18 @@ struct TimelineScreen: View {
                 } label: {
                     Label("Gallery", systemImage: "photo.on.rectangle")
                 }
+                // Reminders v1, Chunk 5 — FAB Reminder action. Sits
+                // between Gallery and Note in source so it renders
+                // *just below* Note in the popup (popup is built from
+                // the bottom up, so source-last = popup-top).
                 Button {
+                    editorPreset = .reminder
+                    isEditorPresented = true
+                } label: {
+                    Label("Reminder", systemImage: "bell")
+                }
+                Button {
+                    editorPreset = nil
                     isEditorPresented = true
                 } label: {
                     Label("Note", systemImage: "note.text")
@@ -371,9 +388,10 @@ struct TimelineScreen: View {
             .ignoresSafeArea()
         }
         .sheet(
-            isPresented: $isEditorPresented
+            isPresented: $isEditorPresented,
+            onDismiss: { editorPreset = nil }
         ) {
-            NoteEditorScreen()
+            NoteEditorScreen(preset: editorPreset)
         }
         // Phase F.1.0 — edit-mode editor, presented when the user taps a
         // text card. Uses `.sheet(item:)` so the binding clears when the
@@ -979,9 +997,10 @@ struct TimelineScreen: View {
         VStack(spacing: 0) {
             ForEach(Array(notes.enumerated()), id: \.element.id) { index, note in
                 TimelineItem(
-                    time: note.time,
+                    occurredAt: note.occurredAt,
                     type: note.type,
-                    lineStyle: lineStyle(for: index)
+                    lineStyle: lineStyle(for: index),
+                    reminderState: ReminderState.resolve(note)
                 ) {
                     NoteCard(
                         type: note.type,
@@ -994,7 +1013,12 @@ struct TimelineScreen: View {
                         onRequestDelete: requestDelete,
                         onTap: tapHandler(for: note),
                         mediaTapHandler: mediaTapHandler,
-                        onRequestEditMediaDetails: requestEditMediaDetails
+                        onRequestEditMediaDetails: requestEditMediaDetails,
+                        occurredAt: note.occurredAt,
+                        notificationOffsets: note.notificationOffsets,
+                        repeatRule: note.repeatRule,
+                        completedAt: note.completedAt,
+                        cancelledAt: note.cancelledAt
                     )
                 }
             }

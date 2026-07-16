@@ -44,6 +44,13 @@ struct NoteEditorScreen: View {
     /// drag-to-dismiss preserves the draft (no save).
     let editing: MockNote?
 
+    /// Reminders v1, Chunk 5 — when the FAB Reminder action presented
+    /// this editor, the preset that pre-configured the draft. Stored
+    /// (rather than discarded after init) so `navTitle` can show
+    /// "New reminder" instead of "New note" — small but worth it for
+    /// the discoverability of the entry path.
+    let preset: NoteDraftPreset?
+
     /// Source of truth for every editable field. **Create mode** uses the
     /// shared singleton so drafts survive accidental dismissals across
     /// sessions. **Edit mode** uses a per-instance store populated from
@@ -58,12 +65,22 @@ struct NoteEditorScreen: View {
     @State private var didCommit = false
     @State private var didDiscard = false
 
-    init(editing: MockNote? = nil) {
+    init(editing: MockNote? = nil, preset: NoteDraftPreset? = nil) {
         self.editing = editing
+        self.preset = preset
         let initialDraft: NoteDraftStore
         if let editing {
             let store = NoteDraftStore()
             store.populate(from: editing)
+            initialDraft = store
+        } else if let preset {
+            // FAB → Reminder (and any future preset entry point) gets a
+            // fresh local draft with the preset applied. Doesn't share
+            // with the singleton's in-progress new-note state — the
+            // user explicitly chose this entry, prior unsaved-Note text
+            // shouldn't bleed in.
+            let store = NoteDraftStore()
+            store.applyPreset(preset)
             initialDraft = store
         } else {
             initialDraft = .shared
@@ -117,6 +134,10 @@ struct NoteEditorScreen: View {
     /// Phase F.1.1b' — video over the duration cap. When non-nil, drives
     /// the trim sheet. Cleared on confirm or cancel.
     @State private var trimSource: MediaImporter.VideoTrimSource?
+
+    /// Reminders v1 — drives the recurrence picker sheet. Presented from
+    /// `repeatRow` (only visible when the note has a future `occurredAt`).
+    @State private var isRepeatPickerSheetPresented = false
 
     var body: some View {
         @Bindable var draft = draft
@@ -419,6 +440,26 @@ struct NoteEditorScreen: View {
             }
 
             occurredAtRow
+
+            // Reminders v1 — slots are only meaningful when the note's
+            // `occurredAt` is in the future. Non-reminder notes (past
+            // dates / no schedule) keep their existing layout untouched.
+            if let occurredAt = draft.occurredAt, occurredAt > .now {
+                reminderSlots(occurredAt: occurredAt)
+            }
+
+            // Reminders v1 — auto-suggested tags from the title text.
+            // Single non-modal chip ("Suggested: #dental") above the
+            // tag input; tap adds, long-press dismisses for this draft.
+            // Spec §5.4.
+            if !suggestedTags.isEmpty {
+                tagSuggestionRow
+            }
+
+            // Tags — always present, not reminder-specific. Sits at the
+            // bottom so it stays the last metadata row regardless of
+            // whether the reminder slots are mounted.
+            TagInput(tags: $draft.tags, noteType: draft.selectedType)
         }
         .padding(.horizontal, 20)
         .padding(.top, 20)
@@ -807,6 +848,14 @@ struct NoteEditorScreen: View {
         if draft.background != editing.background { return true }
         if draft.titleStyle != editing.titleStyle { return true }
         if draft.occurredAt != editing.occurredAt { return true }
+        // Reminders v1 — offsets / repeat rule are part of the editable
+        // surface; changing them must enable Save.
+        if draft.notificationOffsets != editing.notificationOffsets { return true }
+        if draft.repeatRule != editing.repeatRule { return true }
+        // Tags — order-sensitive comparison (the user could reorder
+        // semantically, though the UI currently appends; either way a
+        // diff in the array enables Save).
+        if draft.tags != editing.tags { return true }
         if case .text(let t, let blocks) = editing.content {
             if draft.title != t { return true }
             if draft.body != blocks { return true }
@@ -967,7 +1016,10 @@ struct NoteEditorScreen: View {
                 type: draft.selectedType,
                 content: content,
                 background: draft.background,
-                titleStyle: draft.titleStyle
+                titleStyle: draft.titleStyle,
+                notificationOffsets: draft.notificationOffsets,
+                repeatRule: draft.repeatRule,
+                tags: draft.tags
             )
             TimelineStore.shared.update(updated)
             draft.clear()
@@ -980,7 +1032,10 @@ struct NoteEditorScreen: View {
             type: draft.selectedType,
             content: content,
             background: draft.background,
-            titleStyle: draft.titleStyle
+            titleStyle: draft.titleStyle,
+            notificationOffsets: draft.notificationOffsets,
+            repeatRule: draft.repeatRule,
+            tags: draft.tags
         )
         TimelineStore.shared.add(note)
         draft.clear()
@@ -994,6 +1049,12 @@ struct NoteEditorScreen: View {
     private var navTitle: String {
         if let editing {
             return editing.occurredAt?.formatted(.dateTime.month().day()) ?? "Note"
+        }
+        // Preset path always opens with a fresh local store — no
+        // resume-draft state to surface here, so a single "New reminder"
+        // title covers the whole session.
+        if preset != nil {
+            return "New reminder"
         }
         return draft.isEmpty ? "New note" : "Resume draft"
     }
@@ -1072,6 +1133,122 @@ struct NoteEditorScreen: View {
                 .stroke(Color.DS.border1, lineWidth: 0.5)
         )
         .padding(.top, 8)
+    }
+
+    // MARK: - Tag auto-suggestion (Reminders v1, §5.4)
+
+    /// Computed each body invocation — re-runs whenever the title,
+    /// the user's tags, the dismissal set, or the loaded-day cache
+    /// change. The auto-suggester reads tag history off the same
+    /// in-memory loaded-day cache that `TagPickerSheet` uses.
+    private var suggestedTags: [String] {
+        let allLoaded = TimelineStore.shared.notesByDay.values.flatMap { $0 }
+        let historyTags = Set(allLoaded.flatMap { $0.tags })
+        return TagAutoSuggester.suggestions(
+            from: draft.title,
+            currentTags: draft.tags,
+            historyTags: historyTags
+        ).filter { !draft.dismissedSuggestedTags.contains($0) }
+    }
+
+    private var tagSuggestionRow: some View {
+        @Bindable var draft = draft
+        return HStack(spacing: 6) {
+            Image(systemName: "sparkle")
+                .font(.system(size: 11, weight: .regular))
+                .foregroundStyle(Color.DS.sageDeep)
+            Text("Suggested:")
+                .font(.DS.sans(size: 13, weight: .regular))
+                .foregroundStyle(Color.DS.ink.opacity(0.65))
+            ForEach(suggestedTags, id: \.self) { tag in
+                Button {
+                    addSuggestion(tag)
+                } label: {
+                    Text("#\(tag)")
+                        .font(.DS.sans(size: 13, weight: .semibold))
+                        .foregroundStyle(Color.DS.sageDeep)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(
+                            Capsule().fill(Color.DS.sageDeep.opacity(0.12))
+                        )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Add tag \(Tag.display(tag))")
+                .simultaneousGesture(
+                    LongPressGesture(minimumDuration: 0.4)
+                        .onEnded { _ in dismissSuggestion(tag) }
+                )
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+    }
+
+    private func addSuggestion(_ tag: String) {
+        guard draft.tags.count < Tag.maxPerNote, !draft.tags.contains(tag) else { return }
+        draft.tags.append(tag)
+    }
+
+    private func dismissSuggestion(_ tag: String) {
+        draft.dismissedSuggestedTags.insert(tag)
+    }
+
+    // MARK: - Reminder slots (Reminders v1, Chunk 3)
+
+    /// Renders the offset chips + repeat row beneath the date+time
+    /// picker. The parent (`form`) only mounts this view when
+    /// `draft.occurredAt` is in the future, so we trust we have a
+    /// meaningful date here.
+    private func reminderSlots(occurredAt: Date) -> some View {
+        @Bindable var draft = draft
+        return VStack(alignment: .leading, spacing: 8) {
+            OffsetChipsRow(
+                selected: $draft.notificationOffsets,
+                userEdited: $draft.userEditedOffsets,
+                occurredAt: occurredAt
+            )
+            repeatRow
+        }
+    }
+
+    private var repeatRow: some View {
+        @Bindable var draft = draft
+        return Button {
+            isRepeatPickerSheetPresented = true
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "repeat")
+                    .font(.system(size: 14, weight: .regular))
+                    .foregroundStyle(Color.DS.ink.opacity(0.55))
+                Text("Repeat")
+                    .font(.DS.body)
+                    .foregroundStyle(Color.DS.ink)
+                Spacer(minLength: 8)
+                Text(draft.repeatRule?.displayLabel ?? "Doesn't repeat")
+                    .font(.DS.body)
+                    .foregroundStyle(Color.DS.ink.opacity(0.7))
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundStyle(Color.DS.ink.opacity(0.5))
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.DS.bg2)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.DS.border1, lineWidth: 0.5)
+        )
+        .sheet(isPresented: $isRepeatPickerSheetPresented) {
+            RepeatPickerSheet(rule: $draft.repeatRule)
+        }
     }
 }
 

@@ -7,6 +7,7 @@
 
 import SwiftUI
 import TipKit
+import UserNotifications
 
 @main
 struct DailyCadenceApp: App {
@@ -22,6 +23,12 @@ struct DailyCadenceApp: App {
             .displayFrequency(.immediate),
             .datastoreLocation(.applicationDefault),
         ])
+        // Reminders v1 — wire the foreground-presentation + tap delegate
+        // before any notifications can fire. Setting the delegate is
+        // required for in-app notification presentation; without it the
+        // OS silently delivers and reminders go invisible while the user
+        // is using the app.
+        UNUserNotificationCenter.current().delegate = NotificationDelegate.shared
         // Kick off the auth bootstrap. First access to `.shared`
         // creates the store, which in turn spawns the listener task
         // for `authStateChanges` and (if no Keychain session exists)

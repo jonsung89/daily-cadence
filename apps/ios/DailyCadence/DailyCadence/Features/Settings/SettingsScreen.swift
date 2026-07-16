@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 
 /// The Settings tab.
 ///
@@ -11,12 +12,23 @@ struct SettingsScreen: View {
     @State private var signOutInFlight = false
     @State private var signOutError: String?
 
+    /// Reminders v1, Chunk 5 — current OS notification authorization
+    /// status. Refreshed on view appear and every `scenePhase == .active`
+    /// transition so the row reflects the user toggling the switch in
+    /// Settings.app. Defaults to `.notDetermined` until the first read
+    /// settles; the row's label intentionally reads the same as a
+    /// genuine never-asked state because both lead to the same action
+    /// (open Settings.app).
+    @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
+    @Environment(\.scenePhase) private var scenePhase
+
     var body: some View {
         NavigationStack {
             List {
                 profileSection
                 todaySection
                 appearanceSection
+                notificationsSection
                 aboutSection
                 accountSection
                 dangerZoneSection
@@ -26,7 +38,75 @@ struct SettingsScreen: View {
             .background(Color.DS.bg1)
             .navigationTitle("Settings")
             .tabBarBottomClearance()
+            .task { await refreshNotificationStatus() }
+            .onChange(of: scenePhase) { _, newPhase in
+                if newPhase == .active {
+                    Task { await refreshNotificationStatus() }
+                }
+            }
         }
+    }
+
+    // MARK: - Notifications
+
+    /// Single-row section that surfaces the OS authorization state and
+    /// deep-links to Settings.app for changes — same pattern Apple's
+    /// own apps use (Camera, Health, etc.). We don't try to re-prompt
+    /// here because iOS allows `requestAuthorization` to surface the
+    /// system sheet only on first call; subsequent calls return the
+    /// cached decision silently. The Settings.app deep-link is the
+    /// only reliable recovery path post-deny.
+    private var notificationsSection: some View {
+        Section {
+            Button {
+                openSystemSettings()
+            } label: {
+                HStack {
+                    Text("Reminder notifications")
+                        .foregroundStyle(Color.DS.ink)
+                    Spacer()
+                    Text(notificationStatusLabel)
+                        .foregroundStyle(Color.DS.fg2)
+                    Image(systemName: "chevron.right")
+                        .font(.caption2)
+                        .foregroundStyle(Color.DS.fg2)
+                        .padding(.leading, 6)
+                }
+            }
+            .listRowBackground(Color.DS.bg2)
+        } header: {
+            Text("Notifications")
+        } footer: {
+            Text("Tap to manage in Settings. We only fire reminders you set on a note's schedule.")
+        }
+    }
+
+    private var notificationStatusLabel: String {
+        switch notificationStatus {
+        case .authorized, .provisional, .ephemeral:
+            return "On"
+        case .denied:
+            return "Off"
+        case .notDetermined:
+            return "Not requested"
+        @unknown default:
+            return "—"
+        }
+    }
+
+    private func refreshNotificationStatus() async {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        notificationStatus = settings.authorizationStatus
+    }
+
+    /// Opens the app's row in iOS Settings — the system-standard place
+    /// to manage notification permissions post-prompt. Falls back to a
+    /// no-op when the URL scheme can't be opened (shouldn't happen in
+    /// practice; defensive against future iOS changes).
+    private func openSystemSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString),
+              UIApplication.shared.canOpenURL(url) else { return }
+        UIApplication.shared.open(url)
     }
 
     // MARK: - Profile

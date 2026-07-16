@@ -88,6 +88,11 @@ struct MediaNoteEditorScreen: View {
     /// shared draft store because media-note editor doesn't persist drafts.
     @State private var occurredAt: Date?
 
+    /// Tags applied to the media note. Local @State (matching this
+    /// editor's no-shared-draft pattern). Round-trips through
+    /// `notes.tags`.
+    @State private var tags: [String] = []
+
     /// Drives the fullscreen video player from the editor's preview area.
     /// Tapping the play poster sets this true; `MediaViewerScreen` handles
     /// the actual `AVPlayer`. Same surface used by the timeline cards.
@@ -114,6 +119,8 @@ struct MediaNoteEditorScreen: View {
                     captionField
                         .padding(.horizontal, 20)
                     occurredAtRow
+                        .padding(.horizontal, 20)
+                    TagInput(tags: $tags, noteType: .media)
                         .padding(.horizontal, 20)
                 }
                 .padding(.top, 16)
@@ -457,7 +464,8 @@ struct MediaNoteEditorScreen: View {
         let note = MockNote(
             occurredAt: occurredAt ?? defaultOccurredAt,
             type: .media,  // Phase E.5.10 — media notes auto-tag as Media
-            content: .media(finalPayload)
+            content: .media(finalPayload),
+            tags: tags
         )
         TimelineStore.shared.add(note)
         dismiss()

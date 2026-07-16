@@ -90,6 +90,28 @@ struct KeepCard: View {
         PinStore.shared.isPinned(note.id)
     }
 
+    /// Lifecycle state for reminder-shaped notes. Drives both the
+    /// leading 3pt bar's color and the `head` → `ReminderHeaderRow`
+    /// swap inside `textScaffold`. `nil` for non-reminder notes.
+    private var reminderState: ReminderState? {
+        ReminderState.resolve(note)
+    }
+
+    /// State-driven color for the leading bar. Mirrors
+    /// `NoteCard.barColor(for:)` so the two card surfaces stay in
+    /// visual lockstep across Timeline + Board.
+    private func barColor(for state: ReminderState) -> Color {
+        switch state {
+        case .scheduled: return note.type.color
+        case .completed, .cancelled: return Color.DS.warmGray
+        }
+    }
+
+    private var isCancelled: Bool {
+        if case .cancelled = reminderState { return true }
+        return false
+    }
+
     var body: some View {
         Group {
             if note.isMediaNote, let media = note.mediaPayload {
@@ -110,7 +132,19 @@ struct KeepCard: View {
         // producing the "lots of empty space inside the card" bug.
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxHeight: Self.maxHeight)
+        // Reminders v1 — leading 3pt bar with state-driven color.
+        // Drawn before `clipShape` so the rounded corners trim its
+        // top + bottom cleanly.
+        .overlay(alignment: .leading) {
+            if let state = reminderState {
+                Rectangle()
+                    .fill(barColor(for: state))
+                    .frame(width: 3)
+                    .accessibilityLabel("Reminder")
+            }
+        }
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .opacity(isCancelled ? 0.6 : 1.0)
         // Phase E.5.15 — pin glyph as **status indicator only**. Shown
         // only when the card *is* pinned (Apple Notes / Mail flag /
         // iMessage pinned-conversation pattern); tapping the visible
@@ -162,6 +196,32 @@ struct KeepCard: View {
                         Label("Edit details", systemImage: "text.bubble")
                     }
                 }
+                // Reminder-state actions — same direct-`TimelineStore.shared`
+                // pattern as `NoteCard`. No screen-level coordination
+                // needed for these mutations.
+                if let state = reminderState {
+                    if state.isResolved {
+                        Button {
+                            TimelineStore.shared.clearReminderResolution(noteId: note.id)
+                            Self.donateContextMenuUse()
+                        } label: {
+                            Label(state.restoreLabel, systemImage: "arrow.uturn.backward")
+                        }
+                    } else {
+                        Button {
+                            TimelineStore.shared.markCompleted(noteId: note.id)
+                            Self.donateContextMenuUse()
+                        } label: {
+                            Label("Mark done", systemImage: "checkmark.circle")
+                        }
+                        Button(role: .destructive) {
+                            TimelineStore.shared.markCancelled(noteId: note.id)
+                            Self.donateContextMenuUse()
+                        } label: {
+                            Label("Cancel", systemImage: "xmark.circle")
+                        }
+                    }
+                }
                 if let onRequestDelete {
                     Button(role: .destructive) {
                         onRequestDelete(note)
@@ -178,7 +238,16 @@ struct KeepCard: View {
 
     private var textScaffold: some View {
         VStack(alignment: .leading, spacing: 4) {
-            head
+            if let state = reminderState {
+                ReminderHeaderRow(
+                    state: state,
+                    repeatRule: note.repeatRule,
+                    size: .condensed
+                )
+                .padding(.bottom, 4)
+            } else {
+                head
+            }
             contentView
         }
         .padding(.horizontal, 12)

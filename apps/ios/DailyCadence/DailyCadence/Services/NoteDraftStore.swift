@@ -81,6 +81,37 @@ final class NoteDraftStore {
     /// (the picker re-defaults from `TimelineStore.selectedDate` on open).
     var occurredAt: Date? = nil
 
+    /// Reminder notification offsets (minutes-before-`occurredAt`) for
+    /// this draft. Auto-suggested via `ReminderOffsetCascade` when
+    /// `occurredAt` is in the future and `userEditedOffsets` is false;
+    /// becomes user-managed once they toggle a chip. Empty = the note
+    /// won't fire any reminders. Round-trips through `notes.notification_offsets`.
+    var notificationOffsets: [Int] = []
+
+    /// Reminder recurrence rule. `nil` = doesn't repeat. Round-trips
+    /// through `notes.repeat_rule jsonb`.
+    var repeatRule: RepeatRule? = nil
+
+    /// Sticky-intent flag for the offset chips. Once the user manually
+    /// toggles any chip (or the draft is populated from a note that
+    /// already had non-empty offsets), schedule changes stop
+    /// re-suggesting offsets via the cascade — the user's explicit
+    /// choice wins. Reset on `clear()` and re-evaluated in `populate(from:)`.
+    var userEditedOffsets: Bool = false
+
+    /// Free-form tags for this draft. Stored canonical (lowercased,
+    /// hyphen-separated). `TagInput` enforces normalization at the
+    /// input boundary so this array stays clean. Round-trips through
+    /// `notes.tags text[]`.
+    var tags: [String] = []
+
+    /// Auto-suggested tags the user has long-press-dismissed for this
+    /// draft. The editor hides any suggestion in this set so the same
+    /// not-this-time choice doesn't keep nagging on every keystroke.
+    /// Resets on `clear()` / `populate(from:)` — dismissals are per-
+    /// editing-session, not persisted.
+    var dismissedSuggestedTags: Set<String> = []
+
     init() {}
 
     /// True when the user has typed nothing and made no styling choices.
@@ -117,6 +148,11 @@ final class NoteDraftStore {
         selectedType = .general
         background = nil
         occurredAt = nil
+        notificationOffsets = []
+        repeatRule = nil
+        userEditedOffsets = false
+        tags = []
+        dismissedSuggestedTags = []
     }
 
     /// Phase F.1.0 — pre-populates the draft from an existing note for
@@ -130,12 +166,38 @@ final class NoteDraftStore {
     /// (If draft recovery for new notes ever needs to coexist with
     /// edits, swap to a per-instance store; right now only one editor
     /// is presented at a time so the singleton works.)
+    /// Apply a `NoteDraftPreset` to a fresh draft.
+    ///
+    /// Used by entry points like the FAB → Reminder action to land the
+    /// user on the editor with sensible defaults pre-filled. Wipes any
+    /// prior draft state first (the user explicitly chose this entry
+    /// path; they don't want their unsaved Note text bleeding into a
+    /// new Reminder draft).
+    ///
+    /// `notificationOffsets` is seeded via `ReminderOffsetCascade` —
+    /// `userEditedOffsets` stays false so a subsequent schedule
+    /// adjustment in the editor re-suggests from the cascade. Tags,
+    /// repeat rule, body, etc. are left at clean defaults.
+    func applyPreset(_ preset: NoteDraftPreset) {
+        clear()
+        selectedType = preset.noteType
+        occurredAt = preset.occurredAt
+        notificationOffsets = ReminderOffsetCascade.suggested(for: preset.occurredAt)
+    }
+
     func populate(from note: MockNote) {
         clear()
         selectedType = note.type
         background = note.background
         titleStyle = note.titleStyle
         occurredAt = note.occurredAt
+        notificationOffsets = note.notificationOffsets
+        repeatRule = note.repeatRule
+        // Treat any pre-existing offsets as user intent so a schedule
+        // change in the editor doesn't blow them away. Only an empty
+        // offset set leaves the cascade free to re-suggest.
+        userEditedOffsets = !note.notificationOffsets.isEmpty
+        tags = note.tags
 
         switch note.content {
         case .text(let title, let blocks):
