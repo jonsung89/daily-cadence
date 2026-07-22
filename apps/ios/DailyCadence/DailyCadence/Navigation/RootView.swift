@@ -17,7 +17,17 @@ import SwiftUI
 /// presentation — the viewer would slide in from the side and the
 /// close animation would render in the wrong z-layer.
 struct RootView: View {
-    @State private var selection: RootTab = .today
+    @State private var selection: RootTab = {
+        // Dev/UI-test runs can open on any tab (`-devInitialTab`);
+        // DevFlags hard-returns nil in Release.
+        switch DevFlags.initialTab {
+        case "calendar": return .calendar
+        case "progress": return .progress
+        case "library":  return .library
+        case "settings": return .settings
+        default:         return .today
+        }
+    }()
 
     /// Phase F.1.2.midnight — covers the "app was suspended across
     /// midnight" gap. `significantTimeChangeNotification` fires at
@@ -251,7 +261,11 @@ struct RootView: View {
                 TimelineStore.shared.selectDate(day)
                 selection = .today
             })
-        case .progress: DashboardScreen()
+        case .progress:
+            DashboardScreen(onOpenDay: { day in
+                TimelineStore.shared.selectDate(day)
+                selection = .today
+            })
         case .library:  LibraryScreen()
         case .settings: SettingsScreen()
         }

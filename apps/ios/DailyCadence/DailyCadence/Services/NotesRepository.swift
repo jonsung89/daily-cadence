@@ -116,6 +116,26 @@ final class NotesRepository {
         })
     }
 
+    /// Dashboard streak — distinct local-calendar days with at least one
+    /// non-deleted dated note since `since`. Narrow projection
+    /// (`occurred_at` only); dedup happens client-side. A year of daily
+    /// logging is ≤ ~5k rows of one timestamp column per fetch; if that
+    /// ever matters, swap to a `count(distinct date_trunc(...))` RPC.
+    func fetchActiveDays(userId: UUID, since: Date) async throws -> Set<Date> {
+        let rows: [OccurredAtRow] = try await AppSupabase.client
+            .from("notes")
+            .select("occurred_at")
+            .eq("user_id", value: userId)
+            .is("deleted_at", value: nil)
+            .gte("occurred_at", value: since)
+            .execute()
+            .value
+        let cal = Calendar.current
+        return Set(rows.compactMap { row in
+            row.occurred_at.map { cal.startOfDay(for: $0) }
+        })
+    }
+
     /// Calendar tab — per-day note-type presence for the local-calendar
     /// month containing `month`. One narrow query (`occurred_at, type_id`)
     /// per month; rows map through the slug cache to `NoteType` and

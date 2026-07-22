@@ -16,4 +16,20 @@ enum DevFlags {
         return false
         #endif
     }
+
+    /// `-devInitialTab <today|calendar|progress|library|settings>` —
+    /// open the app on a specific tab. Lets headless simulator runs
+    /// (simctl launch + screenshot) inspect any tab without UI-test
+    /// tap choreography.
+    static var initialTab: String? {
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        guard let index = args.firstIndex(of: "-devInitialTab"),
+              args.indices.contains(index + 1)
+        else { return nil }
+        return args[index + 1]
+        #else
+        return nil
+        #endif
+    }
 }

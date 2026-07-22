@@ -66,6 +66,53 @@ final class WorkoutScreenCaptureUITests: XCTestCase {
     }
 
     @MainActor
+    func testCaptureDashboardAndConnectHealth() throws {
+        try XCTSkipIf(captureDir == nil, "CAPTURE_DIR not set — capture run only")
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestBypassOnboarding"]
+        app.launch()
+
+        let progressTab = app.buttons["Progress"].firstMatch
+        XCTAssertTrue(progressTab.waitForExistence(timeout: 10))
+        progressTab.tap()
+        Thread.sleep(forTimeInterval: 2.0)
+        snap(app, "30-dashboard-initial")
+
+        // Connect Apple Health if the card is up (first run on this sim).
+        let connect = app.buttons["connectHealthButton"].firstMatch
+        if connect.waitForExistence(timeout: 3) {
+            connect.tap()
+            // Health permission sheet (in-process). Enable everything,
+            // then Allow. Element names differ slightly across iOS
+            // versions — try the common ones, screenshot regardless.
+            Thread.sleep(forTimeInterval: 2.5)
+            snap(app, "31-health-permission-sheet")
+            let turnOnAll = app.staticTexts["Turn On All"].firstMatch
+            if turnOnAll.waitForExistence(timeout: 3) {
+                turnOnAll.tap()
+            }
+            let allow = app.navigationBars.buttons["Allow"].firstMatch
+            if allow.waitForExistence(timeout: 3) {
+                allow.tap()
+            } else {
+                let allowFlat = app.buttons["Allow"].firstMatch
+                if allowFlat.waitForExistence(timeout: 2) { allowFlat.tap() }
+            }
+            Thread.sleep(forTimeInterval: 3.0)
+            snap(app, "32-dashboard-connected")
+        }
+
+        // Week scope.
+        let weekSegment = app.buttons["This Week"].firstMatch
+        if weekSegment.waitForExistence(timeout: 3) {
+            weekSegment.tap()
+            Thread.sleep(forTimeInterval: 1.0)
+            snap(app, "33-dashboard-week")
+        }
+    }
+
+    @MainActor
     func testCaptureCalendarTab() throws {
         try XCTSkipIf(captureDir == nil, "CAPTURE_DIR not set — capture run only")
 
