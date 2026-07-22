@@ -160,6 +160,12 @@ struct RootView: View {
                 date: TimelineStore.shared.selectedDate
             )) {
                 guard let userId = AuthStore.shared.currentUserId else { return }
+                #if DEBUG
+                // Dev-only, launch-arg gated; no-op otherwise. Runs
+                // before the first load so the purged state is what
+                // renders.
+                await TestDataJanitor.purgeIfRequested(userId: userId)
+                #endif
                 if !TimelineStore.shared.hasLoaded {
                     await TimelineStore.shared.load(userId: userId)
                 }

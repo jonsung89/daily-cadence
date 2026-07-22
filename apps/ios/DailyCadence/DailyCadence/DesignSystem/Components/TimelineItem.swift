@@ -46,6 +46,12 @@ struct TimelineItem<Trailing: View>: View {
     /// for resolved). `nil` for non-reminder rows — the regular
     /// pigment dot still renders.
     let reminderState: ReminderState?
+    /// Hour-grouped timestamps (Jon, 2026-07-22): the first note of an
+    /// hour shows the full stack (hour / minute / AM); later notes in
+    /// the same hour show only ":mm" — the repeated big hour read as
+    /// noise on busy hours. Agenda-view convention (Apple Health,
+    /// Google Calendar).
+    let showsHour: Bool
     @ViewBuilder let trailing: () -> Trailing
 
     init(
@@ -53,12 +59,14 @@ struct TimelineItem<Trailing: View>: View {
         type: NoteType,
         lineStyle: TimelineLineStyle = .full,
         reminderState: ReminderState? = nil,
+        showsHour: Bool = true,
         @ViewBuilder trailing: @escaping () -> Trailing
     ) {
         self.occurredAt = occurredAt
         self.type = type
         self.lineStyle = lineStyle
         self.reminderState = reminderState
+        self.showsHour = showsHour
         self.trailing = trailing
     }
 
@@ -72,19 +80,27 @@ struct TimelineItem<Trailing: View>: View {
         VStack(alignment: .center, spacing: 0) {
             if let occurredAt {
                 let parts = Self.formatTime(occurredAt)
-                Text(parts.hour)
-                    .font(.system(size: 16, weight: .heavy))
-                    .monospacedDigit()
-                    .foregroundStyle(Color.DS.ink)
-                Text(parts.minute)
-                    .font(.system(size: 16, weight: .regular))
-                    .monospacedDigit()
-                    .foregroundStyle(Color.DS.ink)
-                if let period = parts.period {
-                    Text(period)
-                        .font(.system(size: 12, weight: .regular))
-                        .foregroundStyle(Color.DS.ink.opacity(0.6))
-                        .padding(.top, 1)
+                if showsHour {
+                    Text(parts.hour)
+                        .font(.system(size: 16, weight: .heavy))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.DS.ink)
+                    Text(parts.minute)
+                        .font(.system(size: 16, weight: .regular))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.DS.ink)
+                    if let period = parts.period {
+                        Text(period)
+                            .font(.system(size: 12, weight: .regular))
+                            .foregroundStyle(Color.DS.ink.opacity(0.6))
+                            .padding(.top, 1)
+                    }
+                } else {
+                    // Same hour as the note above: minutes only.
+                    Text(":" + parts.minute)
+                        .font(.system(size: 16, weight: .regular))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.DS.ink.opacity(0.65))
                 }
             } else {
                 Text("\u{2014}")  // em-dash placeholder

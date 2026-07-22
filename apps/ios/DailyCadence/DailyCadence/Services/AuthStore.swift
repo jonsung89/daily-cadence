@@ -74,6 +74,18 @@ final class AuthStore {
     }
 
     private func bootstrap() async {
+        // Unit-test host: stay signed OUT. The simulator keychain
+        // carries a real dev session, and without this guard every
+        // store test's optimistic-persist Task wrote fixture rows to
+        // the live backend (each full suite run left a batch of
+        // "First"/"X"/"Today's note" notes — found 2026-07-22). All
+        // persist paths guard on `currentUserId`, so nil = no writes.
+        // UI tests are unaffected: XCTest never loads into the app
+        // process there, and their end-to-end persistence is the point.
+        if DevFlags.isUnitTesting {
+            isReady = true
+            return
+        }
         for await (event, session) in AppSupabase.client.auth.authStateChanges {
             log.debug("auth event: \(String(describing: event)) user=\(session?.user.id.uuidString ?? "nil") expired=\(session?.isExpired ?? false)")
             switch event {

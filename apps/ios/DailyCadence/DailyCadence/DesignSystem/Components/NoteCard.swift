@@ -96,6 +96,13 @@ struct NoteCard: View {
     /// scaffold renders a `WorkoutSummaryView` below the message.
     let workoutEntries: [WorkoutEntry]
 
+    /// Count of inline media blocks in the note's text body. The
+    /// timeline's text scaffold doesn't render inline images (Board
+    /// does), so a note whose only content is a photo rendered as a
+    /// completely blank card — this drives a "N photos" indicator row
+    /// when there's no other visible content.
+    let inlineMediaCount: Int
+
     /// Maximum rendered height for any timeline card. Tall portrait media
     /// or long messages are clipped to this. Slightly higher than `KeepCard`
     /// since the timeline is single-column and cards can afford more height.
@@ -129,7 +136,8 @@ struct NoteCard: View {
         repeatRule: RepeatRule? = nil,
         completedAt: Date? = nil,
         cancelledAt: Date? = nil,
-        workoutEntries: [WorkoutEntry] = []
+        workoutEntries: [WorkoutEntry] = [],
+        inlineMediaCount: Int = 0
     ) {
         self.type = type
         self.title = title
@@ -149,6 +157,7 @@ struct NoteCard: View {
         self.completedAt = completedAt
         self.cancelledAt = cancelledAt
         self.workoutEntries = workoutEntries
+        self.inlineMediaCount = inlineMediaCount
     }
 
     /// Lifecycle state for reminder-shaped notes. Computed once in the
@@ -331,7 +340,9 @@ struct NoteCard: View {
                     size: .compact
                 )
             } else {
-                TypeBadge(type: type, time: time)
+                // No head dot on the timeline — the rail's type-colored
+                // dot next to the time column already carries it.
+                TypeBadge(type: type, time: time, showDot: false)
             }
             Text(title)
                 .font(titleStyle.resolvedFont(defaultFontId: "inter", size: 16, weight: .semibold))
@@ -351,6 +362,21 @@ struct NoteCard: View {
                     maxRows: 4
                 )
                 .padding(.top, 2)
+            }
+            // Media-only text note: without this the card renders
+            // completely blank on the timeline (inline images only
+            // render on the Board).
+            if inlineMediaCount > 0,
+               title.isEmpty,
+               (message?.characters.isEmpty ?? true),
+               workoutEntries.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "photo")
+                        .font(.system(size: 12, weight: .regular))
+                    Text(inlineMediaCount == 1 ? "1 photo" : "\(inlineMediaCount) photos")
+                        .font(.DS.sans(size: 13, weight: .regular))
+                }
+                .foregroundStyle(Color.DS.fg2)
             }
         }
         .padding(.horizontal, 16)

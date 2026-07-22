@@ -1032,7 +1032,8 @@ struct TimelineScreen: View {
                     occurredAt: note.occurredAt,
                     type: note.type,
                     lineStyle: lineStyle(for: index),
-                    reminderState: ReminderState.resolve(note)
+                    reminderState: ReminderState.resolve(note),
+                    showsHour: showsHour(at: index)
                 ) {
                     NoteCard(
                         type: note.type,
@@ -1051,11 +1052,22 @@ struct TimelineScreen: View {
                         repeatRule: note.repeatRule,
                         completedAt: note.completedAt,
                         cancelledAt: note.cancelledAt,
-                        workoutEntries: note.workoutEntries
+                        workoutEntries: note.workoutEntries,
+                        inlineMediaCount: note.textBodyBlocks.filter(\.isMedia).count
                     )
                 }
             }
         }
+    }
+
+    /// Hour-grouped timestamps: full hour stack only on the first note
+    /// of each hour; same-hour successors show ":mm" (see TimelineItem).
+    private func showsHour(at index: Int) -> Bool {
+        guard index > 0,
+              let current = notes[index].occurredAt,
+              let previous = notes[index - 1].occurredAt
+        else { return true }
+        return !Calendar.current.isDate(current, equalTo: previous, toGranularity: .hour)
     }
 
     private func lineStyle(for index: Int) -> TimelineLineStyle {

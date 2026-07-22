@@ -17,17 +17,26 @@ struct TypeBadge: View {
     let type: NoteType
     /// Optional timestamp. Pass `nil` to omit the time column.
     let time: String?
+    /// Whether to render the leading pigment dot. The Timeline passes
+    /// `false` — its rail already shows a type-colored dot per entry,
+    /// and doubling it up read as redundant (Jon, 2026-07-22). The
+    /// Board (`KeepCard`) keeps the dot: no rail there, and the dot
+    /// carries the type color when the label alone feels light.
+    let showDot: Bool
 
-    init(type: NoteType, time: String? = nil) {
+    init(type: NoteType, time: String? = nil, showDot: Bool = true) {
         self.type = type
         self.time = time
+        self.showDot = showDot
     }
 
     var body: some View {
         HStack(spacing: 10) {
-            Circle()
-                .fill(type.color)
-                .frame(width: 10, height: 10)
+            if showDot {
+                Circle()
+                    .fill(type.color)
+                    .frame(width: 10, height: 10)
+            }
             Text(type.title)
                 .font(.DS.sans(size: 11, weight: .bold))
                 .tracking(0.88)  // 0.08em at 11pt

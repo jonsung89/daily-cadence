@@ -5,6 +5,21 @@ import Foundation
 /// Every flag hard-returns its default in Release builds — TestFlight
 /// and App Store binaries can't be nudged with launch arguments.
 enum DevFlags {
+    /// True when XCTest is loaded into THIS process — i.e. the app is
+    /// hosting a unit-test run. UI tests stay false (the runner is a
+    /// separate process; the app itself never loads XCTest), and
+    /// production can never be true (XCTest doesn't ship in the app).
+    ///
+    /// Used by `AuthStore` to keep the unit-test host signed OUT so
+    /// store tests can't persist to the live backend. That leak was
+    /// real: every full unit-suite run since at least 2026-07-16 was
+    /// inserting fixture notes ("First", "X", "Today's note", …) into
+    /// the dev account through the keychain session the test host
+    /// inherited.
+    static var isUnitTesting: Bool {
+        NSClassFromString("XCTestCase") != nil
+    }
+
     /// `-uiTestBypassOnboarding` — skip the onboarding-flow gate in
     /// `RootView` so automated runs land straight on the app shell.
     /// (The Keychain session must already exist; pair with the sign-in

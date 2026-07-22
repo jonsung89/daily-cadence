@@ -177,13 +177,10 @@ struct WorkoutLogSection: View {
             }
         }
         .padding(12)
+        // Softened Keep-style surface: translucent, borderless.
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.DS.bg2)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.DS.border1, lineWidth: 0.5)
+                .fill(Color.DS.bg2.opacity(0.7))
         )
     }
 

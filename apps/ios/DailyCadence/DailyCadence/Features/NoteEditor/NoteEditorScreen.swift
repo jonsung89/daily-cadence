@@ -302,11 +302,13 @@ struct NoteEditorScreen: View {
             Color.DS.bg1
             switch resolvedPreviewStyle {
             case .none:
-                // Phase E.5.22 — mirror KeepCard's scheme-aware default
-                // tint so the editor previews exactly what the saved
-                // card will look like in either color scheme. Dark mode
-                // drops to 0.18 to avoid muddy saturated tint.
-                draft.selectedType.color.opacity(NoteType.defaultTintOpacity(for: colorScheme))
+                // Keep-style canvas (Jon, 2026-07-22): a SOFT type wash
+                // instead of the previous full-strength tint, which hurt
+                // text contrast and was stronger than the saved card's
+                // own default tint anyway. The type identity still reads
+                // (chip + wash); explicit user-picked backgrounds below
+                // stay full-strength WYSIWYG.
+                draft.selectedType.color.opacity(colorScheme == .dark ? 0.12 : 0.26)
             case .color(let swatch):
                 // Full opacity — matches saved KeepCard / NoteCard rendering.
                 swatch.color()
@@ -1140,18 +1142,12 @@ struct NoteEditorScreen: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        // Phase F.1.2.placeholder — wrap the row in a `bg2` surface so
-        // the clock icon + DatePicker compact pills sit on a clean
-        // neutral ground regardless of the canvas tint behind them.
-        // Without this, the iOS-default pill greys (system fill) blend
-        // into saturated tints like book brown / mood mauve.
+        // Keep-style flat metadata row: translucent surface, no border.
+        // (The old opaque bg2 + border boxes read as heavy against the
+        // canvas; the softened wash keeps pill contrast fine.)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.DS.bg2)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.DS.border1, lineWidth: 0.5)
+                .fill(Color.DS.bg2.opacity(0.55))
         )
         .padding(.top, 8)
     }
@@ -1261,11 +1257,7 @@ struct NoteEditorScreen: View {
         .padding(.vertical, 10)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.DS.bg2)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.DS.border1, lineWidth: 0.5)
+                .fill(Color.DS.bg2.opacity(0.55))
         )
         .sheet(isPresented: $isRepeatPickerSheetPresented) {
             RepeatPickerSheet(rule: $draft.repeatRule)

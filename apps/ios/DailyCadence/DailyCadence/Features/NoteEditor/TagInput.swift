@@ -45,11 +45,7 @@ struct TagInput: View {
         .padding(.vertical, 12)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.DS.bg2)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.DS.border1, lineWidth: 0.5)
+                .fill(Color.DS.bg2.opacity(0.55))
         )
         .sheet(isPresented: $isPickerPresented) {
             TagPickerSheet(currentTags: $tags, noteType: noteType)
