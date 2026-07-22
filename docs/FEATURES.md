@@ -261,6 +261,18 @@ iOS arbitrates between the two automatically — the same Apple Photos / Files p
 
 ---
 
+### Timeline layout & navigation (updated 2026-07-22)
+
+- **Hour-grouped rows.** A bold uppercase hour header ("9 AM", 15pt ink) marks each hour; the rail line BREAKS at headers so every hour group is its own dot-to-dot segment. Each card shows a compact clock time ("9:07") at its top-left; the header carries AM/PM.
+- **Edge rail.** The dot + line hug the screen edge (~20pt lane); the old 32pt stacked time column is gone and its width went to the cards.
+- **Crash-proof rows.** Row data (headers, rail segments) is precomputed into row models before the ForEach — row closures never index the live notes array (a stale index during a day swap crashed the app once; structurally impossible now).
+- **Week strip paging** navigates to the SAME WEEKDAY of the new week (Tue → Tue), computed as week-start + weekday offset (cannot drift). The day-swipe gesture lives ONLY on the note content below the toggle — strip swipes and content swipes are separate owners (they used to stack into ±8-day jumps).
+- **Header chevrons never glide**: animations are scoped (content crossfade on the content subtree, Today-pill transition keyed to today-ness), so date-width changes snap instead of animating the chevron like a button press.
+- **Segmented control** (Timeline|Board and all other uses) slides its active pill between segments via matched geometry — native segmented feel.
+- **Media-only text notes** (only inline photos/videos, no text) show a type-aware indicator ("1 photo" / "1 video" / "N attachments") instead of rendering a blank card.
+
+---
+
 ## Note editor (text)
 
 **Owns:** `Features/NoteEditor/NoteEditorScreen.swift`, `Features/NoteEditor/StyleToolbar.swift`, `Features/NoteEditor/BackgroundPickerView.swift`, `Services/NoteDraftStore.swift`
@@ -580,6 +592,10 @@ A workout is **still a note** (same architecture call as Reminders): `.text` con
 - **Cards** (Timeline + Board) render a workout summary under the note body: one row per exercise (name + top set / cardio totals), capped (4 rows Timeline / 3 Board) with "+N more", plus an aggregate line ("3 exercises · 9 sets · 12,450 lb"; volume omitted for pure cardio).
 - **Server shape:** the `workout_sets` SQL view (security-invoker) flattens entries/sets to one row per set for chart queries; snake_case JSON keys (`exercise_id`, `weight_kg`, `duration_s`, `distance_m`) are a pinned contract (unit-tested).
 
+- **Session duration**: a Duration row in the Exercises section (presets 30m–2h or custom hour/minute wheels) with the computed end time shown ("1h 15m / ends 8:30 AM"). Start = the note's Time row. Rides the workout envelope as `duration_s`; cards append it to the aggregate line.
+- **Card aggregate line** shows counts + duration ("7 exercises · 22 sets · 1h 15m") — total volume is deliberately NOT on cards (stats-surface metric; per-exercise rows carry the numbers). Exercise rows never truncate: name+numbers share a line when the cell is wide enough, otherwise stack with full wrapping (`ViewThatFits`).
+- **Dynamic contrast**: cards with dark user-picked swatch backgrounds flip all text (title/body/summary) to warm near-white via WCAG relative-luminance comparison (`CardForeground`); pale tints keep ink. Board cards use Google Keep's type scale (16pt titles / 14pt body).
+
 ---
 
 ## Exercise progress charts
@@ -626,6 +642,9 @@ The Progress tab (wireframe Screen 7, v1 scope — fixed widget order; Screen 8'
 - **Widgets:** stat grid (steps, active kcal, sleep with a 7-day sparkline, resting HR + HRV; week scope shows 7-day averages) · workout sessions list (icon, duration, kcal, distance, source app/device) · **progression mini-chart** of the most recently logged exercise ("See all" → full progress screen; its recent rows jump the timeline) · **Coming up** (next 3 reminders; tap → that day) · **streak card**.
 - **Streak rule:** consecutive days with ≥1 note, counting back from today, with a grace rule — an unlogged today doesn't zero the streak until the day ends ("Log something today to keep it going").
 - Health widgets refresh on tab appearance and app foregrounding; journal widgets refetch on appearance. Health and journal loads run concurrently so neither can starve the other.
+
+- **Fetch cadence + manual refresh**: Health is fetched on tab appearance and app foregrounding (no periodic polling — HealthKit reads are on-device). The Health block's footer shows "Apple Health · updated 10:24 AM" with a refresh button, and the whole dashboard supports pull-to-refresh (also refetches journal widgets).
+- **Auto-import Health sessions → journal cards.** After each successful Health refresh, new HKWorkout sessions (Watch recordings/auto-detections, WHOOP/Oura sessions) auto-create **Activity notes** at the session's start time: title = activity name, body = "27 min · 1.5 mi · 120 kcal · via Apple Watch", tag `apple-health`, and an ♥ Apple Health provenance chip on the card. Dedupe: the HK session UUID rides `structured_data` (`{"kind": "health_import", "hk_uuid": ...}`); deleting an imported card leaves a tombstone so that session never re-imports. Imports are Activity notes by design — Health doesn't know sets, so they never pollute workout progression data.
 
 ---
 

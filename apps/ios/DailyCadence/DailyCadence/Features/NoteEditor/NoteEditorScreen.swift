@@ -866,8 +866,9 @@ struct NoteEditorScreen: View {
         // semantically, though the UI currently appends; either way a
         // diff in the array enables Save).
         if draft.tags != editing.tags { return true }
-        // Workout log — any entry/set change counts.
+        // Workout log — any entry/set/duration change counts.
         if draft.workoutEntries != editing.workoutEntries { return true }
+        if draft.workoutDurationSeconds != editing.workoutDurationSeconds { return true }
         if case .text(let t, let blocks) = editing.content {
             if draft.title != t { return true }
             if draft.body != blocks { return true }
@@ -1041,7 +1042,8 @@ struct NoteEditorScreen: View {
                 notificationOffsets: draft.notificationOffsets,
                 repeatRule: draft.repeatRule,
                 tags: draft.tags,
-                workoutEntries: savedEntries
+                workoutEntries: savedEntries,
+                workoutDurationSeconds: draft.workoutDurationSeconds
             )
             TimelineStore.shared.update(updated)
             draft.clear()
@@ -1058,7 +1060,8 @@ struct NoteEditorScreen: View {
             notificationOffsets: draft.notificationOffsets,
             repeatRule: draft.repeatRule,
             tags: draft.tags,
-            workoutEntries: savedEntries
+            workoutEntries: savedEntries,
+            workoutDurationSeconds: draft.workoutDurationSeconds
         )
         TimelineStore.shared.add(note)
         draft.clear()

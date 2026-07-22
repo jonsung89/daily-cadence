@@ -34,6 +34,9 @@ struct WorkoutLogSection: View {
     /// exercise (entry menu → View progress).
     @State private var progressTarget: ProgressTarget? = nil
 
+    /// Custom duration sheet (hours + minutes wheels).
+    @State private var isDurationSheetPresented = false
+
     struct ProgressTarget: Identifiable {
         let id: UUID       // exercise id
         let name: String
@@ -55,11 +58,13 @@ struct WorkoutLogSection: View {
             }
 
             if !draft.workoutEntries.isEmpty {
-                Text(draft.workoutEntries.summaryLine(unit: unit))
+                Text(draft.workoutEntries.summaryLine)
                     .font(.DS.sans(size: 12, weight: .regular))
                     .foregroundStyle(Color.DS.ink.opacity(0.55))
                     .padding(.leading, 2)
             }
+
+            durationRow
 
             addExerciseButton
         }
@@ -328,6 +333,75 @@ struct WorkoutLogSection: View {
         .accessibilityLabel("Remove set")
     }
 
+    // MARK: - Duration
+
+    /// "How long did you train" — presets via Menu, wheels via sheet.
+    /// Start time is the note's Time row; the caption shows the
+    /// computed end so the start/end mental model stays visible.
+    private var durationRow: some View {
+        Menu {
+            ForEach(WorkoutDuration.presetsMinutes, id: \.self) { minutes in
+                Button(WorkoutDuration.formatted(seconds: minutes * 60)) {
+                    draft.workoutDurationSeconds = minutes * 60
+                }
+            }
+            Button("Custom…") { isDurationSheetPresented = true }
+            if draft.workoutDurationSeconds != nil {
+                Divider()
+                Button("Clear", role: .destructive) {
+                    draft.workoutDurationSeconds = nil
+                }
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "stopwatch")
+                    .font(.system(size: 14, weight: .regular))
+                    .foregroundStyle(Color.DS.ink.opacity(0.55))
+                Text("Duration")
+                    .font(.DS.body)
+                    .foregroundStyle(Color.DS.ink)
+                Spacer(minLength: 8)
+                if let seconds = draft.workoutDurationSeconds {
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text(WorkoutDuration.formatted(seconds: seconds))
+                            .font(.DS.body)
+                            .foregroundStyle(Color.DS.ink)
+                        if let end = endTimeLabel(durationSeconds: seconds) {
+                            Text(end)
+                                .font(.DS.sans(size: 11, weight: .regular))
+                                .foregroundStyle(Color.DS.ink.opacity(0.5))
+                        }
+                    }
+                } else {
+                    Text("Not tracked")
+                        .font(.DS.body)
+                        .foregroundStyle(Color.DS.ink.opacity(0.5))
+                }
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundStyle(Color.DS.ink.opacity(0.5))
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.DS.bg2.opacity(0.55))
+        )
+        .sheet(isPresented: $isDurationSheetPresented) {
+            WorkoutDurationSheet(durationSeconds: $draft.workoutDurationSeconds)
+        }
+    }
+
+    /// "ends 8:23 AM" from the draft's start time + duration.
+    private func endTimeLabel(durationSeconds: Int) -> String? {
+        guard let start = draft.occurredAt else { return nil }
+        let end = start.addingTimeInterval(TimeInterval(durationSeconds))
+        return "ends " + end.formatted(.dateTime.hour().minute())
+    }
+
     // MARK: - Add exercise
 
     private var addExerciseButton: some View {
@@ -491,4 +565,53 @@ struct WorkoutNumberField: View {
         .padding(20)
     }
     .background(Color.DS.bg1)
+}
+
+/// Hours + minutes wheel picker for custom workout durations.
+struct WorkoutDurationSheet: View {
+    @Binding var durationSeconds: Int?
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var hours: Int = 1
+    @State private var minutes: Int = 0
+
+    var body: some View {
+        NavigationStack {
+            HStack(spacing: 0) {
+                Picker("Hours", selection: $hours) {
+                    ForEach(0..<6, id: \.self) { Text("\($0) h").tag($0) }
+                }
+                .pickerStyle(.wheel)
+                Picker("Minutes", selection: $minutes) {
+                    ForEach(Array(stride(from: 0, to: 60, by: 5)), id: \.self) { Text("\($0) m").tag($0) }
+                }
+                .pickerStyle(.wheel)
+            }
+            .padding(.horizontal, 24)
+            .navigationTitle("Workout duration")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Set") {
+                        durationSeconds = hours * 3600 + minutes * 60
+                        dismiss()
+                    }
+                    .fontWeight(.semibold)
+                    .tint(Color.DS.sageDeep)
+                    .disabled(hours == 0 && minutes == 0)
+                }
+            }
+            .onAppear {
+                if let existing = durationSeconds {
+                    hours = existing / 3600
+                    minutes = (existing % 3600) / 60 / 5 * 5
+                }
+            }
+        }
+        .presentationDetents([.height(320)])
+        .presentationDragIndicator(.visible)
+    }
 }

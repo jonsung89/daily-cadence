@@ -15,37 +15,68 @@ struct WorkoutSummaryView: View {
     /// Row cap before spilling to "+N more". Board cards pass a lower
     /// cap than the single-column timeline.
     var maxRows: Int = 4
+    /// Foreground palette from the host card (dynamic-contrast aware).
+    var foreground: CardForeground = .standard
+    /// Session length, appended to the aggregate line when tracked.
+    var durationSeconds: Int? = nil
 
     var body: some View {
         let unit = AppPreferencesStore.shared.weightUnit
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 5) {
             ForEach(entries.prefix(maxRows)) { entry in
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Circle()
-                        .fill(accentColor)
-                        .frame(width: 4, height: 4)
-                        .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + 4 }
-                    Text(entry.name)
-                        .font(.DS.sans(size: 13, weight: .medium))
-                        .foregroundStyle(Color.DS.ink.opacity(0.85))
-                        .lineLimit(1)
-                    Spacer(minLength: 6)
-                    Text(detail(for: entry, unit: unit))
-                        .font(.DS.sans(size: 12, weight: .regular))
-                        .foregroundStyle(Color.DS.fg2)
-                        .lineLimit(1)
-                }
+                entryRow(entry, unit: unit)
             }
             if entries.count > maxRows {
                 Text("+\(entries.count - maxRows) more")
-                    .font(.DS.sans(size: 12, weight: .regular))
-                    .foregroundStyle(Color.DS.fg2)
+                    .font(.DS.sans(size: 13, weight: .regular))
+                    .foregroundStyle(foreground.tertiary)
                     .padding(.leading, 10)
             }
-            Text(entries.summaryLine(unit: unit))
-                .font(.DS.sans(size: 11, weight: .regular))
-                .foregroundStyle(Color.DS.fg2.opacity(0.8))
+            Text(aggregateLine)
+                .font(.DS.sans(size: 13, weight: .regular))
+                .foregroundStyle(foreground.tertiary)
                 .padding(.top, 2)
+        }
+    }
+
+    /// "7 exercises · 22 sets · 1h 8m" — duration appended when the
+    /// session tracked one.
+    private var aggregateLine: String {
+        var line = entries.summaryLine
+        if let durationSeconds, durationSeconds > 0 {
+            line += " · " + WorkoutDuration.formatted(seconds: durationSeconds)
+        }
+        return line
+    }
+
+    /// One exercise line. `ViewThatFits` keeps name + numbers on a
+    /// single line when the card is wide enough (Timeline) and stacks
+    /// them — fully wrapped, never truncated — on narrow Board cells.
+    /// Ink-based colors throughout: the warm-gray `fg2` disappears
+    /// against saturated type tints (same lesson as E.5.22b body text).
+    private func entryRow(_ entry: WorkoutEntry, unit: WeightUnit) -> some View {
+        let name = Text(entry.name)
+            .font(.DS.sans(size: 14, weight: .medium))
+            .foregroundStyle(foreground.primary)
+        let detailText = Text(detail(for: entry, unit: unit))
+            .font(.DS.sans(size: 13, weight: .regular))
+            .foregroundStyle(foreground.secondary)
+        return HStack(alignment: .top, spacing: 6) {
+            Circle()
+                .fill(accentColor)
+                .frame(width: 4, height: 4)
+                .padding(.top, 6)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    name.lineLimit(1)
+                    Spacer(minLength: 6)
+                    detailText.lineLimit(1)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    name.fixedSize(horizontal: false, vertical: true)
+                    detailText.fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
     }
 
@@ -109,4 +140,25 @@ struct WorkoutSummaryView: View {
     }
     .padding(20)
     .background(Color.DS.bg2)
+}
+
+/// Provenance chip for auto-imported Apple Health sessions — tells the
+/// user the card wasn't hand-written and can simply be deleted if
+/// unwanted (a deleted import never re-imports).
+struct HealthImportChip: View {
+    var foreground: CardForeground = .standard
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "heart.fill")
+                .font(.system(size: 9, weight: .semibold))
+            Text("Apple Health")
+                .font(.DS.sans(size: 11, weight: .semibold))
+        }
+        .foregroundStyle(foreground.tertiary)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(Capsule().fill(foreground.tertiary.opacity(0.12)))
+        .accessibilityLabel("Auto-imported from Apple Health")
+    }
 }

@@ -85,6 +85,12 @@ final class HealthStore {
             lastRefreshed = now
             lastError = nil
             log.info("Health refresh: \(self.week.count) days, \(self.weekWorkouts.count) workouts")
+            // Auto-import new sessions as journal cards (dedupe by HK
+            // uuid; removed imports never return). Runs after the data
+            // lands so the dashboard never waits on inserts.
+            if let userId = AuthStore.shared.currentUserId {
+                await HealthAutoImporter.importNew(userId: userId, workouts: weekWorkouts)
+            }
         } catch {
             lastError = error.localizedDescription
             log.error("Health refresh failed: \(error.localizedDescription)")

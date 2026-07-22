@@ -63,8 +63,15 @@ struct ColorHexTests {
         assertRGB(Color.DS.cream, mode: .light, expected: (245, 243, 240))
     }
 
-    @Test func sageLightMatchesCSS() {
-        // #5A7B6D = R=90, G=123, B=109
+    @Test @MainActor func sageLightMatchesCSS() {
+        // #5A7B6D = R=90, G=123, B=109.
+        // `Color.DS.sage` resolves through the SHARED ThemeStore, so
+        // pin the selection to sage for the assertion and restore after
+        // — otherwise this test asserts whatever theme ambient state
+        // holds (bit us on fresh simulators where suite order differed).
+        let previous = ThemeStore.shared.primary.id
+        _ = ThemeStore.shared.select(id: "sage")
+        defer { _ = ThemeStore.shared.select(id: previous) }
         assertRGB(Color.DS.sage, mode: .light, expected: (90, 123, 109))
     }
 
@@ -90,8 +97,12 @@ struct ColorHexTests {
         assertRGB(Color.DS.ink, mode: .dark, expected: (245, 243, 240))
     }
 
-    @Test func sageDarkLifts() {
-        // #7FA594 = R=127, G=165, B=148 — lifted sage for dark legibility
+    @Test @MainActor func sageDarkLifts() {
+        // #7FA594 = R=127, G=165, B=148 — lifted sage for dark legibility.
+        // Same shared-store pinning as sageLightMatchesCSS.
+        let previous = ThemeStore.shared.primary.id
+        _ = ThemeStore.shared.select(id: "sage")
+        defer { _ = ThemeStore.shared.select(id: previous) }
         assertRGB(Color.DS.sage, mode: .dark, expected: (127, 165, 148))
     }
 

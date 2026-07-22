@@ -46,6 +46,7 @@ struct DashboardScreen: View {
                 if health.connection == .connected {
                     statGrid
                     workoutsCard
+                    healthFooter
                 }
 
                 if featuredExercise != nil {
@@ -63,6 +64,9 @@ struct DashboardScreen: View {
             .padding(.bottom, 24)
         }
         .background(Color.DS.bg1)
+        // Native manual-refetch gesture. Health reads are on-device and
+        // cheap; this also refetches the journal-backed widgets.
+        .refreshable { await refreshEverything() }
         .task(id: AuthStore.shared.currentUserId) {
             // Health and journal widgets load CONCURRENTLY — a slow or
             // wedged HealthKit daemon (seen on cloned test simulators)
@@ -111,6 +115,58 @@ struct DashboardScreen: View {
                 .presentationDragIndicator(.visible)
             }
         }
+    }
+
+    /// Full manual refresh: connection re-check + Health pull + journal
+    /// widgets. Wired to pull-to-refresh and the footer button.
+    private func refreshEverything() async {
+        await health.refreshConnection()
+        await health.refresh()
+        await loadJournalWidgets()
+    }
+
+    /// "Apple Health · updated 10:24 AM" + a manual refresh affordance.
+    /// Absolute time (not "2 min ago") so the stamp stays truthful
+    /// without a ticking re-render; day prefix appears once the stamp
+    /// is no longer from today.
+    private var healthFooter: some View {
+        HStack(spacing: 8) {
+            Text(healthUpdatedLabel)
+                .font(.DS.sans(size: 11, weight: .regular))
+                .foregroundStyle(Color.DS.ink.opacity(0.5))
+            Spacer(minLength: 0)
+            Button {
+                Task { await refreshEverything() }
+            } label: {
+                if health.isLoading {
+                    ProgressView()
+                        .tint(Color.DS.sageDeep)
+                        .scaleEffect(0.7)
+                        .frame(width: 22, height: 22)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.DS.sageDeep)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(health.isLoading)
+            .accessibilityLabel("Refresh Health data")
+        }
+        .padding(.horizontal, 2)
+    }
+
+    private var healthUpdatedLabel: String {
+        guard let stamp = health.lastRefreshed else {
+            return "Apple Health · not fetched yet"
+        }
+        let time = stamp.formatted(.dateTime.hour().minute())
+        if Calendar.current.isDateInToday(stamp) {
+            return "Apple Health · updated \(time)"
+        }
+        return "Apple Health · updated \(stamp.formatted(.dateTime.month(.abbreviated).day())), \(time)"
     }
 
     private func loadJournalWidgets() async {

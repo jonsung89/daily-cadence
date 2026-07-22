@@ -172,6 +172,24 @@ final class NotesRepository {
         return result
     }
 
+    /// Health auto-import dedupe — every HK session uuid ever imported
+    /// for this user, INCLUDING soft-deleted rows: a removed import is
+    /// a tombstone ("the user said no"), not an invitation to re-import.
+    func fetchImportedHealthUUIDs(userId: UUID) async throws -> Set<String> {
+        struct Row: Decodable {
+            struct SD: Decodable { let hk_uuid: String? }
+            let structured_data: SD?
+        }
+        let rows: [Row] = try await AppSupabase.client
+            .from("notes")
+            .select("structured_data")
+            .eq("user_id", value: userId)
+            .eq("structured_data->>kind", value: "health_import")
+            .execute()
+            .value
+        return Set(rows.compactMap { $0.structured_data?.hk_uuid })
+    }
+
     /// Persists a new note. Returns the server-assigned `id` so the caller
     /// can replace the optimistic client UUID with the canonical one.
     /// **Phase F.1.1**: media bytes (standalone media notes + inline media
@@ -356,9 +374,18 @@ final class NotesRepository {
             // Workout log rides structured_data alongside the text body
             // (`{"kind": "workout", "entries": [...]}`). Empty log → null
             // so the `workout_sets` view + partial index skip the row.
-            structuredData = note.workoutEntries.isEmpty
-                ? nil
-                : .workout(entries: note.workoutEntries)
+            // Health imports carry their provenance envelope instead
+            // (imports never have a set log in v1).
+            if !note.workoutEntries.isEmpty {
+                structuredData = .workout(
+                    entries: note.workoutEntries,
+                    durationSeconds: note.workoutDurationSeconds
+                )
+            } else if let hkUUID = note.healthImportUUID {
+                structuredData = .healthImport(uuid: hkUUID)
+            } else {
+                structuredData = nil
+            }
         case .stat(let t, let value, let sub):
             title = t.isEmpty ? nil : t
             structuredData = .stat(value: value, sub: sub)
@@ -663,8 +690,14 @@ final class NotesRepository {
         // first, then let the content decode fall through to the text
         // path below.
         var workoutEntries: [WorkoutEntry] = []
-        if case .workout(let entries)? = row.structured_data {
+        var workoutDuration: Int? = nil
+        var healthImportUUID: String? = nil
+        if case .workout(let entries, let durationSeconds)? = row.structured_data {
             workoutEntries = entries
+            workoutDuration = durationSeconds
+        }
+        if case .healthImport(let uuid)? = row.structured_data {
+            healthImportUUID = uuid
         }
 
         let content: MockNote.Content
@@ -676,7 +709,7 @@ final class NotesRepository {
                 content = .list(title: row.title ?? "", items: items)
             case .quote(let text):
                 content = .quote(text: text)
-            case .workout, .unknown:
+            case .workout, .healthImport, .unknown:
                 // Not content variants — handled above / ignored. The
                 // guard on `isContentVariant` means we never land here;
                 // the cases exist to keep the switch exhaustive.
@@ -722,7 +755,9 @@ final class NotesRepository {
             completedAt: row.completed_at,
             cancelledAt: row.cancelled_at,
             recurredFromId: row.recurred_from_id,
-            workoutEntries: workoutEntries
+            workoutEntries: workoutEntries,
+            workoutDurationSeconds: workoutDuration,
+            healthImportUUID: healthImportUUID
         )
     }
 }
@@ -941,23 +976,27 @@ private enum StructuredDataDTO: Codable, Hashable {
     case stat(value: String, sub: String?)
     case list(items: [String])
     case quote(text: String)
-    case workout(entries: [WorkoutEntry])
+    case workout(entries: [WorkoutEntry], durationSeconds: Int?)
+    case healthImport(uuid: String)
     case unknown
 
     /// True for the variants that map to a `MockNote.Content` case.
     var isContentVariant: Bool {
         switch self {
-        case .stat, .list, .quote:  return true
-        case .workout, .unknown:    return false
+        case .stat, .list, .quote:                return true
+        case .workout, .healthImport, .unknown:   return false
         }
     }
 
     private enum CodingKeys: String, CodingKey {
         case kind, value, sub, items, text, entries
+        case durationSeconds = "duration_s"
+        case hkUUID = "hk_uuid"
     }
 
     private enum Kind: String, Codable {
         case stat, list, quote, workout
+        case healthImport = "health_import"
     }
 
     init(from decoder: Decoder) throws {
@@ -978,7 +1017,12 @@ private enum StructuredDataDTO: Codable, Hashable {
         case .quote:
             self = .quote(text: try c.decode(String.self, forKey: .text))
         case .workout:
-            self = .workout(entries: try c.decodeIfPresent([WorkoutEntry].self, forKey: .entries) ?? [])
+            self = .workout(
+                entries: try c.decodeIfPresent([WorkoutEntry].self, forKey: .entries) ?? [],
+                durationSeconds: try c.decodeIfPresent(Int.self, forKey: .durationSeconds)
+            )
+        case .healthImport:
+            self = .healthImport(uuid: try c.decodeIfPresent(String.self, forKey: .hkUUID) ?? "")
         }
     }
 
@@ -995,9 +1039,13 @@ private enum StructuredDataDTO: Codable, Hashable {
         case .quote(let text):
             try c.encode(Kind.quote, forKey: .kind)
             try c.encode(text, forKey: .text)
-        case .workout(let entries):
+        case .workout(let entries, let durationSeconds):
             try c.encode(Kind.workout, forKey: .kind)
             try c.encode(entries, forKey: .entries)
+            try c.encodeIfPresent(durationSeconds, forKey: .durationSeconds)
+        case .healthImport(let uuid):
+            try c.encode(Kind.healthImport, forKey: .kind)
+            try c.encode(uuid, forKey: .hkUUID)
         case .unknown:
             // Never encoded — `.unknown` only exists as a decode
             // fallback, and encodeForInsert never constructs it. Encode

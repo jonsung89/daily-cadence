@@ -155,7 +155,7 @@ final class WorkoutFlowUITests: XCTestCase {
         XCTAssertTrue(exerciseRow.waitForExistence(timeout: 10), "Card should list the exercise")
         let topSet = app.staticTexts["225 lb × 5"].firstMatch
         XCTAssertTrue(topSet.waitForExistence(timeout: 3), "Card should show the top set")
-        let summaryRow = app.staticTexts["1 exercise · 1 set · 1,125 lb"].firstMatch
-        XCTAssertTrue(summaryRow.waitForExistence(timeout: 3), "Card should render the aggregate volume line")
+        let summaryRow = app.staticTexts["1 exercise · 1 set"].firstMatch
+        XCTAssertTrue(summaryRow.waitForExistence(timeout: 3), "Card should render the aggregate line")
     }
 }

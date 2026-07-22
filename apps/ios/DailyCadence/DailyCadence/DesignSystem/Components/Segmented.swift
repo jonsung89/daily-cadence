@@ -24,6 +24,11 @@ struct Segmented<ID: Hashable>: View {
     let options: [SegmentedOption<ID>]
     @Binding var selection: ID
 
+    /// Namespace for the sliding active-pill (native segmented-control
+    /// feel): the thumb capsule is matched across segments so selection
+    /// changes GLIDE instead of teleporting.
+    @Namespace private var thumbNamespace
+
     var body: some View {
         HStack(spacing: 2) {
             ForEach(options) { option in
@@ -37,7 +42,7 @@ struct Segmented<ID: Hashable>: View {
     private func segment(for option: SegmentedOption<ID>) -> some View {
         let isActive = selection == option.id
         return Button {
-            withAnimation(.easeOut(duration: 0.14)) {
+            withAnimation(.snappy(duration: 0.25)) {
                 selection = option.id
             }
         } label: {
@@ -52,15 +57,17 @@ struct Segmented<ID: Hashable>: View {
             .foregroundStyle(isActive ? Color.DS.ink : Color.DS.fg2)
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
-            .background(
-                Capsule()
-                    .fill(isActive ? Color.DS.bg2 : Color.clear)
-                    .shadow(
-                        color: isActive ? Color(hex: 0x2C2620, opacity: 0.08) : .clear,
-                        radius: 1,
-                        y: 1
-                    )
-            )
+            .background {
+                // The sliding thumb: one shared matched-geometry
+                // capsule that glides between segments on selection
+                // (native UISegmentedControl feel).
+                if isActive {
+                    Capsule()
+                        .fill(Color.DS.bg2)
+                        .shadow(color: Color(hex: 0x2C2620, opacity: 0.08), radius: 1, y: 1)
+                        .matchedGeometryEffect(id: "segmented.thumb", in: thumbNamespace)
+                }
+            }
         }
         .buttonStyle(.plain)
         .accessibilityLabel(option.title)

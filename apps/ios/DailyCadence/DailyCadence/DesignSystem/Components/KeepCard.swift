@@ -112,6 +112,13 @@ struct KeepCard: View {
         return false
     }
 
+    /// Dynamic-contrast foreground palette: dark user swatches flip the
+    /// card's text to warm near-white (WCAG luminance pick). Type-tint
+    /// defaults keep ink.
+    private var cardForeground: CardForeground {
+        CardForeground.forBackground(note.resolvedBackgroundStyle, colorScheme: colorScheme)
+    }
+
     var body: some View {
         Group {
             if note.isMediaNote, let media = note.mediaPayload {
@@ -363,9 +370,12 @@ struct KeepCard: View {
     private func textContent(title: String, body: [TextBlock]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
-                .font(note.titleStyle.resolvedFont(defaultFontId: "inter", size: 14, weight: .semibold))
-                .foregroundStyle(note.titleStyle.resolvedColor(default: Color.DS.ink))
-                .lineSpacing(14 * 0.3)
+                // Keep-scale typography (Jon, 2026-07-22): 16pt title /
+                // 14pt body matches Google Keep's grid cards; the prior
+                // 14/12 read cramped and strained on tinted surfaces.
+                .font(note.titleStyle.resolvedFont(defaultFontId: "inter", size: 16, weight: .semibold))
+                .foregroundStyle(note.titleStyle.resolvedColor(default: cardForeground.primary))
+                .lineSpacing(16 * 0.3)
                 .frame(maxWidth: .infinity, alignment: .leading)
             ForEach(body) { block in
                 bodyBlockView(block)
@@ -376,9 +386,15 @@ struct KeepCard: View {
                 WorkoutSummaryView(
                     entries: note.workoutEntries,
                     accentColor: note.type.color,
-                    maxRows: 3
+                    maxRows: 3,
+                    foreground: cardForeground,
+                    durationSeconds: note.workoutDurationSeconds
                 )
                 .padding(.top, 2)
+            }
+            if note.healthImportUUID != nil {
+                HealthImportChip(foreground: cardForeground)
+                    .padding(.top, 2)
             }
         }
     }
@@ -389,13 +405,14 @@ struct KeepCard: View {
         case .paragraph(let text):
             if !text.characters.isEmpty {
                 Text(text)
-                    .font(.DS.sans(size: 12, weight: .regular))
+                    .font(.DS.sans(size: 14, weight: .regular))
                     // Phase E.5.22b — secondary body text on tinted cards.
                     // Bumped from `fg2` (warm gray) to `ink @ 0.75` so the
                     // text reads against saturated card bgs in both modes
                     // without being as loud as the title's full ink.
-                    .foregroundStyle(Color.DS.ink.opacity(0.75))
-                    .lineSpacing(12 * 0.5)
+                    // 2026-07-22: 12pt → 14pt for the Keep type scale.
+                    .foregroundStyle(cardForeground.secondary)
+                    .lineSpacing(14 * 0.5)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         case .media(let payload, let size):

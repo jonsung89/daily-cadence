@@ -236,6 +236,25 @@ struct TimelineScreen: View {
 
                     content
                         .padding(.horizontal, horizontalPadding(for: viewMode))
+                        // Phase F.0.3 — horizontal swipe between days,
+                        // scoped to the DAY CONTENT only (2026-07-22).
+                        // It used to sit on the whole ScrollView, which
+                        // meant a week-strip swipe fired BOTH the
+                        // strip's week paging (+7) and this day shift
+                        // (+1) — the "Tue 22 → Thu 30" drift.
+                        // `simultaneous` keeps vertical scroll working;
+                        // the horizontal-dominance guard (1.5× vertical,
+                        // 60pt minimum) keeps casual scrolls from
+                        // registering.
+                        .simultaneousGesture(
+                            DragGesture(minimumDistance: 30, coordinateSpace: .local)
+                                .onEnded { value in
+                                    let dx = value.translation.width
+                                    let dy = value.translation.height
+                                    guard abs(dx) > abs(dy) * 1.5, abs(dx) > 60 else { return }
+                                    TimelineStore.shared.shiftSelectedDate(byDays: dx > 0 ? -1 : 1)
+                                }
+                        )
                         // Phase F.1.2.pageflip — `.id(selectedDate)`
                         // forces SwiftUI to treat each day's content
                         // as a new view identity, which lets the
@@ -248,6 +267,11 @@ struct TimelineScreen: View {
                         // not the empty state flash.
                         .id(TimelineStore.shared.selectedDate)
                         .transition(.opacity)
+                        // Phase F.1.2.pageflip — the day-switch
+                        // crossfade, scoped to the CONTENT subtree
+                        // (was on the whole ScrollView, which also
+                        // animated the header's chevron layout).
+                        .animation(.easeInOut(duration: 0.28), value: TimelineStore.shared.selectedDate)
                 }
             }
             // Phase E.5.3 — iOS 17+ `.contentMargins(.bottom, _:, for: .scrollContent)`
@@ -276,24 +300,6 @@ struct TimelineScreen: View {
             .animation(.easeOut(duration: 0.2), value: isLoadingNotes)
             .animation(.easeOut(duration: 0.18), value: viewMode)
             .animation(.easeOut(duration: 0.18), value: boardLayout)
-            // Phase F.1.2.pageflip — drives the `.id(selectedDate)`
-            // crossfade on content. Slightly longer than the view-
-            // mode animation so the day-switch reads as a deliberate
-            // content change rather than a snap.
-            .animation(.easeInOut(duration: 0.28), value: TimelineStore.shared.selectedDate)
-            // Phase F.0.3 — horizontal swipe between days. `simultaneous`
-            // so vertical scroll keeps working; the strict horizontal-
-            // dominance guard (1.5× the vertical translation, plus a
-            // 60pt minimum) ensures only intentional swipes register.
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 30, coordinateSpace: .local)
-                    .onEnded { value in
-                        let dx = value.translation.width
-                        let dy = value.translation.height
-                        guard abs(dx) > abs(dy) * 1.5, abs(dx) > 60 else { return }
-                        TimelineStore.shared.shiftSelectedDate(byDays: dx > 0 ? -1 : 1)
-                    }
-            )
         }
         // Phase F.1.1b'.zoom — viewer overlay lives at `RootView` so
         // its z-order is above the TabBar. Cards pull the tap handler
@@ -586,6 +592,10 @@ struct TimelineScreen: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.85)))
                 }
             }
+            // Scoped driver for the Today pill's in/out transition —
+            // keyed to the boolean (not the date) so day-to-day
+            // navigation between two non-today days animates nothing.
+            .animation(.easeOut(duration: 0.18), value: TimelineStore.shared.isViewingToday)
 
             // Phase F.1.2.weekstrip — minimal motivational indicator.
             // Sits between the date row and the view toggle so the user
@@ -593,7 +603,13 @@ struct TimelineScreen: View {
             weekStrip
                 .padding(.top, 6)
         }
-        .animation(.easeOut(duration: 0.18), value: TimelineStore.shared.selectedDate)
+        // Deliberately NO animation keyed to `selectedDate` here (and
+        // none inherited — see the content-scoped crossfade below): the
+        // serif date's width changes per day, and animating that layout
+        // made the trailing chevron GLIDE like a pressed button on
+        // every day/week navigation (Jon, 2026-07-22). The title is
+        // designed to snap (contentTransition .identity); now its row
+        // snaps with it.
     }
 
     /// Wraps `WeekStripView` with bindings to the live stores.
@@ -1025,15 +1041,67 @@ struct TimelineScreen: View {
         }
     }
 
+    /// One precomputed model per timeline row. Built in a single pass
+    /// BEFORE the ForEach so row closures never subscript the ambient
+    /// `notes` array — an index captured by a row closure can outlive
+    /// an array swap during day navigation (week-strip paging crashed
+    /// exactly there: `notes[index]` on a freshly shortened day).
+    private struct TimelineRowModel: Identifiable {
+        let note: MockNote
+        let showsHourHeader: Bool
+        let headerRailHidden: Bool
+        let lineStyle: TimelineLineStyle
+        var id: UUID { note.id }
+    }
+
+    private var timelineRows: [TimelineRowModel] {
+        let cal = Calendar.current
+        let count = notes.count
+
+        func sameHour(_ a: Int, _ b: Int) -> Bool {
+            guard a >= 0, b < count,
+                  let da = notes[a].occurredAt,
+                  let db = notes[b].occurredAt
+            else { return false }
+            return cal.isDate(da, equalTo: db, toGranularity: .hour)
+        }
+
+        return notes.enumerated().map { index, note in
+            // Rail segments are scoped to the HOUR GROUP — the line
+            // breaks at each header so groups read as distinct
+            // segments under their "9 AM" label.
+            let firstOfGroup = !sameHour(index - 1, index)
+            let lastOfGroup = !sameHour(index, index + 1)
+            let style: TimelineLineStyle = {
+                switch (firstOfGroup, lastOfGroup) {
+                case (true, true):   return .dotOnly
+                case (true, false):  return .belowDotOnly
+                case (false, true):  return .aboveDotOnly
+                case (false, false): return .full
+                }
+            }()
+            return TimelineRowModel(
+                note: note,
+                showsHourHeader: firstOfGroup && note.occurredAt != nil,
+                headerRailHidden: index == 0,
+                lineStyle: style
+            )
+        }
+    }
+
     private var timelineView: some View {
         VStack(spacing: 0) {
-            ForEach(Array(notes.enumerated()), id: \.element.id) { index, note in
+            ForEach(timelineRows) { row in
+                let note = row.note
+                if row.showsHourHeader, let date = note.occurredAt {
+                    TimelineHourHeader(date: date)
+                }
                 TimelineItem(
                     occurredAt: note.occurredAt,
                     type: note.type,
-                    lineStyle: lineStyle(for: index),
+                    lineStyle: row.lineStyle,
                     reminderState: ReminderState.resolve(note),
-                    showsHour: showsHour(at: index)
+                    compactTime: true
                 ) {
                     NoteCard(
                         type: note.type,
@@ -1053,29 +1121,16 @@ struct TimelineScreen: View {
                         completedAt: note.completedAt,
                         cancelledAt: note.cancelledAt,
                         workoutEntries: note.workoutEntries,
-                        inlineMediaCount: note.textBodyBlocks.filter(\.isMedia).count
+                        workoutDurationSeconds: note.workoutDurationSeconds,
+                        isHealthImport: note.healthImportUUID != nil,
+                        inlinePhotoCount: note.textBodyBlocks.filter { $0.mediaKind == .image }.count,
+                        inlineVideoCount: note.textBodyBlocks.filter { $0.mediaKind == .video }.count
                     )
                 }
             }
         }
     }
 
-    /// Hour-grouped timestamps: full hour stack only on the first note
-    /// of each hour; same-hour successors show ":mm" (see TimelineItem).
-    private func showsHour(at index: Int) -> Bool {
-        guard index > 0,
-              let current = notes[index].occurredAt,
-              let previous = notes[index - 1].occurredAt
-        else { return true }
-        return !Calendar.current.isDate(current, equalTo: previous, toGranularity: .hour)
-    }
-
-    private func lineStyle(for index: Int) -> TimelineLineStyle {
-        if notes.count == 1 { return .dotOnly }
-        if index == 0 { return .belowDotOnly }
-        if index == notes.count - 1 { return .aboveDotOnly }
-        return .full
-    }
 
     // MARK: - Empty state
 

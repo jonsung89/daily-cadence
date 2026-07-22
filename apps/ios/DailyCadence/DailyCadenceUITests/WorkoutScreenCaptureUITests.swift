@@ -132,7 +132,7 @@ final class WorkoutScreenCaptureUITests: XCTestCase {
 
         // Select the live exercise and show the sets editor with
         // last-logged placeholders.
-        let row = app.buttons["UITest Squat"].firstMatch
+        let row = app.buttons["Back Squat"].firstMatch
         if row.waitForExistence(timeout: 3) {
             row.tap()
             let cta = app.buttons["Add 1 exercise"].firstMatch
@@ -141,7 +141,7 @@ final class WorkoutScreenCaptureUITests: XCTestCase {
                 Thread.sleep(forTimeInterval: 1.0)
                 snap(app, "42-entry-card-live")
                 // Progress chart via the entry menu.
-                app.buttons["UITest Squat options"].firstMatch.tap()
+                app.buttons["Back Squat options"].firstMatch.tap()
                 let progress = app.buttons["View progress"].firstMatch
                 if progress.waitForExistence(timeout: 3) {
                     progress.tap()

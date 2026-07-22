@@ -74,6 +74,14 @@ struct TextBlock: Hashable, Identifiable {
         if case .media = kind { return true }
         return false
     }
+
+    /// The media payload's kind (image/video) when this is a media
+    /// block; `nil` for paragraphs. Drives the timeline's type-aware
+    /// media indicator ("1 photo" vs "1 video").
+    var mediaKind: MediaPayload.Kind? {
+        if case .media(let payload, _) = kind { return payload.kind }
+        return nil
+    }
 }
 
 /// User-controlled display size for an inline media block. Mirrors

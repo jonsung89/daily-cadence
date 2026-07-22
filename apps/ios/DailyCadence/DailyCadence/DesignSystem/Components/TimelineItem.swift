@@ -46,12 +46,12 @@ struct TimelineItem<Trailing: View>: View {
     /// for resolved). `nil` for non-reminder rows — the regular
     /// pigment dot still renders.
     let reminderState: ReminderState?
-    /// Hour-grouped timestamps (Jon, 2026-07-22): the first note of an
-    /// hour shows the full stack (hour / minute / AM); later notes in
-    /// the same hour show only ":mm" — the repeated big hour read as
-    /// noise on busy hours. Agenda-view convention (Apple Health,
-    /// Google Calendar).
-    let showsHour: Bool
+    /// Hour-grouped timestamps, round 2 (Jon, 2026-07-22): the hour
+    /// lives in a `TimelineHourHeader` above each group, and every card
+    /// shows a compact single-line "9:07" — small, light, unambiguous
+    /// (the ":13"-only variant read like seconds). Agenda-view
+    /// convention (Apple Health, Google Calendar).
+    let compactTime: Bool
     @ViewBuilder let trailing: () -> Trailing
 
     init(
@@ -59,56 +59,15 @@ struct TimelineItem<Trailing: View>: View {
         type: NoteType,
         lineStyle: TimelineLineStyle = .full,
         reminderState: ReminderState? = nil,
-        showsHour: Bool = true,
+        compactTime: Bool = false,
         @ViewBuilder trailing: @escaping () -> Trailing
     ) {
         self.occurredAt = occurredAt
         self.type = type
         self.lineStyle = lineStyle
         self.reminderState = reminderState
-        self.showsHour = showsHour
+        self.compactTime = compactTime
         self.trailing = trailing
-    }
-
-    /// Three-line stack: hour (semibold) over minute (regular) over
-    /// period (smaller, dimmer, hidden in 24-hour locales). Hour and
-    /// minute share size so they line up as a typographic block;
-    /// weight carries the hour-emphasis instead of size. `monospacedDigit`
-    /// keeps "08" and "39" exactly the same width.
-    @ViewBuilder
-    private var timeColumn: some View {
-        VStack(alignment: .center, spacing: 0) {
-            if let occurredAt {
-                let parts = Self.formatTime(occurredAt)
-                if showsHour {
-                    Text(parts.hour)
-                        .font(.system(size: 16, weight: .heavy))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.DS.ink)
-                    Text(parts.minute)
-                        .font(.system(size: 16, weight: .regular))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.DS.ink)
-                    if let period = parts.period {
-                        Text(period)
-                            .font(.system(size: 12, weight: .regular))
-                            .foregroundStyle(Color.DS.ink.opacity(0.6))
-                            .padding(.top, 1)
-                    }
-                } else {
-                    // Same hour as the note above: minutes only.
-                    Text(":" + parts.minute)
-                        .font(.system(size: 16, weight: .regular))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.DS.ink.opacity(0.65))
-                }
-            } else {
-                Text("\u{2014}")  // em-dash placeholder
-                    .font(.system(size: 16, weight: .regular))
-                    .foregroundStyle(Color.DS.ink.opacity(0.6))
-            }
-        }
-        .lineLimit(1)
     }
 
     /// Splits a date into the three parts the stacked column renders.
@@ -163,34 +122,19 @@ struct TimelineItem<Trailing: View>: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            // Three-line stacked time column. Each line is at most 2
-            // characters wide ("12" / "59" / "PM"). Hour + minute
-            // share font size + monospaced digits so the two lines
-            // are exactly the same pixel width and stack as a clean
-            // typographic block; weight does the emphasis work
-            // (semibold hour, regular minute). Centered so the digits
-            // align on a shared vertical axis even when the AM/PM
-            // glyph below is a slightly different rendered width.
-            timeColumn
-                // `.trailing` so the digits hug the rail side of the
-                // column instead of floating in the middle — visually
-                // tightens the time → rail relationship and balances
-                // the whitespace on either side of the time block
-                // against the screen edge. The VStack's own
-                // `.center` alignment is what keeps hour / minute /
-                // period stacked on a shared axis.
-                .frame(width: 32, alignment: .trailing)
-                .padding(.top, 13)
-
-            // Rail column — line + dot/bell centered in a 20pt-wide lane
+        // 2026-07-22 layout: the old 32pt stacked time column is gone —
+        // the rail lane hugs the screen edge and the (compact) time
+        // sits at the card's top-left instead, buying the card ~44pt
+        // of width. The rail line breaks per hour group (the caller
+        // computes group-scoped `lineStyle`s), so each hour reads as
+        // its own segment under its header.
+        HStack(alignment: .top, spacing: 12) {
+            // Slim rail lane — line + dot/bell.
             ZStack(alignment: .top) {
-                // Vertical rail line — drawn first so the marker covers it
                 railLine
-                // Marker with cream ring so the line appears "broken" at it.
-                // Reminder rows swap the inner pigment circle for a bell
-                // glyph in the same pigment color — same visual footprint,
-                // different shape.
+                // Marker with cream ring so the line appears "broken"
+                // at it. Reminder rows swap the pigment circle for a
+                // bell glyph in the same color.
                 ZStack {
                     Circle()
                         .fill(Color.DS.bg1)
@@ -206,13 +150,19 @@ struct TimelineItem<Trailing: View>: View {
                             .frame(width: 12, height: 12)
                     }
                 }
-                .padding(.top, 14)
             }
             .frame(width: 20)
 
-            // Trailing slot — typically a NoteCard
-            trailing()
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 5) {
+                // Compact clock time at the card's top-left ("9:07";
+                // the hour header above the group carries AM/PM).
+                Text(occurredAt.map(Self.compactTime) ?? "\u{2014}")
+                    .font(.system(size: 13, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.DS.ink.opacity(0.55))
+                trailing()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.bottom, 14)
     }
@@ -308,4 +258,41 @@ struct TimelineItem<Trailing: View>: View {
     .padding(.vertical, 20)
     .background(Color.DS.bg1)
     .preferredColorScheme(.dark)
+}
+
+extension TimelineItem {
+    /// "9:07" (12-hour locales, no period — the header carries AM/PM)
+    /// or "18:45" (24-hour). Hour drops its leading zero so the line
+    /// reads as a clock time at a glance.
+    static func compactTime(_ date: Date) -> String {
+        let parts = formatTime(date)
+        let hour = String(Int(parts.hour) ?? 0)
+        return "\(hour):\(parts.minute)"
+    }
+}
+
+/// Section header for an hour group on the timeline: "9 AM" as a
+/// substantial group label (2026-07-22 — the first pass was 11pt
+/// warm-gray and read as an afterthought). Aligned with the cards'
+/// leading edge; the rail deliberately BREAKS at headers so each hour
+/// group reads as its own segment.
+struct TimelineHourHeader: View {
+    let date: Date
+
+    var body: some View {
+        Text(Self.label(for: date))
+            .font(.DS.sans(size: 15, weight: .bold))
+            .tracking(0.6)
+            .textCase(.uppercase)
+            .foregroundStyle(Color.DS.ink.opacity(0.85))
+            .padding(.leading, 32)   // rail lane (20) + row spacing (12)
+            .padding(.top, 6)
+            .padding(.bottom, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// "9 AM" / "12 PM" (12-hour locales) or "18" style per locale.
+    static func label(for date: Date) -> String {
+        date.formatted(.dateTime.hour())
+    }
 }

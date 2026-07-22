@@ -93,21 +93,17 @@ struct WorkoutTests {
         #expect(entries.totalSetCount == 1)
     }
 
-    @Test func summaryLineSingularAndVolume() {
-        let entries = [
-            WorkoutEntry(name: "A", sets: [WorkoutSet(reps: 10, weightKg: 45.359237)]),
-        ]
-        // 10 × 45.359 kg = 453.59 kg → in lb exactly 1000.
-        let line = entries.summaryLine(unit: .pounds)
-        #expect(line == "1 exercise · 1 set · 1,000 lb")
-    }
+    @Test func summaryLineCountsOnly() {
+        // Volume deliberately absent from the card aggregate (kept in
+        // `totalVolumeKg` for stats surfaces).
+        let one = [WorkoutEntry(name: "A", sets: [WorkoutSet(reps: 10, weightKg: 45.359237)])]
+        #expect(one.summaryLine == "1 exercise · 1 set")
 
-    @Test func summaryLineOmitsVolumeForCardio() {
-        let entries = [
+        let several = [
+            WorkoutEntry(name: "A", sets: [WorkoutSet(reps: 5, weightKg: 100), WorkoutSet(reps: 5, weightKg: 100)]),
             WorkoutEntry(name: "Run", sets: [WorkoutSet(durationSeconds: 1800)]),
         ]
-        let line = entries.summaryLine(unit: .pounds)
-        #expect(line == "1 exercise · 1 set")
+        #expect(several.summaryLine == "2 exercises · 3 sets")
     }
 
     // MARK: - JSON contract (what the workout_sets SQL view reads)
@@ -183,6 +179,15 @@ struct WorkoutTests {
 
     @Test func formattedWithUnitSuffix() {
         #expect(WeightUnit.pounds.formattedWithUnit(fromKg: 45.359237) == "100 lb")
+    }
+
+    // MARK: - Session duration
+
+    @Test func durationFormatting() {
+        #expect(WorkoutDuration.formatted(seconds: 45 * 60) == "45m")
+        #expect(WorkoutDuration.formatted(seconds: 3600) == "1h")
+        #expect(WorkoutDuration.formatted(seconds: 68 * 60) == "1h 08m")
+        #expect(WorkoutDuration.formatted(seconds: 2 * 3600 + 30 * 60) == "2h 30m")
     }
 
     // MARK: - Number field parsing

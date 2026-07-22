@@ -161,10 +161,12 @@ struct RootView: View {
             )) {
                 guard let userId = AuthStore.shared.currentUserId else { return }
                 #if DEBUG
-                // Dev-only, launch-arg gated; no-op otherwise. Runs
-                // before the first load so the purged state is what
-                // renders.
+                // Dev-only, launch-arg gated; no-ops otherwise. Run
+                // before the first load so the purged/seeded state is
+                // what renders.
                 await TestDataJanitor.purgeIfRequested(userId: userId)
+                await WorkoutDevSeeder.seedIfRequested(userId: userId)
+                await DemoWeekSeeder.seedIfRequested(userId: userId)
                 #endif
                 if !TimelineStore.shared.hasLoaded {
                     await TimelineStore.shared.load(userId: userId)

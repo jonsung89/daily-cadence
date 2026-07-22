@@ -89,6 +89,18 @@ struct MockNote: Identifiable, Hashable {
     /// destroying it.
     let workoutEntries: [WorkoutEntry]
 
+    /// Session length in seconds (start = `occurredAt`, end = start +
+    /// duration). Rides the workout envelope in `structured_data` as
+    /// `duration_s`. `nil` = not tracked for this session.
+    let workoutDurationSeconds: Int?
+
+    /// Non-nil when this note was auto-imported from an Apple Health
+    /// workout session — holds the HK session UUID (lowercased) for
+    /// dedupe. Rides `structured_data` as `{"kind": "health_import",
+    /// "hk_uuid": ...}`. Cards render a provenance chip; deleting the
+    /// note leaves a tombstone row so the session never re-imports.
+    let healthImportUUID: String?
+
     /// Typed content variants. Mirrors the `kind` field in the design
     /// system's `Timeline.jsx` keepItems (`title` / `body` / `stat` / `list`
     /// / `quote`). In production these will be driven by per-type editor
@@ -176,7 +188,9 @@ struct MockNote: Identifiable, Hashable {
             completedAt: nil,
             cancelledAt: nil,
             recurredFromId: id,
-            workoutEntries: workoutEntries
+            workoutEntries: workoutEntries,
+            workoutDurationSeconds: workoutDurationSeconds,
+            healthImportUUID: healthImportUUID
         )
     }
 
@@ -193,7 +207,9 @@ struct MockNote: Identifiable, Hashable {
         completedAt: Date? = nil,
         cancelledAt: Date? = nil,
         recurredFromId: UUID? = nil,
-        workoutEntries: [WorkoutEntry] = []
+        workoutEntries: [WorkoutEntry] = [],
+        workoutDurationSeconds: Int? = nil,
+        healthImportUUID: String? = nil
     ) {
         self.id = id
         self.occurredAt = occurredAt
@@ -210,6 +226,8 @@ struct MockNote: Identifiable, Hashable {
         self.cancelledAt = cancelledAt
         self.recurredFromId = recurredFromId
         self.workoutEntries = workoutEntries
+        self.workoutDurationSeconds = workoutDurationSeconds
+        self.healthImportUUID = healthImportUUID
     }
 
     /// Display string for the timeline rail's left column. Locale-aware

@@ -95,18 +95,32 @@ struct NoteCard: View {
     /// Structured exercise log (Beyond-MVP). Non-empty → the text
     /// scaffold renders a `WorkoutSummaryView` below the message.
     let workoutEntries: [WorkoutEntry]
+    /// Session length for the summary's aggregate line.
+    let workoutDurationSeconds: Int?
+    /// Auto-imported from Apple Health → provenance chip on the card.
+    let isHealthImport: Bool
 
-    /// Count of inline media blocks in the note's text body. The
-    /// timeline's text scaffold doesn't render inline images (Board
-    /// does), so a note whose only content is a photo rendered as a
-    /// completely blank card — this drives a "N photos" indicator row
-    /// when there's no other visible content.
-    let inlineMediaCount: Int
+    /// Counts of inline media blocks in the note's text body, by kind.
+    /// The timeline's text scaffold doesn't render inline media (Board
+    /// does), so a note whose only content is media rendered as a
+    /// completely blank card — these drive a type-aware indicator row
+    /// ("1 photo" / "1 video" / "3 attachments") when there's no other
+    /// visible content.
+    let inlinePhotoCount: Int
+    let inlineVideoCount: Int
 
     /// Maximum rendered height for any timeline card. Tall portrait media
     /// or long messages are clipped to this. Slightly higher than `KeepCard`
     /// since the timeline is single-column and cards can afford more height.
     static let maxHeight: CGFloat = 520
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// Dynamic-contrast foreground for user-swatch backgrounds (WCAG
+    /// luminance pick; see CardForeground).
+    private var cardForeground: CardForeground {
+        CardForeground.forBackground(background, colorScheme: colorScheme)
+    }
 
     @State private var isMediaViewerPresented = false
 
@@ -137,7 +151,10 @@ struct NoteCard: View {
         completedAt: Date? = nil,
         cancelledAt: Date? = nil,
         workoutEntries: [WorkoutEntry] = [],
-        inlineMediaCount: Int = 0
+        workoutDurationSeconds: Int? = nil,
+        isHealthImport: Bool = false,
+        inlinePhotoCount: Int = 0,
+        inlineVideoCount: Int = 0
     ) {
         self.type = type
         self.title = title
@@ -157,7 +174,26 @@ struct NoteCard: View {
         self.completedAt = completedAt
         self.cancelledAt = cancelledAt
         self.workoutEntries = workoutEntries
-        self.inlineMediaCount = inlineMediaCount
+        self.workoutDurationSeconds = workoutDurationSeconds
+        self.isHealthImport = isHealthImport
+        self.inlinePhotoCount = inlinePhotoCount
+        self.inlineVideoCount = inlineVideoCount
+    }
+
+    private var mediaIndicatorIcon: String {
+        if inlineVideoCount > 0 && inlinePhotoCount > 0 { return "paperclip" }
+        return inlineVideoCount > 0 ? "video" : "photo"
+    }
+
+    private var mediaIndicatorLabel: String {
+        let total = inlinePhotoCount + inlineVideoCount
+        if inlineVideoCount > 0 && inlinePhotoCount > 0 {
+            return "\(total) attachments"
+        }
+        if inlineVideoCount > 0 {
+            return inlineVideoCount == 1 ? "1 video" : "\(inlineVideoCount) videos"
+        }
+        return inlinePhotoCount == 1 ? "1 photo" : "\(inlinePhotoCount) photos"
     }
 
     /// Lifecycle state for reminder-shaped notes. Computed once in the
@@ -346,12 +382,12 @@ struct NoteCard: View {
             }
             Text(title)
                 .font(titleStyle.resolvedFont(defaultFontId: "inter", size: 16, weight: .semibold))
-                .foregroundStyle(titleStyle.resolvedColor(default: Color.DS.ink))
+                .foregroundStyle(titleStyle.resolvedColor(default: cardForeground.primary))
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let message, !message.characters.isEmpty {
                 Text(message)
                     .font(.DS.sans(size: 14, weight: .regular))
-                    .foregroundStyle(Color.DS.fg2)
+                    .foregroundStyle(cardForeground.secondary)
                     .lineSpacing(14 * 0.5)  // line-height 1.5 ≈ 7pt extra line spacing
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -359,24 +395,29 @@ struct NoteCard: View {
                 WorkoutSummaryView(
                     entries: workoutEntries,
                     accentColor: type.color,
-                    maxRows: 4
+                    maxRows: 4,
+                    foreground: cardForeground,
+                    durationSeconds: workoutDurationSeconds
                 )
                 .padding(.top, 2)
             }
             // Media-only text note: without this the card renders
-            // completely blank on the timeline (inline images only
-            // render on the Board).
-            if inlineMediaCount > 0,
+            // completely blank on the timeline (inline media only
+            // renders on the Board).
+            if isHealthImport {
+                HealthImportChip(foreground: cardForeground)
+            }
+            if inlinePhotoCount + inlineVideoCount > 0,
                title.isEmpty,
                (message?.characters.isEmpty ?? true),
                workoutEntries.isEmpty {
                 HStack(spacing: 6) {
-                    Image(systemName: "photo")
+                    Image(systemName: mediaIndicatorIcon)
                         .font(.system(size: 12, weight: .regular))
-                    Text(inlineMediaCount == 1 ? "1 photo" : "\(inlineMediaCount) photos")
+                    Text(mediaIndicatorLabel)
                         .font(.DS.sans(size: 13, weight: .regular))
                 }
-                .foregroundStyle(Color.DS.fg2)
+                .foregroundStyle(Color.DS.ink.opacity(0.6))
             }
         }
         .padding(.horizontal, 16)

@@ -181,6 +181,23 @@ struct WorkoutSet: Identifiable, Hashable, Codable {
     }
 }
 
+// MARK: - Session duration
+
+enum WorkoutDuration {
+    /// "1h 05m" / "45m" — card + editor display for a session length.
+    static func formatted(seconds: Int) -> String {
+        let totalMinutes = seconds / 60
+        let h = totalMinutes / 60
+        let m = totalMinutes % 60
+        if h == 0 { return "\(m)m" }
+        if m == 0 { return "\(h)h" }
+        return String(format: "%dh %02dm", h, m)
+    }
+
+    /// Preset choices for the editor's quick menu.
+    static let presetsMinutes: [Int] = [30, 45, 60, 75, 90, 105, 120]
+}
+
 // MARK: - Weight unit preference
 
 /// Display unit for weights. Storage is always kg — this only affects
@@ -246,21 +263,18 @@ extension Array where Element == WorkoutEntry {
         reduce(0) { $0 + $1.sets.filter { !$0.isEmpty }.count }
     }
 
-    /// One-line summary for card rendering: "3 exercises · 24 sets ·
-    /// 12,450 lb" (volume omitted when zero, e.g. pure cardio days).
-    func summaryLine(unit: WeightUnit) -> String {
+    /// One-line summary for card rendering: "3 exercises · 24 sets".
+    /// Total volume was dropped from the card line (Jon, 2026-07-22) —
+    /// session poundage is a stats-surface metric, not journal-card
+    /// info; the per-exercise rows already carry the numbers people
+    /// track. `totalVolumeKg` stays available for chart surfaces.
+    var summaryLine: String {
         var parts: [String] = []
         let exerciseCount = count
         parts.append(exerciseCount == 1 ? "1 exercise" : "\(exerciseCount) exercises")
         let sets = totalSetCount
         if sets > 0 {
             parts.append(sets == 1 ? "1 set" : "\(sets) sets")
-        }
-        let volume = totalVolumeKg
-        if volume > 0 {
-            let display = unit.displayValue(fromKg: volume).rounded()
-            let formatted = Int(display).formatted(.number.grouping(.automatic))
-            parts.append("\(formatted) \(unit.rawValue)")
         }
         return parts.joined(separator: " · ")
     }

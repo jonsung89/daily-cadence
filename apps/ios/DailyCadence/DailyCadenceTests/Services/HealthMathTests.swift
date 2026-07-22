@@ -90,3 +90,46 @@ struct HealthMathTests {
         #expect(fallback.systemImage == "figure.mixed.cardio")
     }
 }
+
+/// Auto-import mapping + dedupe rules.
+struct HealthAutoImporterTests {
+
+    private func workout(name: String = "Walk", source: String = "Apple Watch") -> HealthWorkout {
+        HealthWorkout(
+            id: UUID(),
+            activityName: name,
+            systemImage: "figure.walk",
+            start: Date(timeIntervalSince1970: 1_800_000_000),
+            end: Date(timeIntervalSince1970: 1_800_000_000 + 27 * 60),
+            energyKcal: 120,
+            distanceMeters: 2414,   // 1.5 mi
+            sourceName: source
+        )
+    }
+
+    @Test func mappedNoteShape() {
+        let w = workout()
+        let note = HealthAutoImporter.note(for: w)
+        #expect(note.type == .activity)
+        #expect(note.timelineTitle == "Walk")
+        #expect(note.occurredAt == w.start)
+        #expect(note.tags == ["apple-health"])
+        #expect(note.healthImportUUID == w.id.uuidString.lowercased())
+        let message = String((note.timelineMessage ?? AttributedString()).characters)
+        #expect(message.contains("27 min"))
+        #expect(message.contains("via Apple Watch"))
+        #expect(message.contains("120 kcal"))
+    }
+
+    @Test func dedupeFiltersImported() {
+        let a = workout(), b = workout(name: "Run")
+        let existing: Set<String> = [a.id.uuidString.lowercased()]
+        let fresh = HealthAutoImporter.newSessions(from: [a, b], existingUUIDs: existing)
+        #expect(fresh.map(\.id) == [b.id])
+    }
+
+    @Test func emptyExistingImportsEverything() {
+        let list = [workout(), workout(name: "Run")]
+        #expect(HealthAutoImporter.newSessions(from: list, existingUUIDs: []).count == 2)
+    }
+}

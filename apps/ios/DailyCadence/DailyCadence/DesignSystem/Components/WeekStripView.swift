@@ -17,12 +17,12 @@ import UIKit
 /// sits above the TabView so it never moves with the date row.
 ///
 /// **Selection sync.** The TabView's selection (`visibleWeekStart`) is
-/// the start of the currently-displayed week. When the user pages,
-/// `selectedDay` shifts by the matching day delta to preserve the
-/// weekday (Apple Calendar pattern: viewing Wed → swipe → Wed of new
-/// week). When `selectedDay` changes externally (chevron tap, day
-/// picker, etc.), `visibleWeekStart` snaps to that week so the dial
-/// stays in sync.
+/// the start of the currently-displayed week. Paging navigates: the
+/// selection moves to the SAME WEEKDAY of the new week (Tue → Tue,
+/// Apple Calendar pattern), computed as week-start + weekday offset so
+/// it can't drift onto a neighbor day. When `selectedDay` changes
+/// externally (tap, chevron, day picker), `visibleWeekStart` snaps to
+/// that week so the dial stays in sync.
 ///
 /// Reads `WeekStripStore.shared.daysWithNotes`, `TimelineStore.shared.selectedDate`,
 /// `DayMarkStore.shared.marks` upstream — Observation wires re-renders.
@@ -40,9 +40,7 @@ struct WeekStripView: View {
     /// Days with at least one note. Match-by-startOfDay equality.
     let filledDays: Set<Date>
     /// Tap handler — caller routes to `TimelineStore.selectDate(...)`.
-    /// Also fired internally when the user pages between weeks (we
-    /// shift the selection by the day delta, then call this so the
-    /// upstream store updates).
+    /// Fired by date taps AND by week paging (same-weekday navigation).
     let onTap: (Date) -> Void
     /// Phase F.1.2.daymarks — emoji-by-day map, keyed by `startOfDay`.
     /// Defaults empty so existing callers (previews, tests) don't need
@@ -135,19 +133,23 @@ struct WeekStripView: View {
         }
         .padding(.vertical, 4)
         .onChange(of: visibleWeekStart) { oldValue, newValue in
-            // User paged the dial. Shift `selectedDay` by the same
-            // day delta so the weekday is preserved (Wed → Wed in the
-            // new week — Apple Calendar pattern). The upstream
-            // `onTap` callback updates `TimelineStore.selectedDate`,
-            // which then re-flows back as the new `selectedDay` prop
-            // — but `visibleWeekStart` already equals the new week,
-            // so the `.onChange(of: selectedDay)` handler short-
-            // circuits without re-animating.
+            // User paged the dial → navigate to the same WEEKDAY in
+            // the newly visible week (Tue → Tue; Apple Calendar
+            // pattern — confirmed wanted, Jon 2026-07-22). Computed as
+            // week-start + the selection's weekday offset rather than
+            // adding a ±7 delta: the offset construction cannot drift
+            // onto a neighboring weekday (the old delta math could
+            // land Tue → Wed).
             guard oldValue != newValue else { return }
-            let dayDelta = cal.dateComponents([.day], from: oldValue, to: newValue).day ?? 0
-            guard dayDelta != 0 else { return }
             UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-            let newSelected = cal.date(byAdding: .day, value: dayDelta, to: selectedDay) ?? selectedDay
+            let weekdayOffset = cal.dateComponents(
+                [.day],
+                from: Self.startOfWeek(for: selectedDay, calendar: cal),
+                to: cal.startOfDay(for: selectedDay)
+            ).day ?? 0
+            let clamped = min(max(weekdayOffset, 0), 6)
+            guard let newSelected = cal.date(byAdding: .day, value: clamped, to: newValue) else { return }
+            guard !cal.isDate(newSelected, inSameDayAs: selectedDay) else { return }
             onTap(newSelected)
         }
         .onChange(of: selectedDay) { _, newValue in

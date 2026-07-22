@@ -117,6 +117,10 @@ final class NoteDraftStore {
     /// `MockNote.workoutEntries`.
     var workoutEntries: [WorkoutEntry] = []
 
+    /// Session length in seconds (workout notes). Bound to the workout
+    /// section's Duration row.
+    var workoutDurationSeconds: Int? = nil
+
     init() {}
 
     /// True when the user has typed nothing and made no styling choices.
@@ -160,6 +164,7 @@ final class NoteDraftStore {
         tags = []
         dismissedSuggestedTags = []
         workoutEntries = []
+        workoutDurationSeconds = nil
     }
 
     /// Phase F.1.0 — pre-populates the draft from an existing note for
@@ -208,6 +213,7 @@ final class NoteDraftStore {
         notificationOffsets = note.notificationOffsets
         repeatRule = note.repeatRule
         workoutEntries = note.workoutEntries
+        workoutDurationSeconds = note.workoutDurationSeconds
         // Treat any pre-existing offsets as user intent so a schedule
         // change in the editor doesn't blow them away. Only an empty
         // offset set leaves the cascade free to re-suggest.
