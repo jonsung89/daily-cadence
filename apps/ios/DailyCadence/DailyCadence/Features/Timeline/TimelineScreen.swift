@@ -31,6 +31,10 @@ struct TimelineScreen: View {
     /// dismiss so the next plain Note tap doesn't carry a stale preset.
     @State private var editorPreset: NoteDraftPreset?
 
+    /// One-shot guard for the `-devPresentWorkoutEditor` auto-present
+    /// (DEBUG/UI-test only; DevFlags hard-returns false in Release).
+    @State private var didAutoPresentWorkoutEditor = false
+
     /// Drives the photo/video editor flow when the user picks
     /// "Photo or video" from the FAB menu (Phase E.3).
     @State private var isMediaPickerPresented = false
@@ -362,6 +366,16 @@ struct TimelineScreen: View {
             .padding(.trailing, 20)
             .padding(.bottom, 16)
         }
+        // Dev/UI-test entry: present the Workout editor directly (see
+        // DevFlags.presentWorkoutEditor for why the E2E test can't
+        // reliably tap through the FAB menu on every simulator).
+        .task {
+            if DevFlags.presentWorkoutEditor, !didAutoPresentWorkoutEditor {
+                didAutoPresentWorkoutEditor = true
+                editorPreset = .workout()
+                isEditorPresented = true
+            }
+        }
         .photosPicker(
             isPresented: $isMediaPickerPresented,
             selection: $mediaPickerItem,
@@ -401,6 +415,15 @@ struct TimelineScreen: View {
             onDismiss: { editorPreset = nil }
         ) {
             NoteEditorScreen(preset: editorPreset)
+                // Key the editor's identity to the preset. SwiftUI can
+                // evaluate this content closure eagerly (before the
+                // button/task's `editorPreset =` write is visible), and
+                // `@State` keeps the FIRST construction's storage for a
+                // given identity — so without this, the editor could
+                // present with the preset's nav title but the plain
+                // shared draft (General type, no seeds). Changing `.id`
+                // rebuilds the view + state once the real preset lands.
+                .id(editorPreset)
         }
         // Phase F.1.0 — edit-mode editor, presented when the user taps a
         // text card. Uses `.sheet(item:)` so the binding clears when the

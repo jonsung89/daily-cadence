@@ -249,6 +249,7 @@ struct WorkoutLogSection: View {
                     $0.weightKg = newDisplay.map { unit.kgValue(fromDisplay: $0) }
                 }
             }
+            .accessibilityIdentifier("workout.weightField")
             Text(unit.rawValue)
                 .font(.DS.sans(size: 12, weight: .regular))
                 .foregroundStyle(Color.DS.ink.opacity(0.45))
@@ -264,6 +265,7 @@ struct WorkoutLogSection: View {
                     $0.reps = newValue.map { Int($0.rounded()) }
                 }
             }
+            .accessibilityIdentifier("workout.repsField")
             Text("reps")
                 .font(.DS.sans(size: 12, weight: .regular))
                 .foregroundStyle(Color.DS.ink.opacity(0.45))

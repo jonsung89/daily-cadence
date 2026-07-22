@@ -17,6 +17,21 @@ enum DevFlags {
         #endif
     }
 
+    /// `-devPresentWorkoutEditor` — auto-present the FAB → Workout
+    /// editor on the Today screen's first appearance. Exists because
+    /// SwiftUI Menu popups report accessibility frames offset from
+    /// their visual rows on some simulator configs, making XCUITest
+    /// menu-item taps land on the wrong action; the E2E workout test
+    /// enters the editor through this flag instead. Human taps on the
+    /// real menu are unaffected (they aim at what they see).
+    static var presentWorkoutEditor: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.arguments.contains("-devPresentWorkoutEditor")
+        #else
+        return false
+        #endif
+    }
+
     /// `-devInitialTab <today|calendar|progress|library|settings>` —
     /// open the app on a specific tab. Lets headless simulator runs
     /// (simctl launch + screenshot) inspect any tab without UI-test

@@ -66,6 +66,44 @@ final class WorkoutScreenCaptureUITests: XCTestCase {
     }
 
     @MainActor
+    func testCaptureLiveWorkoutSurfaces() throws {
+        try XCTSkipIf(captureDir == nil, "CAPTURE_DIR not set — capture run only")
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestBypassOnboarding", "-devPresentWorkoutEditor"]
+        app.launch()
+
+        XCTAssertTrue(app.navigationBars["New workout"].waitForExistence(timeout: 10))
+        snap(app, "40-workout-editor-preset")
+
+        app.buttons["Add exercise"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Add exercise"].waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 2.5)   // catalog + last-logged fetch
+        snap(app, "41-picker-live-catalog")
+
+        // Select the live exercise and show the sets editor with
+        // last-logged placeholders.
+        let row = app.buttons["UITest Squat"].firstMatch
+        if row.waitForExistence(timeout: 3) {
+            row.tap()
+            let cta = app.buttons["Add 1 exercise"].firstMatch
+            if cta.waitForExistence(timeout: 3) {
+                cta.tap()
+                Thread.sleep(forTimeInterval: 1.0)
+                snap(app, "42-entry-card-live")
+                // Progress chart via the entry menu.
+                app.buttons["UITest Squat options"].firstMatch.tap()
+                let progress = app.buttons["View progress"].firstMatch
+                if progress.waitForExistence(timeout: 3) {
+                    progress.tap()
+                    Thread.sleep(forTimeInterval: 3.0)
+                    snap(app, "43-progress-chart-live")
+                }
+            }
+        }
+    }
+
+    @MainActor
     func testCaptureDashboardAndConnectHealth() throws {
         try XCTSkipIf(captureDir == nil, "CAPTURE_DIR not set — capture run only")
 
