@@ -42,8 +42,11 @@ final class WeekStripStore {
     private let repository: NotesRepository
     private let log = Logger(subsystem: "com.jonsung.DailyCadence", category: "WeekStripStore")
 
-    init(repository: NotesRepository = .shared) {
-        self.repository = repository
+    /// Optional-with-fallback instead of a `.shared` default argument —
+    /// default-arg thunks evaluate nonisolated and trip the Swift 6
+    /// isolation checks; the (MainActor) init body resolves cleanly.
+    init(repository: NotesRepository? = nil) {
+        self.repository = repository ?? .shared
     }
 
     /// Wipe user-scoped state — the dot set, the loaded-week marker.

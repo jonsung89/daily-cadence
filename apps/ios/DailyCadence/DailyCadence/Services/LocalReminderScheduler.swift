@@ -18,19 +18,29 @@ import UserNotifications
 /// with `DateComponents` resolved in `Calendar.current` — fires at the
 /// wall-clock target regardless of suspension / DST shifts.
 /// `UNTimeIntervalNotificationTrigger` would drift across either.
-actor LocalReminderScheduler: ReminderScheduler {
+///
+/// **`@MainActor` class, not an `actor`** (Swift 6 debt cleanup,
+/// 2026-07-22). Every caller is MainActor (views, TimelineStore,
+/// RootView), and the module's MainActor default isolation made the
+/// old actor's inferred-MainActor init unable to write actor storage
+/// under Swift 6 rules. MainActor confinement gives the same
+/// serialization the actor did; `UNUserNotificationCenter` itself is
+/// thread-safe.
+@MainActor
+final class LocalReminderScheduler: ReminderScheduler {
     static let shared = LocalReminderScheduler()
 
     /// The maximum number of pending notification requests the scheduler
     /// will register at once. iOS's per-app cap is ~64; we use 32 to
     /// leave headroom for future non-reminder notifications.
-    static let pendingCap = 32
+    /// `nonisolated` — plain constant, read from actor + test contexts.
+    nonisolated static let pendingCap = 32
 
     /// Identifier prefix for every reminder request the scheduler owns.
     /// `refreshAll()` removes only IDs starting with this prefix, so any
     /// future non-reminder notifications (haven't-logged-in nudges, etc.)
     /// stay untouched.
-    static let identifierPrefix = "reminder."
+    nonisolated static let identifierPrefix = "reminder."
 
     private let center: UNUserNotificationCenter
     private let repository: NotesRepository
@@ -44,14 +54,14 @@ actor LocalReminderScheduler: ReminderScheduler {
 
     /// Default debounce window for post-write refreshes (200 ms per
     /// spec §4.5). Exposed for tests to tighten if needed.
-    static let debounceMillis: UInt64 = 200
+    nonisolated static let debounceMillis: UInt64 = 200
 
     init(
         center: UNUserNotificationCenter = .current(),
-        repository: NotesRepository = .shared
+        repository: NotesRepository? = nil
     ) {
         self.center = center
-        self.repository = repository
+        self.repository = repository ?? .shared
     }
 
     // MARK: - ReminderScheduler

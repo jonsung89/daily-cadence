@@ -37,8 +37,12 @@ final class ExerciseStore {
     private let repository: ExerciseRepository
     private let log = Logger(subsystem: "com.jonsung.DailyCadence", category: "ExerciseStore")
 
-    init(repository: ExerciseRepository = .shared) {
-        self.repository = repository
+    /// Optional-with-fallback instead of a `.shared` default argument:
+    /// default-arg thunks evaluate nonisolated, and `.shared` is
+    /// MainActor under the module's default isolation — resolving in
+    /// the (MainActor) init body keeps Swift 6 happy.
+    init(repository: ExerciseRepository? = nil) {
+        self.repository = repository ?? .shared
     }
 
     func resetForUserChange() {

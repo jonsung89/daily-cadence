@@ -109,8 +109,13 @@ struct ResolvedFullscreenImage: View {
             do { return try await MediaResolver.shared.posterBytes(for: payload) }
             catch { return nil }
         }()
+        // Capture the MainActor-bound @State value BEFORE the child
+        // task — reading `data` inside the concurrent closure is a
+        // Swift 6 isolation error (main-actor property accessed off
+        // the actor).
+        let existingData = data
         async let full: Data? = {
-            guard data == nil else { return data }
+            if let existingData { return existingData }
             do { return try await MediaResolver.shared.bytes(for: payload) }
             catch { return nil }
         }()

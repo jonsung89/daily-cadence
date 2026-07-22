@@ -58,8 +58,11 @@ final class DayMarkStore {
     private let repository: DayMarkRepository
     private let log = Logger(subsystem: "com.jonsung.DailyCadence", category: "DayMarkStore")
 
-    init(repository: DayMarkRepository = .shared) {
-        self.repository = repository
+    /// Optional-with-fallback instead of a `.shared` default argument —
+    /// default-arg thunks evaluate nonisolated and trip the Swift 6
+    /// isolation checks; the (MainActor) init body resolves cleanly.
+    init(repository: DayMarkRepository? = nil) {
+        self.repository = repository ?? .shared
     }
 
     /// Read accessor used by the week-strip and any future surface

@@ -26,8 +26,11 @@ final class HealthStore {
     private let source: HealthDataSource
     private let log = Logger(subsystem: "com.jonsung.DailyCadence", category: "HealthStore")
 
-    init(source: HealthDataSource = HealthKitDataSource()) {
-        self.source = source
+    /// Optional-with-fallback instead of a constructed default argument —
+    /// default-arg thunks evaluate nonisolated and trip the Swift 6
+    /// isolation checks; the (MainActor) init body resolves cleanly.
+    init(source: HealthDataSource? = nil) {
+        self.source = source ?? HealthKitDataSource()
     }
 
     var today: HealthDayMetrics? {

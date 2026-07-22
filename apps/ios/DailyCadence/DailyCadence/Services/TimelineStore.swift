@@ -578,7 +578,7 @@ final class TimelineStore {
         // Reminders v1 — every successful or failed insert may toggle a
         // reminder's pending state on the OS. Debounced so a burst of
         // inserts (bulk-import, future) collapses into one reschedule.
-        defer { Task { await LocalReminderScheduler.shared.scheduleDebouncedRefresh() } }
+        defer { LocalReminderScheduler.shared.scheduleDebouncedRefresh() }
         do {
             // No UUID swap — `note.id` is the client-supplied id used by
             // both client and server (NoteRowInsert.id = note.id). Same
@@ -620,7 +620,7 @@ final class TimelineStore {
             return
         }
         // Reminders v1 — every update may toggle a reminder.
-        defer { Task { await LocalReminderScheduler.shared.scheduleDebouncedRefresh() } }
+        defer { LocalReminderScheduler.shared.scheduleDebouncedRefresh() }
         do {
             try await repository.update(updated, userId: userId)
             lastError = nil
@@ -688,7 +688,7 @@ final class TimelineStore {
         notes[index] = applyResolution(nil, to: notes[index])
         notesByDay[selectedDate] = notes
         log.info("Cleared reminder resolution locally: id=\(noteId)")
-        Task { await LocalReminderScheduler.shared.scheduleDebouncedRefresh() }
+        LocalReminderScheduler.shared.scheduleDebouncedRefresh()
         Task { await self.persistClearReminderResolution(noteId: noteId) }
     }
 
@@ -772,7 +772,7 @@ final class TimelineStore {
             if let nextDay = next.occurredAt.map({ Calendar.current.startOfDay(for: $0) }) {
                 notesByDay.removeValue(forKey: nextDay)
             }
-            await LocalReminderScheduler.shared.scheduleDebouncedRefresh()
+            LocalReminderScheduler.shared.scheduleDebouncedRefresh()
             log.info("Spawned next occurrence: original=\(original.id) → next=\(next.id) at \(String(describing: next.occurredAt))")
         } catch {
             lastError = error.localizedDescription
