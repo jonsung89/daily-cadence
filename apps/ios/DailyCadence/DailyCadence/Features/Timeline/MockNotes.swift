@@ -80,6 +80,15 @@ struct MockNote: Identifiable, Hashable {
     /// first occurrence in its chain, or not a recurring reminder.
     let recurredFromId: UUID?
 
+    /// Structured exercise log for workout notes (Beyond-MVP block).
+    /// Empty for non-workout notes. Rides alongside the `.text` content
+    /// (free text + photos keep working) and round-trips through
+    /// `notes.structured_data` as `{"kind": "workout", "entries": [...]}`.
+    /// Kept attached even if the user re-types the note away from
+    /// `.workout` — switching back restores the log instead of silently
+    /// destroying it.
+    let workoutEntries: [WorkoutEntry]
+
     /// Typed content variants. Mirrors the `kind` field in the design
     /// system's `Timeline.jsx` keepItems (`title` / `body` / `stat` / `list`
     /// / `quote`). In production these will be driven by per-type editor
@@ -166,7 +175,8 @@ struct MockNote: Identifiable, Hashable {
             tags: tags,
             completedAt: nil,
             cancelledAt: nil,
-            recurredFromId: id
+            recurredFromId: id,
+            workoutEntries: workoutEntries
         )
     }
 
@@ -182,7 +192,8 @@ struct MockNote: Identifiable, Hashable {
         tags: [String] = [],
         completedAt: Date? = nil,
         cancelledAt: Date? = nil,
-        recurredFromId: UUID? = nil
+        recurredFromId: UUID? = nil,
+        workoutEntries: [WorkoutEntry] = []
     ) {
         self.id = id
         self.occurredAt = occurredAt
@@ -198,6 +209,7 @@ struct MockNote: Identifiable, Hashable {
         self.completedAt = completedAt
         self.cancelledAt = cancelledAt
         self.recurredFromId = recurredFromId
+        self.workoutEntries = workoutEntries
     }
 
     /// Display string for the timeline rail's left column. Locale-aware

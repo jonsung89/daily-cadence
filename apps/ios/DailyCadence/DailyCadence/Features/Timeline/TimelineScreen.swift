@@ -330,8 +330,17 @@ struct TimelineScreen: View {
                 } label: {
                     Label("Gallery", systemImage: "photo.on.rectangle")
                 }
+                // Beyond-MVP — FAB Workout action. Pre-fills workout
+                // type + a time-of-day title so the first act in the
+                // editor is "Add exercise."
+                Button {
+                    editorPreset = .workout()
+                    isEditorPresented = true
+                } label: {
+                    Label("Workout", systemImage: "dumbbell")
+                }
                 // Reminders v1, Chunk 5 — FAB Reminder action. Sits
-                // between Gallery and Note in source so it renders
+                // between Workout and Note in source so it renders
                 // *just below* Note in the popup (popup is built from
                 // the bottom up, so source-last = popup-top).
                 Button {
@@ -1018,7 +1027,8 @@ struct TimelineScreen: View {
                         notificationOffsets: note.notificationOffsets,
                         repeatRule: note.repeatRule,
                         completedAt: note.completedAt,
-                        cancelledAt: note.cancelledAt
+                        cancelledAt: note.cancelledAt,
+                        workoutEntries: note.workoutEntries
                     )
                 }
             }

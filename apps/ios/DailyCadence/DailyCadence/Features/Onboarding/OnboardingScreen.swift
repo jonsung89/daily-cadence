@@ -51,6 +51,27 @@ struct OnboardingScreen: View {
                         .padding(.horizontal, Spacing.s2)
                 }
 
+                #if DEBUG
+                // Simulator/dev-only: anonymous session so the app is
+                // testable without Apple/Google credentials. Compiled
+                // out of Release builds entirely.
+                Button("Continue in dev mode") {
+                    Task {
+                        inFlight = true
+                        defer { inFlight = false }
+                        do {
+                            try await AuthStore.shared.signInAnonymouslyForDev()
+                        } catch {
+                            errorMessage = "Dev sign-in failed: \(error.localizedDescription)"
+                        }
+                    }
+                }
+                .font(.DS.small)
+                .foregroundStyle(Color.DS.fg2)
+                .disabled(inFlight)
+                .accessibilityIdentifier("devSignInButton")
+                #endif
+
                 Text("By continuing you agree to our terms.")
                     .font(.DS.caption)
                     .foregroundStyle(Color.DS.fg2)

@@ -370,6 +370,16 @@ struct KeepCard: View {
             ForEach(body) { block in
                 bodyBlockView(block)
             }
+            // Beyond-MVP — structured exercise log. Lower row cap than
+            // the timeline card: Board cells are half-width.
+            if !note.workoutEntries.isEmpty {
+                WorkoutSummaryView(
+                    entries: note.workoutEntries,
+                    accentColor: note.type.color,
+                    maxRows: 3
+                )
+                .padding(.top, 2)
+            }
         }
     }
 

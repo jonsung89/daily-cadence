@@ -297,7 +297,12 @@ final class NotesRepository {
                     body.append(dto)
                 }
             }
-            structuredData = nil
+            // Workout log rides structured_data alongside the text body
+            // (`{"kind": "workout", "entries": [...]}`). Empty log → null
+            // so the `workout_sets` view + partial index skip the row.
+            structuredData = note.workoutEntries.isEmpty
+                ? nil
+                : .workout(entries: note.workoutEntries)
         case .stat(let t, let value, let sub):
             title = t.isEmpty ? nil : t
             structuredData = .stat(value: value, sub: sub)
@@ -597,8 +602,17 @@ final class NotesRepository {
             return nil
         }
 
+        // Workout entries ride structured_data but the note's *content*
+        // is still text-shaped (title + body blocks) — pull them out
+        // first, then let the content decode fall through to the text
+        // path below.
+        var workoutEntries: [WorkoutEntry] = []
+        if case .workout(let entries)? = row.structured_data {
+            workoutEntries = entries
+        }
+
         let content: MockNote.Content
-        if let sd = row.structured_data {
+        if let sd = row.structured_data, sd.isContentVariant {
             switch sd {
             case .stat(let value, let sub):
                 content = .stat(title: row.title ?? "", value: value, sub: sub)
@@ -606,6 +620,11 @@ final class NotesRepository {
                 content = .list(title: row.title ?? "", items: items)
             case .quote(let text):
                 content = .quote(text: text)
+            case .workout, .unknown:
+                // Not content variants — handled above / ignored. The
+                // guard on `isContentVariant` means we never land here;
+                // the cases exist to keep the switch exhaustive.
+                content = .text(title: row.title ?? "", body: [])
             }
         } else if type == .media,
                   case let .media(media)? = row.body.first,
@@ -646,7 +665,8 @@ final class NotesRepository {
             tags: row.tags ?? [],
             completedAt: row.completed_at,
             cancelledAt: row.cancelled_at,
-            recurredFromId: row.recurred_from_id
+            recurredFromId: row.recurred_from_id,
+            workoutEntries: workoutEntries
         )
     }
 }
@@ -847,24 +867,50 @@ private struct MediaBlockDTO: Codable, Hashable {
     }
 }
 
-/// `structured_data jsonb` shape — only set on non-text content variants.
-/// `kind` discriminator (matching the schema's `kind` vocab for JSONB).
+/// `structured_data jsonb` shape. `kind` discriminator (matching the
+/// schema's `kind` vocab for JSONB).
+///
+/// Two families:
+/// - **Content variants** (`stat` / `list` / `quote`) — the structured
+///   data IS the note's content; `MockNote.Content` mirrors it.
+/// - **Sidecar variants** (`workout`) — structured data that rides
+///   alongside normal text content (`{"kind": "workout", "entries":
+///   [...]}` per migration 20260722000001).
+///
+/// `unknown` absorbs kinds added by future clients so an old build
+/// degrades to "text note without the structured extras" instead of
+/// failing the whole day's fetch (the row decode would otherwise throw
+/// out of `fetchForDay`).
 private enum StructuredDataDTO: Codable, Hashable {
     case stat(value: String, sub: String?)
     case list(items: [String])
     case quote(text: String)
+    case workout(entries: [WorkoutEntry])
+    case unknown
+
+    /// True for the variants that map to a `MockNote.Content` case.
+    var isContentVariant: Bool {
+        switch self {
+        case .stat, .list, .quote:  return true
+        case .workout, .unknown:    return false
+        }
+    }
 
     private enum CodingKeys: String, CodingKey {
-        case kind, value, sub, items, text
+        case kind, value, sub, items, text, entries
     }
 
     private enum Kind: String, Codable {
-        case stat, list, quote
+        case stat, list, quote, workout
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        let kind = try c.decode(Kind.self, forKey: .kind)
+        guard let kind = try? c.decode(Kind.self, forKey: .kind) else {
+            // Forward-compat: a kind this build doesn't know about.
+            self = .unknown
+            return
+        }
         switch kind {
         case .stat:
             self = .stat(
@@ -875,6 +921,8 @@ private enum StructuredDataDTO: Codable, Hashable {
             self = .list(items: try c.decode([String].self, forKey: .items))
         case .quote:
             self = .quote(text: try c.decode(String.self, forKey: .text))
+        case .workout:
+            self = .workout(entries: try c.decodeIfPresent([WorkoutEntry].self, forKey: .entries) ?? [])
         }
     }
 
@@ -891,6 +939,14 @@ private enum StructuredDataDTO: Codable, Hashable {
         case .quote(let text):
             try c.encode(Kind.quote, forKey: .kind)
             try c.encode(text, forKey: .text)
+        case .workout(let entries):
+            try c.encode(Kind.workout, forKey: .kind)
+            try c.encode(entries, forKey: .entries)
+        case .unknown:
+            // Never encoded — `.unknown` only exists as a decode
+            // fallback, and encodeForInsert never constructs it. Encode
+            // an empty object defensively rather than crashing.
+            break
         }
     }
 }

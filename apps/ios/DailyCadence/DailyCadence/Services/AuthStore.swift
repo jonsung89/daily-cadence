@@ -110,6 +110,7 @@ final class AuthStore {
                     TimelineStore.shared.resetForUserChange()
                     WeekStripStore.shared.resetForUserChange()
                     DayMarkStore.shared.resetForUserChange()
+                    ExerciseStore.shared.resetForUserChange()
                     Task { @MainActor in ProfileImageCache.shared.invalidate() }
                 }
             default:
@@ -272,6 +273,27 @@ final class AuthStore {
         }
     }
 
+    #if DEBUG
+    /// Development-only sign-in for simulator work: anonymous Supabase
+    /// session (the provider toggle from Phase F.0's dev mode) + a stub
+    /// name so `RootView`'s onboarding gate passes straight to the app
+    /// shell. Compiled out of Release — TestFlight/App Store builds
+    /// never contain this path. Used by the sign-in screen's dev button
+    /// and by UI tests.
+    func signInAnonymouslyForDev() async throws {
+        let session = try await AppSupabase.client.auth.signInAnonymously()
+        log.info("DEV anonymous session user=\(session.user.id)")
+        let attrs = UserAttributes(data: [
+            "first_name": .string("Dev"),
+            "last_name": .string("Simulator"),
+        ])
+        _ = try await AppSupabase.client.auth.update(user: attrs)
+        await MainActor.run {
+            AppPreferencesStore.shared.hasCompletedOnboarding = true
+        }
+    }
+    #endif
+
     private func apply(_ session: Session) {
         // Defensive: if a token refresh somehow swapped users (or we
         // missed an intervening .signedOut), wipe the dependent
@@ -284,6 +306,7 @@ final class AuthStore {
             TimelineStore.shared.resetForUserChange()
             WeekStripStore.shared.resetForUserChange()
             DayMarkStore.shared.resetForUserChange()
+            ExerciseStore.shared.resetForUserChange()
             Task { @MainActor in ProfileImageCache.shared.invalidate() }
         }
         currentUserId = session.user.id

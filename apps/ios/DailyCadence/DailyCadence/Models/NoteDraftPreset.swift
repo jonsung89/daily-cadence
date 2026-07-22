@@ -14,7 +14,23 @@ import Foundation
 /// the editor's core init shape — just add another static.
 struct NoteDraftPreset: Hashable, Sendable {
     let noteType: NoteType
-    let occurredAt: Date
+
+    /// Pre-selected schedule. `nil` = leave the draft's `occurredAt`
+    /// unset so the editor's default applies ("the day the user is
+    /// viewing, at the current time-of-day") — right for journal-style
+    /// presets like Workout; wrong for future-scheduled ones like
+    /// Reminder, which set an explicit date.
+    let occurredAt: Date?
+
+    /// Pre-filled title, or `nil` to start blank. Seeding a title makes
+    /// Save enabled immediately — right for presets where the type
+    /// carries most of the meaning (a workout named "Morning workout"
+    /// is fine to save as-is; a reminder titled "Reminder" is not).
+    let titleSeed: String?
+
+    /// Editor nav-bar title while this preset's session is open
+    /// ("New reminder" / "New workout").
+    let navTitle: String
 
     /// FAB → Reminder preset. Appointment type, scheduled for
     /// **tomorrow at 9:00 AM** in the user's local calendar.
@@ -37,7 +53,33 @@ struct NoteDraftPreset: Hashable, Sendable {
         ) ?? tomorrow
         return NoteDraftPreset(
             noteType: .appointment,
-            occurredAt: tomorrowAtNine
+            occurredAt: tomorrowAtNine,
+            titleSeed: nil,
+            navTitle: "New reminder"
+        )
+    }
+
+    /// FAB → Workout preset (Beyond-MVP block). Workout type, title
+    /// seeded by time-of-day ("Morning workout" — the Hevy/Strong
+    /// convention), no explicit schedule (editor defaults to the viewed
+    /// day at the current time, so logging yesterday's session from
+    /// yesterday's timeline lands on yesterday). The editor's workout
+    /// section is visible because of the type; the user's first act is
+    /// "Add exercise."
+    static func workout(now: Date = .now, calendar: Calendar = .current) -> NoteDraftPreset {
+        let hour = calendar.component(.hour, from: now)
+        let daypart: String
+        switch hour {
+        case 4..<12:  daypart = "Morning"
+        case 12..<17: daypart = "Afternoon"
+        case 17..<21: daypart = "Evening"
+        default:      daypart = "Night"
+        }
+        return NoteDraftPreset(
+            noteType: .workout,
+            occurredAt: nil,
+            titleSeed: "\(daypart) workout",
+            navTitle: "New workout"
         )
     }
 }

@@ -439,6 +439,14 @@ struct NoteEditorScreen: View {
                 trailerEditor
             }
 
+            // Beyond-MVP — structured exercise log for workout notes.
+            // Mounted whenever the type is workout OR entries already
+            // exist (so re-typing a logged note to another category
+            // never makes the data invisible-but-saved).
+            if draft.selectedType == .workout || !draft.workoutEntries.isEmpty {
+                WorkoutLogSection(draft: draft)
+            }
+
             occurredAtRow
 
             // Reminders v1 — slots are only meaningful when the note's
@@ -856,6 +864,8 @@ struct NoteEditorScreen: View {
         // semantically, though the UI currently appends; either way a
         // diff in the array enables Save).
         if draft.tags != editing.tags { return true }
+        // Workout log — any entry/set change counts.
+        if draft.workoutEntries != editing.workoutEntries { return true }
         if case .text(let t, let blocks) = editing.content {
             if draft.title != t { return true }
             if draft.body != blocks { return true }
@@ -1003,6 +1013,15 @@ struct NoteEditorScreen: View {
             }
         }
 
+        // Beyond-MVP — clean the workout log for persistence: drop sets
+        // with no values (blank starter rows), keep zero-set entries
+        // (a planned exercise the user didn't fill in is still data).
+        let savedEntries: [WorkoutEntry] = draft.workoutEntries.map { entry in
+            var cleaned = entry
+            cleaned.sets = entry.sets.filter { !$0.isEmpty }
+            return cleaned
+        }
+
         let content: MockNote.Content = .text(title: trimmedTitle, body: savedBlocks)
         if let editing {
             // Edit mode — preserve the original UUID so the server-side
@@ -1019,7 +1038,8 @@ struct NoteEditorScreen: View {
                 titleStyle: draft.titleStyle,
                 notificationOffsets: draft.notificationOffsets,
                 repeatRule: draft.repeatRule,
-                tags: draft.tags
+                tags: draft.tags,
+                workoutEntries: savedEntries
             )
             TimelineStore.shared.update(updated)
             draft.clear()
@@ -1035,7 +1055,8 @@ struct NoteEditorScreen: View {
             titleStyle: draft.titleStyle,
             notificationOffsets: draft.notificationOffsets,
             repeatRule: draft.repeatRule,
-            tags: draft.tags
+            tags: draft.tags,
+            workoutEntries: savedEntries
         )
         TimelineStore.shared.add(note)
         draft.clear()
@@ -1051,10 +1072,10 @@ struct NoteEditorScreen: View {
             return editing.occurredAt?.formatted(.dateTime.month().day()) ?? "Note"
         }
         // Preset path always opens with a fresh local store — no
-        // resume-draft state to surface here, so a single "New reminder"
-        // title covers the whole session.
-        if preset != nil {
-            return "New reminder"
+        // resume-draft state to surface here; each preset carries its
+        // own label ("New reminder" / "New workout").
+        if let preset {
+            return preset.navTitle
         }
         return draft.isEmpty ? "New note" : "Resume draft"
     }

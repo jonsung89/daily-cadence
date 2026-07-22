@@ -92,6 +92,10 @@ struct NoteCard: View {
     /// row label + 60% card opacity).
     let cancelledAt: Date?
 
+    /// Structured exercise log (Beyond-MVP). Non-empty → the text
+    /// scaffold renders a `WorkoutSummaryView` below the message.
+    let workoutEntries: [WorkoutEntry]
+
     /// Maximum rendered height for any timeline card. Tall portrait media
     /// or long messages are clipped to this. Slightly higher than `KeepCard`
     /// since the timeline is single-column and cards can afford more height.
@@ -124,7 +128,8 @@ struct NoteCard: View {
         notificationOffsets: [Int] = [],
         repeatRule: RepeatRule? = nil,
         completedAt: Date? = nil,
-        cancelledAt: Date? = nil
+        cancelledAt: Date? = nil,
+        workoutEntries: [WorkoutEntry] = []
     ) {
         self.type = type
         self.title = title
@@ -143,6 +148,7 @@ struct NoteCard: View {
         self.repeatRule = repeatRule
         self.completedAt = completedAt
         self.cancelledAt = cancelledAt
+        self.workoutEntries = workoutEntries
     }
 
     /// Lifecycle state for reminder-shaped notes. Computed once in the
@@ -337,6 +343,14 @@ struct NoteCard: View {
                     .foregroundStyle(Color.DS.fg2)
                     .lineSpacing(14 * 0.5)  // line-height 1.5 ≈ 7pt extra line spacing
                     .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if !workoutEntries.isEmpty {
+                WorkoutSummaryView(
+                    entries: workoutEntries,
+                    accentColor: type.color,
+                    maxRows: 4
+                )
+                .padding(.top, 2)
             }
         }
         .padding(.horizontal, 16)

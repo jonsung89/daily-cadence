@@ -112,6 +112,11 @@ final class NoteDraftStore {
     /// editing-session, not persisted.
     var dismissedSuggestedTags: Set<String> = []
 
+    /// Structured exercise log (Beyond-MVP block). The editor's workout
+    /// section binds directly into this array; save passes it through to
+    /// `MockNote.workoutEntries`.
+    var workoutEntries: [WorkoutEntry] = []
+
     init() {}
 
     /// True when the user has typed nothing and made no styling choices.
@@ -123,7 +128,8 @@ final class NoteDraftStore {
         background == nil &&
         titleStyle == nil &&
         messageFontId == nil &&
-        messageColorId == nil
+        messageColorId == nil &&
+        workoutEntries.isEmpty
     }
 
     /// True when every block in `body` is an empty paragraph (no media,
@@ -153,6 +159,7 @@ final class NoteDraftStore {
         userEditedOffsets = false
         tags = []
         dismissedSuggestedTags = []
+        workoutEntries = []
     }
 
     /// Phase F.1.0 — pre-populates the draft from an existing note for
@@ -182,7 +189,14 @@ final class NoteDraftStore {
         clear()
         selectedType = preset.noteType
         occurredAt = preset.occurredAt
-        notificationOffsets = ReminderOffsetCascade.suggested(for: preset.occurredAt)
+        if let title = preset.titleSeed {
+            self.title = title
+        }
+        // Only future-scheduled presets seed reminder offsets; presets
+        // without an explicit schedule (Workout) aren't reminders.
+        if let occurredAt = preset.occurredAt {
+            notificationOffsets = ReminderOffsetCascade.suggested(for: occurredAt)
+        }
     }
 
     func populate(from note: MockNote) {
@@ -193,6 +207,7 @@ final class NoteDraftStore {
         occurredAt = note.occurredAt
         notificationOffsets = note.notificationOffsets
         repeatRule = note.repeatRule
+        workoutEntries = note.workoutEntries
         // Treat any pre-existing offsets as user intent so a schedule
         // change in the editor doesn't blow them away. Only an empty
         // offset set leaves the cascade free to re-suggest.
@@ -226,6 +241,62 @@ final class NoteDraftStore {
             // Caller filters this out — see TimelineScreen.requestEdit.
             break
         }
+    }
+
+    // MARK: - Workout entry mutations (Beyond-MVP block)
+    //
+    // The workout section's rows bind through these helpers so views
+    // stay dumb — every mutation funnels through the entry/set id pair
+    // and no view holds its own copy of the array.
+
+    /// Appends an exercise entry with one empty starter set (the sets
+    /// editor's fields show last-logged values as placeholders; empty
+    /// sets are dropped at save).
+    func addWorkoutEntry(exercise: Exercise) {
+        workoutEntries.append(WorkoutEntry(
+            exerciseId: exercise.id,
+            name: exercise.name,
+            sets: [WorkoutSet()]
+        ))
+    }
+
+    func removeWorkoutEntry(id: UUID) {
+        workoutEntries.removeAll { $0.id == id }
+    }
+
+    /// Adds a set to the entry, copying the previous set's values (the
+    /// Strong/Hevy "+ Add set repeats your last set" convention).
+    func addSet(entryId: UUID) {
+        guard let i = workoutEntries.firstIndex(where: { $0.id == entryId }) else { return }
+        if let last = workoutEntries[i].sets.last {
+            workoutEntries[i].sets.append(WorkoutSet(
+                reps: last.reps,
+                weightKg: last.weightKg,
+                durationSeconds: last.durationSeconds,
+                distanceMeters: last.distanceMeters
+            ))
+        } else {
+            workoutEntries[i].sets.append(WorkoutSet())
+        }
+    }
+
+    func removeSet(entryId: UUID, setId: UUID) {
+        guard let i = workoutEntries.firstIndex(where: { $0.id == entryId }) else { return }
+        workoutEntries[i].sets.removeAll { $0.id == setId }
+    }
+
+    /// In-place mutation of one set — the field bindings' write path.
+    func updateSet(entryId: UUID, setId: UUID, _ mutate: (inout WorkoutSet) -> Void) {
+        guard let i = workoutEntries.firstIndex(where: { $0.id == entryId }),
+              let j = workoutEntries[i].sets.firstIndex(where: { $0.id == setId })
+        else { return }
+        mutate(&workoutEntries[i].sets[j])
+    }
+
+    func setEntryNote(entryId: UUID, note: String?) {
+        guard let i = workoutEntries.firstIndex(where: { $0.id == entryId }) else { return }
+        let trimmed = note?.trimmingCharacters(in: .whitespacesAndNewlines)
+        workoutEntries[i].note = (trimmed?.isEmpty ?? true) ? nil : trimmed
     }
 
     // MARK: - Single-paragraph compatibility bridge

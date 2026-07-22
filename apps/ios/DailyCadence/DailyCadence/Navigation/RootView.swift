@@ -79,7 +79,8 @@ struct RootView: View {
             }
         } else if auth.currentUserId == nil {
             OnboardingScreen()
-        } else if !AppPreferencesStore.shared.hasCompletedOnboarding || !auth.hasName {
+        } else if (!AppPreferencesStore.shared.hasCompletedOnboarding || !auth.hasName)
+                    && !DevFlags.bypassOnboarding {
             OnboardingFlow()
         } else {
             appShell

@@ -1,0 +1,258 @@
+import Foundation
+import OSLog
+import Supabase
+
+/// CRUD against the `exercises` catalog table + reads over the
+/// `workout_sets` view (both added in migration 20260722000001).
+///
+/// Same shape as `NotesRepository`: pure persistence layer, takes the
+/// user's UUID explicitly, no implicit `AuthStore` dependency. UI state
+/// lives in `ExerciseStore`.
+final class ExerciseRepository {
+    static let shared = ExerciseRepository()
+
+    private let log = Logger(subsystem: "com.jonsung.DailyCadence", category: "ExerciseRepository")
+
+    private init() {}
+
+    // MARK: - Catalog CRUD
+
+    /// The user's live (non-deleted) catalog, alphabetical by name.
+    func fetchAll(userId: UUID) async throws -> [Exercise] {
+        let rows: [ExerciseRow] = try await AppSupabase.client
+            .from("exercises")
+            .select()
+            .eq("user_id", value: userId)
+            .is("deleted_at", value: nil)
+            .order("name", ascending: true)
+            .execute()
+            .value
+        log.info("Fetched \(rows.count) exercises")
+        return rows.map { $0.toExercise() }
+    }
+
+    /// Creates a catalog entry. If a live row with the same
+    /// case-insensitive name already exists (the DB unique index
+    /// backstops the picker's client-side check), fetches and returns
+    /// that row instead of failing — create is effectively find-or-create.
+    func create(name: String, muscleGroups: [MuscleGroup], userId: UUID) async throws -> Exercise {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let payload = ExerciseRowInsert(
+            user_id: userId,
+            name: trimmed,
+            muscle_groups: muscleGroups.map(\.rawValue)
+        )
+        do {
+            let row: ExerciseRow = try await AppSupabase.client
+                .from("exercises")
+                .insert(payload)
+                .select()
+                .single()
+                .execute()
+                .value
+            log.info("Created exercise id=\(row.id) name=\(trimmed)")
+            return row.toExercise()
+        } catch {
+            // Unique-violation race (23505): another device created the same
+            // name between our check and insert. Resolve to the winner.
+            if let existing = try? await fetchByName(trimmed, userId: userId) {
+                log.info("Create raced an existing row — using id=\(existing.id)")
+                return existing
+            }
+            throw error
+        }
+    }
+
+    /// Updates a catalog entry's name + muscle groups.
+    func update(id: UUID, name: String, muscleGroups: [MuscleGroup]) async throws {
+        struct Patch: Encodable {
+            let name: String
+            let muscle_groups: [String]
+        }
+        try await AppSupabase.client
+            .from("exercises")
+            .update(Patch(
+                name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+                muscle_groups: muscleGroups.map(\.rawValue)
+            ))
+            .eq("id", value: id)
+            .execute()
+        log.info("Updated exercise id=\(id)")
+    }
+
+    /// Soft delete. Past workout notes keep rendering from their
+    /// denormalized entry names; the progression history stays queryable
+    /// by id if the user re-creates the exercise later (new id) — a
+    /// restore UI can land with Recently Deleted (Phase F+).
+    func softDelete(id: UUID) async throws {
+        struct Patch: Encodable { let deleted_at: Date }
+        try await AppSupabase.client
+            .from("exercises")
+            .update(Patch(deleted_at: .now))
+            .eq("id", value: id)
+            .execute()
+        log.info("Soft-deleted exercise id=\(id)")
+    }
+
+    private func fetchByName(_ name: String, userId: UUID) async throws -> Exercise? {
+        let canonical = Exercise.canonicalName(name)
+        let rows: [ExerciseRow] = try await AppSupabase.client
+            .from("exercises")
+            .select()
+            .eq("user_id", value: userId)
+            .is("deleted_at", value: nil)
+            .ilike("name", pattern: canonical)
+            .limit(1)
+            .execute()
+            .value
+        return rows.first?.toExercise()
+    }
+
+    // MARK: - workout_sets view reads
+
+    /// Most-recent logged info per exercise, for the picker's "Last: Mar 15
+    /// · 225 lb × 5" captions. Windows over the newest `windowLimit` set
+    /// rows rather than aggregating server-side.
+    ///
+    /// **When this breaks:** an exercise whose last log is older than the
+    /// newest 400 sets shows no caption (roughly 2–3 months of daily
+    /// lifting). Fix at that point: a `last_logged` SQL function
+    /// (`select distinct on (exercise_id) ...`) exposed via RPC — one
+    /// round-trip, no window. Tracked in PROGRESS 🧭 Next.
+    func fetchLastLogged(userId: UUID, windowLimit: Int = 400) async throws -> [UUID: ExerciseLastLogged] {
+        let rows: [WorkoutSetRow] = try await AppSupabase.client
+            .from("workout_sets")
+            .select()
+            .eq("user_id", value: userId)
+            .not("occurred_at", operator: .is, value: "null")
+            .order("occurred_at", ascending: false)
+            .limit(windowLimit)
+            .execute()
+            .value
+        var result: [UUID: ExerciseLastLogged] = [:]
+        for row in rows {
+            guard let exerciseId = row.exercise_id, let date = row.occurred_at else { continue }
+            // Rows arrive newest-first; keep the heaviest set of the newest
+            // day so the caption shows the day's top set, not its last-
+            // entered one.
+            if let existing = result[exerciseId] {
+                let sameDay = Calendar.current.isDate(existing.date, inSameDayAs: date)
+                if sameDay, (row.weight_kg ?? 0) > (existing.weightKg ?? 0) {
+                    result[exerciseId] = ExerciseLastLogged(
+                        date: existing.date,
+                        weightKg: row.weight_kg,
+                        reps: row.reps
+                    )
+                }
+            } else {
+                result[exerciseId] = ExerciseLastLogged(
+                    date: date,
+                    weightKg: row.weight_kg,
+                    reps: row.reps
+                )
+            }
+        }
+        log.info("Last-logged info for \(result.count) exercises (window \(rows.count) sets)")
+        return result
+    }
+
+    /// Full set history for one exercise, oldest-first — the progression
+    /// chart's data source (wireframe Screen 5). One exercise's lifetime
+    /// history is small (daily logging for 5 years ≈ low thousands of
+    /// rows), and Postgres does the filtering.
+    func fetchHistory(exerciseId: UUID, userId: UUID) async throws -> [WorkoutSetSample] {
+        let rows: [WorkoutSetRow] = try await AppSupabase.client
+            .from("workout_sets")
+            .select()
+            .eq("user_id", value: userId)
+            .eq("exercise_id", value: exerciseId)
+            .not("occurred_at", operator: .is, value: "null")
+            .order("occurred_at", ascending: true)
+            .execute()
+            .value
+        return rows.compactMap { $0.toSample() }
+    }
+}
+
+/// Picker caption payload: when the exercise was last logged and its top
+/// set that day.
+struct ExerciseLastLogged: Hashable {
+    let date: Date
+    let weightKg: Double?
+    let reps: Int?
+}
+
+/// One flattened set row from the `workout_sets` view, made chart-ready
+/// (non-nil date, typed fields).
+struct WorkoutSetSample: Hashable, Identifiable {
+    var id: String { "\(noteId.uuidString)-\(entryIndex)-\(setIndex)" }
+    let noteId: UUID
+    let occurredAt: Date
+    let entryIndex: Int
+    let setIndex: Int
+    let reps: Int?
+    let weightKg: Double?
+    let durationSeconds: Int?
+    let distanceMeters: Double?
+
+    /// Epley estimate, mirroring `WorkoutSet.estimatedOneRepMaxKg`.
+    var estimatedOneRepMaxKg: Double? {
+        guard let weightKg, let reps, reps > 0 else { return nil }
+        if reps == 1 { return weightKg }
+        return weightKg * (1.0 + Double(reps) / 30.0)
+    }
+}
+
+// MARK: - Row DTOs
+
+private struct ExerciseRow: Decodable {
+    let id: UUID
+    let user_id: UUID
+    let name: String
+    let muscle_groups: [String]
+    let created_at: Date
+    let deleted_at: Date?
+
+    func toExercise() -> Exercise {
+        Exercise(
+            id: id,
+            name: name,
+            muscleGroups: muscle_groups.map { MuscleGroup.from(raw: $0) },
+            createdAt: created_at
+        )
+    }
+}
+
+private struct ExerciseRowInsert: Encodable {
+    let user_id: UUID
+    let name: String
+    let muscle_groups: [String]
+}
+
+private struct WorkoutSetRow: Decodable {
+    let note_id: UUID
+    let user_id: UUID
+    let occurred_at: Date?
+    let exercise_id: UUID?
+    let exercise_name: String?
+    let entry_index: Int
+    let set_index: Int
+    let reps: Int?
+    let weight_kg: Double?
+    let duration_s: Int?
+    let distance_m: Double?
+
+    func toSample() -> WorkoutSetSample? {
+        guard let occurred_at else { return nil }
+        return WorkoutSetSample(
+            noteId: note_id,
+            occurredAt: occurred_at,
+            entryIndex: entry_index,
+            setIndex: set_index,
+            reps: reps,
+            weightKg: weight_kg,
+            durationSeconds: duration_s,
+            distanceMeters: distance_m
+        )
+    }
+}

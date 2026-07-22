@@ -107,4 +107,51 @@ struct TagAutoSuggesterTests {
         )
         #expect(result.contains("dental"))
     }
+
+    @Test func noSubstringFalsePositives() {
+        // "workout" must NOT suggest `work` (regression: the substring
+        // matcher fired on every workout note because "workout"
+        // contains "work"). Same class: "billboard" must not suggest
+        // `bills`.
+        let workout = TagAutoSuggester.suggestions(
+            from: "Night workout",
+            currentTags: [],
+            historyTags: ["work"]
+        )
+        #expect(!workout.contains("work"))
+
+        let billboard = TagAutoSuggester.suggestions(
+            from: "Billboard photo",
+            currentTags: [],
+            historyTags: []
+        )
+        #expect(!billboard.contains("bills"))
+    }
+
+    @Test func pluralAndHyphenComponentStillMatch() {
+        // Plural rule: "bills" tag matches the word "bill" (and the
+        // synonym table already covers it — both paths agree).
+        let bills = TagAutoSuggester.suggestions(
+            from: "Pay the electric bill",
+            currentTags: [],
+            historyTags: []
+        )
+        #expect(bills.contains("bills"))
+
+        // Hyphen components: "vet" matches `pets-vet`.
+        let vet = TagAutoSuggester.suggestions(
+            from: "Vet visit for Miso",
+            currentTags: [],
+            historyTags: []
+        )
+        #expect(vet.contains("pets-vet"))
+
+        // Exact word still matches, obviously.
+        let exact = TagAutoSuggester.suggestions(
+            from: "Work trip prep",
+            currentTags: [],
+            historyTags: ["work"]
+        )
+        #expect(exact.contains("work"))
+    }
 }

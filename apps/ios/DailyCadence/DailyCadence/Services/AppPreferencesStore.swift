@@ -44,6 +44,20 @@ final class AppPreferencesStore {
         }
     }
 
+    // MARK: - Workout logging (Beyond-MVP block)
+
+    private static let weightUnitKey = "DailyCadence.weightUnit"
+
+    /// Display unit for logged weights (storage is always kg). Defaults
+    /// from the locale's measurement system (US → lb). Surfaced as the
+    /// small lb/kg toggle in the workout editor section; the choice is
+    /// app-wide, not per-note.
+    var weightUnit: WeightUnit = .localeDefault {
+        didSet {
+            UserDefaults.standard.set(weightUnit.rawValue, forKey: Self.weightUnitKey)
+        }
+    }
+
     // MARK: - Onboarding (Phase F.3.onboarding)
 
     private static let hasCompletedOnboardingKey = "DailyCadence.hasCompletedOnboarding"
@@ -70,6 +84,12 @@ final class AppPreferencesStore {
         }
         self.iconSyncPromptDismissed = defaults.bool(forKey: Self.iconSyncPromptDismissedKey)
         self.hasCompletedOnboarding = defaults.bool(forKey: Self.hasCompletedOnboardingKey)
+        if let rawUnit = defaults.string(forKey: Self.weightUnitKey),
+           let unit = WeightUnit(rawValue: rawUnit) {
+            self.weightUnit = unit
+        } else {
+            self.weightUnit = .localeDefault
+        }
     }
 
     // MARK: - Codec

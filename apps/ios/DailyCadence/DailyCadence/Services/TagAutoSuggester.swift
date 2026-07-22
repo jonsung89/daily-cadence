@@ -116,15 +116,19 @@ enum TagAutoSuggester {
             seen.insert(canonical)
         }
 
-        // 2. Substring match against history + built-ins.
+        // 2. Word match against history + built-ins. Whole-word (plus a
+        // cheap plural rule and hyphen-component splitting for tags
+        // like `pets-vet`) — NOT substring. Substring matching produced
+        // false positives on morphological cousins: "workout" contains
+        // "work", so every workout note nagged with `#work`.
         for tag in historyTags.union(builtInSet) {
             guard !currentSet.contains(tag),
                   !seen.contains(tag)
             else { continue }
-            let isSubstringMatch = words.contains { word in
-                word.contains(tag) || tag.contains(word)
+            let isWordMatch = words.contains { word in
+                Self.matches(word: word, tag: tag)
             }
-            guard isSubstringMatch else { continue }
+            guard isWordMatch else { continue }
             let inHistory = historyTags.contains(tag)
             let inBuiltIns = builtInSet.contains(tag)
             let score = (inHistory ? 100 : 0) + (inBuiltIns ? 10 : 0)
@@ -139,5 +143,25 @@ enum TagAutoSuggester {
             }
             .prefix(max)
             .map(\.tag)
+    }
+
+    /// Whole-word tag matching with a cheap plural rule. A title word
+    /// matches a tag when it equals the tag, differs only by a trailing
+    /// "s", or equals one of a hyphenated tag's components ("vet" →
+    /// `pets-vet`). Deliberately NOT substring containment.
+    static func matches(word: String, tag: String) -> Bool {
+        if wordEqualsWithPlural(word, tag) { return true }
+        if tag.contains("-") {
+            return tag.split(separator: "-").contains { component in
+                wordEqualsWithPlural(word, String(component))
+            }
+        }
+        return false
+    }
+
+    private static func wordEqualsWithPlural(_ a: String, _ b: String) -> Bool {
+        if a == b { return true }
+        if a == b + "s" || b == a + "s" { return true }
+        return false
     }
 }

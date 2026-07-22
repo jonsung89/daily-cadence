@@ -1,0 +1,67 @@
+import XCTest
+
+/// Dev-only visual capture: drives the workout editor into interesting
+/// states and writes PNGs to the host path in `CAPTURE_DIR` (simulator
+/// processes share the mac filesystem, so this lands where the dev
+/// session can inspect it). Skipped entirely when the env var is absent
+/// — CI and normal test runs never pay for it.
+final class WorkoutScreenCaptureUITests: XCTestCase {
+
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+    }
+
+    private var captureDir: String? {
+        ProcessInfo.processInfo.environment["CAPTURE_DIR"]
+    }
+
+    private func snap(_ app: XCUIApplication, _ name: String) {
+        guard let captureDir else { return }
+        let png = app.screenshot().pngRepresentation
+        let url = URL(fileURLWithPath: captureDir).appendingPathComponent("\(name).png")
+        try? png.write(to: url)
+    }
+
+    @MainActor
+    func testCaptureWorkoutEditorStates() throws {
+        try XCTSkipIf(captureDir == nil, "CAPTURE_DIR not set — capture run only")
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestBypassOnboarding"]
+        app.launch()
+
+        let fab = app.buttons["Add a note"].firstMatch
+        XCTAssertTrue(fab.waitForExistence(timeout: 10))
+        fab.tap()
+        snap(app, "10-fab-menu")
+
+        app.buttons["Workout"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["New workout"].waitForExistence(timeout: 5))
+        snap(app, "11-workout-editor-empty")
+
+        app.buttons["Add exercise"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Add exercise"].waitForExistence(timeout: 5))
+        // Give the catalog load a beat so the state (error row pre-
+        // migration / list post-migration) settles before the frame.
+        Thread.sleep(forTimeInterval: 2.0)
+        snap(app, "12-exercise-picker")
+
+        let searchField = app.textFields["Search exercises"].firstMatch
+        if searchField.waitForExistence(timeout: 3) {
+            searchField.tap()
+            searchField.typeText("Back Squat")
+            Thread.sleep(forTimeInterval: 1.0)
+            snap(app, "13-picker-search-create")
+        }
+
+        app.navigationBars["Add exercise"].buttons["Cancel"].tap()
+
+        // Leave without saving.
+        let cancel = app.navigationBars["New workout"].buttons["Cancel"]
+        if cancel.waitForExistence(timeout: 3) {
+            cancel.tap()
+            let discard = app.alerts.buttons["Discard Draft"].firstMatch
+            if discard.waitForExistence(timeout: 3) { discard.tap() }
+        }
+    }
+}

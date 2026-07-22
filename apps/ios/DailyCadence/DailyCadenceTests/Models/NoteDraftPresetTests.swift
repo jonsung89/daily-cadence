@@ -2,33 +2,43 @@ import Foundation
 import Testing
 @testable import DailyCadence
 
-/// Coverage for the FAB → Reminder preset and `NoteDraftStore.applyPreset`.
-/// The preset is the seam between "user tapped Reminder" and "editor
-/// rendered with the right defaults"; tests pin the contract so a future
-/// preset addition or default-shift surfaces here.
+/// Coverage for the FAB presets (Reminder, Workout) and
+/// `NoteDraftStore.applyPreset`. The preset is the seam between "user
+/// tapped X in the FAB" and "editor rendered with the right defaults";
+/// tests pin the contract so a future preset addition or default-shift
+/// surfaces here.
 @MainActor
 struct NoteDraftPresetTests {
+
+    private func makePreset(occurredAt: Date?) -> NoteDraftPreset {
+        NoteDraftPreset(
+            noteType: .appointment,
+            occurredAt: occurredAt,
+            titleSeed: nil,
+            navTitle: "New reminder"
+        )
+    }
 
     @Test func reminderPresetUsesAppointmentType() {
         #expect(NoteDraftPreset.reminder.noteType == .appointment)
     }
 
-    @Test func reminderPresetSchedulesTomorrowAtNine() {
+    @Test func reminderPresetSchedulesTomorrowAtNine() throws {
         let preset = NoteDraftPreset.reminder
+        let occurredAt = try #require(preset.occurredAt)
         let cal = Calendar.current
-        let comps = cal.dateComponents([.hour, .minute], from: preset.occurredAt)
+        let comps = cal.dateComponents([.hour, .minute], from: occurredAt)
         #expect(comps.hour == 9)
         #expect(comps.minute == 0)
         // Day = today + 1 (in the user's calendar).
         let expectedTomorrow = cal.date(byAdding: .day, value: 1, to: .now) ?? .now
-        #expect(cal.isDate(preset.occurredAt, inSameDayAs: expectedTomorrow))
+        #expect(cal.isDate(occurredAt, inSameDayAs: expectedTomorrow))
     }
 
     @Test func applyPresetSetsTypeAndDate() {
         let store = NoteDraftStore()
         let date = Date(timeIntervalSinceNow: 86_400 * 3)  // 3 days from now
-        let preset = NoteDraftPreset(noteType: .appointment, occurredAt: date)
-        store.applyPreset(preset)
+        store.applyPreset(makePreset(occurredAt: date))
 
         #expect(store.selectedType == .appointment)
         #expect(store.occurredAt == date)
@@ -47,7 +57,7 @@ struct NoteDraftPresetTests {
         store.notificationOffsets = [60, 0]
 
         let date = Date(timeIntervalSinceNow: 86_400)
-        store.applyPreset(NoteDraftPreset(noteType: .appointment, occurredAt: date))
+        store.applyPreset(makePreset(occurredAt: date))
 
         #expect(store.title == "")
         #expect(store.tags.isEmpty)
@@ -59,7 +69,7 @@ struct NoteDraftPresetTests {
         let store = NoteDraftStore()
         // 3 days from now → cascade is `[1d, 1h]` = `[1440, 60]`.
         let date = Date(timeIntervalSinceNow: 86_400 * 3)
-        store.applyPreset(NoteDraftPreset(noteType: .appointment, occurredAt: date))
+        store.applyPreset(makePreset(occurredAt: date))
         #expect(store.notificationOffsets == [1440, 60])
     }
 
@@ -70,5 +80,46 @@ struct NoteDraftPresetTests {
         let store = NoteDraftStore()
         store.applyPreset(NoteDraftPreset.reminder)
         #expect(store.userEditedOffsets == false)
+    }
+
+    // MARK: - Workout preset
+
+    @Test func workoutPresetShape() {
+        let preset = NoteDraftPreset.workout()
+        #expect(preset.noteType == .workout)
+        // No explicit schedule — the editor default ("viewed day at the
+        // current time") applies, so backdated logging works.
+        #expect(preset.occurredAt == nil)
+        #expect(preset.navTitle == "New workout")
+    }
+
+    @Test func workoutPresetTitleFollowsTimeOfDay() throws {
+        let cal = Calendar.current
+        let cases: [(hour: Int, expected: String)] = [
+            (6, "Morning workout"),
+            (13, "Afternoon workout"),
+            (18, "Evening workout"),
+            (23, "Night workout"),
+            (2, "Night workout"),
+        ]
+        for c in cases {
+            let now = try #require(cal.date(bySettingHour: c.hour, minute: 0, second: 0, of: .now))
+            let preset = NoteDraftPreset.workout(now: now, calendar: cal)
+            #expect(preset.titleSeed == c.expected, "hour \(c.hour)")
+        }
+    }
+
+    @Test func applyWorkoutPresetSeedsTitleAndNoOffsets() {
+        let store = NoteDraftStore()
+        store.title = "Stale note text"
+        store.notificationOffsets = [60]
+
+        store.applyPreset(NoteDraftPreset.workout())
+
+        #expect(store.selectedType == .workout)
+        #expect(store.title.hasSuffix("workout"))
+        #expect(store.occurredAt == nil)
+        // Not a reminder — no cascade seeding without a schedule.
+        #expect(store.notificationOffsets.isEmpty)
     }
 }

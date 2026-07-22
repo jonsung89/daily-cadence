@@ -1,0 +1,466 @@
+import SwiftUI
+
+/// Inline "Exercises" section of the note editor, shown for workout-type
+/// notes (Beyond-MVP block; wireframe Screens 3a/3b modernized).
+///
+/// **Why inline, not a sub-screen:** the wireframe's Screen 3b (a separate
+/// sets form per exercise) predates the pattern every current logger
+/// (Strong, Hevy, Apple Fitness+) converged on — sets edit in place in the
+/// workout body, one row per set, "+ Add set" repeats the last set. Inline
+/// keeps the free-text body, photos, and the structured log on one canvas,
+/// which is exactly DailyCadence's "workout is still a journal note" model.
+///
+/// Structure:
+/// - one `entryCard` per `WorkoutEntry` (header + set rows + add-set)
+/// - "+ Add exercise" → `ExercisePickerSheet` (Screen 3a)
+/// - lb/kg toggle persists app-wide via `AppPreferencesStore.weightUnit`
+struct WorkoutLogSection: View {
+    @Bindable var draft: NoteDraftStore
+
+    /// Per-entry input-mode override (weights vs time/distance). Defaults
+    /// derive from the entry's sets + catalog muscle groups; the entry
+    /// menu lets the user flip modes for mixed cases (weighted carries,
+    /// timed planks). View-local — the saved shape is just whichever
+    /// fields hold values.
+    @State private var cardioOverrides: [UUID: Bool] = [:]
+
+    @State private var isPickerPresented = false
+
+    /// Entry ids whose optional note field is expanded. Auto-seeded for
+    /// entries that already carry a note (edit mode).
+    @State private var noteFieldEntryIds: Set<UUID> = []
+
+    var body: some View {
+        let unit = AppPreferencesStore.shared.weightUnit
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                SectionLabel("Exercises")
+                Spacer()
+                if !draft.workoutEntries.isEmpty {
+                    unitToggle(current: unit)
+                }
+            }
+
+            ForEach(draft.workoutEntries) { entry in
+                entryCard(entry, unit: unit)
+            }
+
+            if !draft.workoutEntries.isEmpty {
+                Text(draft.workoutEntries.summaryLine(unit: unit))
+                    .font(.DS.sans(size: 12, weight: .regular))
+                    .foregroundStyle(Color.DS.ink.opacity(0.55))
+                    .padding(.leading, 2)
+            }
+
+            addExerciseButton
+        }
+        .padding(.top, 4)
+        .sheet(isPresented: $isPickerPresented) {
+            ExercisePickerSheet { picked in
+                for exercise in picked {
+                    draft.addWorkoutEntry(exercise: exercise)
+                }
+            }
+        }
+        .onAppear {
+            // Edit mode: entries loaded from a saved note keep their note
+            // fields visible.
+            for entry in draft.workoutEntries where entry.note != nil {
+                noteFieldEntryIds.insert(entry.id)
+            }
+        }
+    }
+
+    // MARK: - Unit toggle
+
+    private func unitToggle(current: WeightUnit) -> some View {
+        Menu {
+            Picker("Weight unit", selection: Binding(
+                get: { AppPreferencesStore.shared.weightUnit },
+                set: { AppPreferencesStore.shared.weightUnit = $0 }
+            )) {
+                ForEach(WeightUnit.allCases) { unit in
+                    Text(unit == .pounds ? "Pounds (lb)" : "Kilograms (kg)").tag(unit)
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text(current.rawValue)
+                    .font(.DS.sans(size: 12, weight: .semibold))
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+            }
+            .foregroundStyle(Color.DS.ink.opacity(0.6))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(Color.DS.bg2))
+            .overlay(Capsule().stroke(Color.DS.border1, lineWidth: 0.5))
+        }
+        .accessibilityLabel("Weight unit: \(current == .pounds ? "pounds" : "kilograms")")
+    }
+
+    // MARK: - Entry card
+
+    private func entryCard(_ entry: WorkoutEntry, unit: WeightUnit) -> some View {
+        let isCardio = effectiveCardio(entry)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(entry.name)
+                        .font(.DS.sans(size: 15, weight: .semibold))
+                        .foregroundStyle(Color.DS.ink)
+                    if let caption = lastLoggedCaption(for: entry, unit: unit) {
+                        Text(caption)
+                            .font(.DS.sans(size: 11, weight: .regular))
+                            .foregroundStyle(Color.DS.ink.opacity(0.5))
+                    }
+                }
+                Spacer(minLength: 8)
+                entryMenu(entry, isCardio: isCardio)
+            }
+
+            VStack(spacing: 6) {
+                ForEach(Array(entry.sets.enumerated()), id: \.element.id) { index, set in
+                    if isCardio {
+                        cardioSetRow(entry: entry, set: set, index: index)
+                    } else {
+                        strengthSetRow(entry: entry, set: set, index: index, unit: unit)
+                    }
+                }
+            }
+
+            Button {
+                withAnimation(.easeOut(duration: 0.15)) {
+                    draft.addSet(entryId: entry.id)
+                }
+            } label: {
+                Label("Add set", systemImage: "plus")
+                    .font(.DS.sans(size: 13, weight: .medium))
+                    .foregroundStyle(Color.DS.sageDeep)
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 2)
+
+            if noteFieldEntryIds.contains(entry.id) {
+                TextField(
+                    "",
+                    text: entryNoteBinding(entry),
+                    prompt: Text("Notes (optional)")
+                        .foregroundColor(Color.DS.ink.opacity(0.4)),
+                    axis: .vertical
+                )
+                .font(.DS.sans(size: 13, weight: .regular))
+                .foregroundStyle(Color.DS.ink)
+                .lineLimit(1...3)
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.DS.bg2)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.DS.border1, lineWidth: 0.5)
+        )
+    }
+
+    private func entryMenu(_ entry: WorkoutEntry, isCardio: Bool) -> some View {
+        Menu {
+            Button {
+                if noteFieldEntryIds.contains(entry.id) {
+                    noteFieldEntryIds.remove(entry.id)
+                    draft.setEntryNote(entryId: entry.id, note: nil)
+                } else {
+                    noteFieldEntryIds.insert(entry.id)
+                }
+            } label: {
+                Label(
+                    noteFieldEntryIds.contains(entry.id) ? "Remove note" : "Add note",
+                    systemImage: "text.alignleft"
+                )
+            }
+            Button {
+                cardioOverrides[entry.id] = !isCardio
+            } label: {
+                Label(
+                    isCardio ? "Log weight & reps" : "Log time & distance",
+                    systemImage: isCardio ? "dumbbell" : "stopwatch"
+                )
+            }
+            Divider()
+            Button(role: .destructive) {
+                withAnimation(.easeOut(duration: 0.15)) {
+                    draft.removeWorkoutEntry(id: entry.id)
+                }
+            } label: {
+                Label("Remove exercise", systemImage: "trash")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Color.DS.ink.opacity(0.5))
+                .frame(width: 28, height: 24)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("\(entry.name) options")
+    }
+
+    // MARK: - Set rows
+
+    private func strengthSetRow(entry: WorkoutEntry, set: WorkoutSet, index: Int, unit: WeightUnit) -> some View {
+        HStack(spacing: 8) {
+            setIndexBadge(index)
+            WorkoutNumberField(
+                placeholder: weightPlaceholder(for: entry, unit: unit),
+                value: set.weightKg.map { unit.displayValue(fromKg: $0) },
+                allowsDecimal: true
+            ) { newDisplay in
+                draft.updateSet(entryId: entry.id, setId: set.id) {
+                    $0.weightKg = newDisplay.map { unit.kgValue(fromDisplay: $0) }
+                }
+            }
+            Text(unit.rawValue)
+                .font(.DS.sans(size: 12, weight: .regular))
+                .foregroundStyle(Color.DS.ink.opacity(0.45))
+            Text("×")
+                .font(.DS.sans(size: 13, weight: .regular))
+                .foregroundStyle(Color.DS.ink.opacity(0.45))
+            WorkoutNumberField(
+                placeholder: repsPlaceholder(for: entry),
+                value: set.reps.map(Double.init),
+                allowsDecimal: false
+            ) { newValue in
+                draft.updateSet(entryId: entry.id, setId: set.id) {
+                    $0.reps = newValue.map { Int($0.rounded()) }
+                }
+            }
+            Text("reps")
+                .font(.DS.sans(size: 12, weight: .regular))
+                .foregroundStyle(Color.DS.ink.opacity(0.45))
+            Spacer(minLength: 0)
+            removeSetButton(entry: entry, set: set)
+        }
+    }
+
+    private func cardioSetRow(entry: WorkoutEntry, set: WorkoutSet, index: Int) -> some View {
+        let usesMiles = Locale.current.measurementSystem == .us
+        return HStack(spacing: 8) {
+            setIndexBadge(index)
+            WorkoutNumberField(
+                placeholder: "30",
+                value: set.durationSeconds.map { Double($0) / 60.0 },
+                allowsDecimal: true
+            ) { minutes in
+                draft.updateSet(entryId: entry.id, setId: set.id) {
+                    $0.durationSeconds = minutes.map { Int(($0 * 60).rounded()) }
+                }
+            }
+            Text("min")
+                .font(.DS.sans(size: 12, weight: .regular))
+                .foregroundStyle(Color.DS.ink.opacity(0.45))
+            WorkoutNumberField(
+                placeholder: "—",
+                value: set.distanceMeters.map { usesMiles ? $0 / 1609.344 : $0 / 1000.0 },
+                allowsDecimal: true
+            ) { display in
+                draft.updateSet(entryId: entry.id, setId: set.id) {
+                    $0.distanceMeters = display.map { usesMiles ? $0 * 1609.344 : $0 * 1000.0 }
+                }
+            }
+            Text(usesMiles ? "mi" : "km")
+                .font(.DS.sans(size: 12, weight: .regular))
+                .foregroundStyle(Color.DS.ink.opacity(0.45))
+            Spacer(minLength: 0)
+            removeSetButton(entry: entry, set: set)
+        }
+    }
+
+    private func setIndexBadge(_ index: Int) -> some View {
+        Text("\(index + 1)")
+            .font(.DS.sans(size: 12, weight: .semibold))
+            .foregroundStyle(Color.DS.ink.opacity(0.55))
+            .frame(width: 22, height: 22)
+            .background(Circle().fill(Color.DS.bg1.opacity(0.8)))
+    }
+
+    private func removeSetButton(entry: WorkoutEntry, set: WorkoutSet) -> some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.15)) {
+                draft.removeSet(entryId: entry.id, setId: set.id)
+            }
+        } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(Color.DS.ink.opacity(0.35))
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Remove set")
+    }
+
+    // MARK: - Add exercise
+
+    private var addExerciseButton: some View {
+        Button {
+            isPickerPresented = true
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "plus.circle.fill")
+                    .font(.system(size: 15, weight: .medium))
+                Text("Add exercise")
+                    .font(.DS.sans(size: 14, weight: .semibold))
+            }
+            .foregroundStyle(Color.DS.sageDeep)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.DS.sageDeep.opacity(0.12))
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Helpers
+
+    /// Weights-vs-cardio input mode: explicit override → sets' shape →
+    /// catalog muscle-group hint (cardio/flexibility tags default to
+    /// time & distance).
+    private func effectiveCardio(_ entry: WorkoutEntry) -> Bool {
+        if let override = cardioOverrides[entry.id] { return override }
+        if entry.looksLikeCardio { return true }
+        if let exerciseId = entry.exerciseId,
+           let exercise = ExerciseStore.shared.exercises.first(where: { $0.id == exerciseId }) {
+            return exercise.muscleGroups.contains(.cardio) || exercise.muscleGroups.contains(.flexibility)
+        }
+        return false
+    }
+
+    private func lastLoggedCaption(for entry: WorkoutEntry, unit: WeightUnit) -> String? {
+        guard let exerciseId = entry.exerciseId,
+              let last = ExerciseStore.shared.lastLogged[exerciseId]
+        else { return nil }
+        var caption = "Last: \(last.date.formatted(.dateTime.month(.abbreviated).day()))"
+        if let kg = last.weightKg {
+            caption += " · \(unit.formattedWithUnit(fromKg: kg))"
+            if let reps = last.reps { caption += " × \(reps)" }
+        }
+        return caption
+    }
+
+    /// Placeholder for a weight field: the exercise's last-logged top set,
+    /// so a returning lifter sees what to beat.
+    private func weightPlaceholder(for entry: WorkoutEntry, unit: WeightUnit) -> String {
+        guard let exerciseId = entry.exerciseId,
+              let kg = ExerciseStore.shared.lastLogged[exerciseId]?.weightKg
+        else { return "0" }
+        return unit.formatted(fromKg: kg)
+    }
+
+    private func repsPlaceholder(for entry: WorkoutEntry) -> String {
+        guard let exerciseId = entry.exerciseId,
+              let reps = ExerciseStore.shared.lastLogged[exerciseId]?.reps
+        else { return "0" }
+        return String(reps)
+    }
+
+    private func entryNoteBinding(_ entry: WorkoutEntry) -> Binding<String> {
+        Binding(
+            get: {
+                draft.workoutEntries.first(where: { $0.id == entry.id })?.note ?? ""
+            },
+            set: { newValue in
+                draft.setEntryNote(entryId: entry.id, note: newValue)
+            }
+        )
+    }
+}
+
+// MARK: - Number field
+
+/// Numeric input for set fields. Keeps a local text buffer so partial
+/// input ("102.") survives re-renders — a direct model-derived binding
+/// would reformat on every keystroke and eat the decimal point. The
+/// buffer re-seeds whenever the model value diverges from the parsed
+/// buffer (external changes like add-set-copies-last).
+struct WorkoutNumberField: View {
+    let placeholder: String
+    let value: Double?
+    let allowsDecimal: Bool
+    let commit: (Double?) -> Void
+
+    @State private var text: String = ""
+
+    var body: some View {
+        TextField(placeholder, text: $text)
+            .keyboardType(allowsDecimal ? .decimalPad : .numberPad)
+            .font(.DS.sans(size: 15, weight: .medium))
+            .foregroundStyle(Color.DS.ink)
+            .multilineTextAlignment(.center)
+            .frame(width: 58)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.DS.bg1.opacity(0.8))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(Color.DS.border1, lineWidth: 0.5)
+            )
+            .onAppear { seedFromModel() }
+            .onChange(of: text) { _, newText in
+                commit(Self.parse(newText))
+            }
+            .onChange(of: value) { _, newValue in
+                // External model change (add-set copy, unit switch).
+                // Only re-seed when the buffer genuinely disagrees, so
+                // in-progress typing isn't clobbered.
+                if Self.parse(text) != newValue { seedFromModel() }
+            }
+    }
+
+    private func seedFromModel() {
+        guard let value else {
+            text = ""
+            return
+        }
+        let rounded = (value * 10).rounded() / 10
+        if rounded == rounded.rounded() {
+            text = String(Int(rounded.rounded()))
+        } else {
+            text = String(format: "%.1f", rounded)
+        }
+    }
+
+    /// Locale-tolerant parse ("102,5" → 102.5). Empty/invalid → nil.
+    static func parse(_ raw: String) -> Double? {
+        let normalized = raw
+            .trimmingCharacters(in: .whitespaces)
+            .replacingOccurrences(of: ",", with: ".")
+        guard !normalized.isEmpty else { return nil }
+        return Double(normalized)
+    }
+}
+
+#Preview("Workout section") {
+    ScrollView {
+        WorkoutLogSection(draft: {
+            let store = NoteDraftStore()
+            store.selectedType = .workout
+            store.workoutEntries = [
+                WorkoutEntry(name: "Back Squat", sets: [
+                    WorkoutSet(reps: 5, weightKg: 102.5),
+                    WorkoutSet(reps: 5, weightKg: 102.5),
+                ]),
+                WorkoutEntry(name: "Treadmill Run", sets: [
+                    WorkoutSet(durationSeconds: 1800, distanceMeters: 5000),
+                ]),
+            ]
+            return store
+        }())
+        .padding(20)
+    }
+    .background(Color.DS.bg1)
+}
