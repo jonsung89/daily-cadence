@@ -116,6 +116,42 @@ final class NotesRepository {
         })
     }
 
+    /// Calendar tab — per-day note-type presence for the local-calendar
+    /// month containing `month`. One narrow query (`occurred_at, type_id`)
+    /// per month; rows map through the slug cache to `NoteType` and
+    /// collapse into a per-day set for the grid's pigment dots. Unknown
+    /// type ids (custom types, future system types) are skipped — a dot
+    /// legend can't render a type this build doesn't know.
+    func fetchMonthTypeSummary(userId: UUID, month: Date) async throws -> [Date: Set<NoteType>] {
+        try await ensureNoteTypesLoaded()
+        struct SummaryRow: Decodable {
+            let occurred_at: Date?
+            let type_id: UUID
+        }
+        let cal = Calendar.current
+        let start = MonthGridModel.monthStart(containing: month, calendar: cal)
+        guard let end = cal.date(byAdding: .month, value: 1, to: start) else { return [:] }
+        let rows: [SummaryRow] = try await AppSupabase.client
+            .from("notes")
+            .select("occurred_at, type_id")
+            .eq("user_id", value: userId)
+            .is("deleted_at", value: nil)
+            .gte("occurred_at", value: start)
+            .lt("occurred_at", value: end)
+            .execute()
+            .value
+        var result: [Date: Set<NoteType>] = [:]
+        for row in rows {
+            guard let occurredAt = row.occurred_at,
+                  let slug = noteTypeSlugById[row.type_id],
+                  let type = NoteType(rawValue: slug)
+            else { continue }
+            result[cal.startOfDay(for: occurredAt), default: []].insert(type)
+        }
+        log.info("Month summary \(start): \(result.count) active days from \(rows.count) notes")
+        return result
+    }
+
     /// Persists a new note. Returns the server-assigned `id` so the caller
     /// can replace the optimistic client UUID with the canonical one.
     /// **Phase F.1.1**: media bytes (standalone media notes + inline media

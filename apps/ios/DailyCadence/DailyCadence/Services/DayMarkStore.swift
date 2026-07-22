@@ -20,6 +20,22 @@ import OSLog
 /// Singleton matches the other stores so views can read
 /// `DayMarkStore.shared.emoji(for: day)` and have Observation pick up
 /// the dependency automatically.
+/// Shared config for every surface that opens the day-mark emoji
+/// picker (week strip, Calendar tab). One storage key means recents
+/// carry across surfaces — marking from the calendar surfaces the same
+/// quick-picks as the strip.
+enum DayMarkPickerConfig {
+    /// Curated quick-picks tuned for "mark a special day" intents
+    /// (birthday / anniversary / milestone / alert).
+    static let commonlyUsed: [String] = [
+        "🎂", "🎉", "❤️", "💍", "⭐",
+        "✨", "🎁", "🎈", "🍾", "🥂",
+        "👶", "🎓", "🌈", "✈️", "🏠",
+        "❗", "📅", "🏆", "💐", "🌙",
+    ]
+    static let recentStorageKey = "com.jonsung.DailyCadence.daymarks.recentEmojis"
+}
+
 @Observable
 @MainActor
 final class DayMarkStore {

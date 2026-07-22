@@ -64,4 +64,41 @@ final class WorkoutScreenCaptureUITests: XCTestCase {
             if discard.waitForExistence(timeout: 3) { discard.tap() }
         }
     }
+
+    @MainActor
+    func testCaptureCalendarTab() throws {
+        try XCTSkipIf(captureDir == nil, "CAPTURE_DIR not set — capture run only")
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestBypassOnboarding"]
+        app.launch()
+
+        let calendarTab = app.buttons["Calendar"].firstMatch
+        XCTAssertTrue(calendarTab.waitForExistence(timeout: 10), "Calendar tab should exist")
+        calendarTab.tap()
+        Thread.sleep(forTimeInterval: 2.5)   // let the month summary land
+        snap(app, "20-calendar-current-month")
+
+        // Page back one month via the chevron, capture, then return.
+        app.buttons["Previous month"].firstMatch.tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        snap(app, "21-calendar-previous-month")
+
+        let todayPill = app.buttons["Today"].firstMatch
+        XCTAssertTrue(todayPill.waitForExistence(timeout: 3), "Today pill should appear off-month")
+        todayPill.tap()
+        Thread.sleep(forTimeInterval: 1.0)
+
+        // Tap today's cell → should land on the Today tab.
+        let dayLabel = Calendar.current.component(.day, from: .now)
+        let cell = app.buttons.matching(
+            NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@",
+                        Date.now.formatted(.dateTime.weekday(.wide)), "\(dayLabel)")
+        ).firstMatch
+        if cell.exists {
+            cell.tap()
+            Thread.sleep(forTimeInterval: 1.5)
+            snap(app, "22-calendar-tap-day-lands-today")
+        }
+    }
 }

@@ -74,18 +74,11 @@ struct WeekStripView: View {
     /// is a Foundation lookup, not free in tight loops.
     private var weekdaySymbols: [String] { cal.veryShortWeekdaySymbols }
 
-    /// Day-mark feature constants for the shared `EmojiPickerSheet`.
-    /// Curated quick-picks tuned for "mark a special day" intents
-    /// (birthday / anniversary / milestone / alert). The recent-
-    /// storage key is per-feature so future emoji-picker callers
-    /// (reactions, mood tagging) get their own history.
-    private static let dayMarkCommonlyUsed: [String] = [
-        "🎂", "🎉", "❤️", "💍", "⭐",
-        "✨", "🎁", "🎈", "🍾", "🥂",
-        "👶", "🎓", "🌈", "✈️", "🏠",
-        "❗", "📅", "🏆", "💐", "🌙",
-    ]
-    private static let dayMarkRecentStorageKey = "com.jonsung.DailyCadence.daymarks.recentEmojis"
+    /// Day-mark feature constants for the shared `EmojiPickerSheet` —
+    /// now sourced from `DayMarkPickerConfig` so the Calendar tab's
+    /// long-press picker shares the same quick-picks + recents history.
+    private static let dayMarkCommonlyUsed = DayMarkPickerConfig.commonlyUsed
+    private static let dayMarkRecentStorageKey = DayMarkPickerConfig.recentStorageKey
 
     /// Phase F.1.2.midnight — namespace for the today-ring matched-geo.
     /// Within a single page, the sage ring slides between adjacent

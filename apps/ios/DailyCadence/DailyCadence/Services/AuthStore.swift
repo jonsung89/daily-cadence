@@ -111,6 +111,7 @@ final class AuthStore {
                     WeekStripStore.shared.resetForUserChange()
                     DayMarkStore.shared.resetForUserChange()
                     ExerciseStore.shared.resetForUserChange()
+                    MonthSummaryStore.shared.resetForUserChange()
                     Task { @MainActor in ProfileImageCache.shared.invalidate() }
                 }
             default:
@@ -307,6 +308,7 @@ final class AuthStore {
             WeekStripStore.shared.resetForUserChange()
             DayMarkStore.shared.resetForUserChange()
             ExerciseStore.shared.resetForUserChange()
+            MonthSummaryStore.shared.resetForUserChange()
             Task { @MainActor in ProfileImageCache.shared.invalidate() }
         }
         currentUserId = session.user.id

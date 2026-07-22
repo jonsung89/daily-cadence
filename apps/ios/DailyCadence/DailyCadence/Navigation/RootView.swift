@@ -243,7 +243,14 @@ struct RootView: View {
             // apps do — gear in upper-right is a shortcut, not a
             // navigation push).
             TimelineScreen(onOpenSettings: { selection = .settings })
-        case .calendar: CalendarScreen()
+        case .calendar:
+            // Tap a calendar day → land on Today at that date (works
+            // for empty days too — the timeline's empty state + FAB is
+            // the "create here" affordance).
+            CalendarScreen(onOpenDay: { day in
+                TimelineStore.shared.selectDate(day)
+                selection = .today
+            })
         case .progress: DashboardScreen()
         case .library:  LibraryScreen()
         case .settings: SettingsScreen()
