@@ -66,6 +66,55 @@ final class WorkoutScreenCaptureUITests: XCTestCase {
     }
 
     @MainActor
+    func testCaptureSeededHealthDashboard() throws {
+        try XCTSkipIf(captureDir == nil, "CAPTURE_DIR not set — capture run only")
+
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-uiTestBypassOnboarding",
+            "-devInitialTab", "progress",
+            "-devSeedHealthData",
+        ]
+        app.launch()
+
+        // The seeder's requestAuthorization suspends on the Health
+        // permission sheet; grant everything. Element names vary a bit
+        // across iOS versions — try the known shapes, snap regardless.
+        Thread.sleep(forTimeInterval: 3.0)
+        snap(app, "50-health-permission-sheet")
+
+        let turnOnAllText = app.staticTexts["Turn On All"].firstMatch
+        let turnOnAllButton = app.buttons["Turn On All"].firstMatch
+        if turnOnAllText.waitForExistence(timeout: 4) {
+            turnOnAllText.tap()
+        } else if turnOnAllButton.exists {
+            turnOnAllButton.tap()
+        }
+        Thread.sleep(forTimeInterval: 0.5)
+        snap(app, "51-health-permission-toggled")
+
+        let allowNav = app.navigationBars.buttons["Allow"].firstMatch
+        let allowFlat = app.buttons["Allow"].firstMatch
+        if allowNav.waitForExistence(timeout: 3) {
+            allowNav.tap()
+        } else if allowFlat.waitForExistence(timeout: 2) {
+            allowFlat.tap()
+        }
+
+        // Seeding writes + refresh; then the dashboard should show the
+        // synthetic week (steps, kcal, sleep sparkline, workouts).
+        Thread.sleep(forTimeInterval: 8.0)
+        snap(app, "52-dashboard-seeded-today")
+
+        let weekSegment = app.buttons["This Week"].firstMatch
+        if weekSegment.waitForExistence(timeout: 3) {
+            weekSegment.tap()
+            Thread.sleep(forTimeInterval: 1.5)
+            snap(app, "53-dashboard-seeded-week")
+        }
+    }
+
+    @MainActor
     func testCaptureLiveWorkoutSurfaces() throws {
         try XCTSkipIf(captureDir == nil, "CAPTURE_DIR not set — capture run only")
 

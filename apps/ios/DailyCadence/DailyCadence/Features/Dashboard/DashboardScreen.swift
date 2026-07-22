@@ -69,6 +69,12 @@ struct DashboardScreen: View {
             // must never starve the streak/reminders/progression cards,
             // and vice versa.
             async let healthLoad: Void = {
+                #if DEBUG
+                // Simulator verification: `-devSeedHealthData` writes a
+                // deterministic week of samples (and requests the auth
+                // itself) before the first read. No-op otherwise.
+                await HealthDevSeeder.seedIfNeeded()
+                #endif
                 await HealthStore.shared.refreshConnection()
                 await HealthStore.shared.refresh()
             }()

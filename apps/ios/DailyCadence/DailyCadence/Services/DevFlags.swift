@@ -32,6 +32,19 @@ enum DevFlags {
         #endif
     }
 
+    /// `-devSeedHealthData` — write one week of synthetic Health
+    /// samples (steps, energy, sleep, heart, workouts) into the
+    /// simulator's Health store so the dashboard can be verified with
+    /// data through the SAME read pipeline the device uses. Requests
+    /// write authorization, which Release builds never do.
+    static var seedHealthData: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.arguments.contains("-devSeedHealthData")
+        #else
+        return false
+        #endif
+    }
+
     /// `-devInitialTab <today|calendar|progress|library|settings>` —
     /// open the app on a specific tab. Lets headless simulator runs
     /// (simctl launch + screenshot) inspect any tab without UI-test

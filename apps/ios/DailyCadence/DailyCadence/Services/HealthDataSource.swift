@@ -152,6 +152,154 @@ enum HealthMath {
     }
 }
 
+// MARK: - Dev seeding (simulator verification)
+
+#if DEBUG
+/// Writes one deterministic week of synthetic Health samples into the
+/// simulator's (empty) Health store, so the dashboard's read pipeline can
+/// be verified with data without a physical phone. Triggered by
+/// `-devSeedHealthData`; compiled out of Release entirely — production
+/// builds never request Health write access.
+///
+/// Not seedable: `appleExerciseTime` (Apple-private, read-only), so the
+/// exercise-minutes figure stays "—" on the simulator.
+enum HealthDevSeeder {
+    private static let seededDefaultsKey = "DailyCadence.dev.healthSeeded"
+
+    static func seedIfNeeded() async {
+        guard DevFlags.seedHealthData,
+              HKHealthStore.isHealthDataAvailable()
+        else { return }
+
+        let store = HKHealthStore()
+        let shareTypes: Set<HKSampleType> = [
+            HKQuantityType(.stepCount),
+            HKQuantityType(.activeEnergyBurned),
+            HKQuantityType(.restingHeartRate),
+            HKQuantityType(.heartRateVariabilitySDNN),
+            HKQuantityType(.distanceWalkingRunning),
+            HKCategoryType(.sleepAnalysis),
+            HKObjectType.workoutType(),
+        ]
+        // Read set MUST be the data source's full read set — the
+        // Connect gate polls `statusForAuthorizationRequest` for
+        // exactly those types, and one never-requested type keeps it
+        // stuck on "shouldRequest" forever. Idempotent: re-runs show
+        // no sheet once everything's been asked.
+        do {
+            try await store.requestAuthorization(
+                toShare: shareTypes,
+                read: HealthKitDataSource.readTypes
+            )
+        } catch {
+            return
+        }
+
+        // Writes only happen once per simulator install.
+        guard !UserDefaults.standard.bool(forKey: seededDefaultsKey) else { return }
+
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: .now)
+        var samples: [HKSample] = []
+
+        for offset in 0..<7 {
+            guard let day = cal.date(byAdding: .day, value: -offset, to: today) else { continue }
+
+            // Steps spread across the day (deterministic per-day figure).
+            let steps = 7_400 + offset * 620
+            samples.append(HKQuantitySample(
+                type: HKQuantityType(.stepCount),
+                quantity: HKQuantity(unit: .count(), doubleValue: Double(steps)),
+                start: day.addingTimeInterval(8 * 3600),
+                end: day.addingTimeInterval(20 * 3600)
+            ))
+
+            // Active energy.
+            let kcal = 410 + offset * 35
+            samples.append(HKQuantitySample(
+                type: HKQuantityType(.activeEnergyBurned),
+                quantity: HKQuantity(unit: .kilocalorie(), doubleValue: Double(kcal)),
+                start: day.addingTimeInterval(8 * 3600),
+                end: day.addingTimeInterval(20 * 3600)
+            ))
+
+            // Resting heart rate + HRV (morning discrete readings).
+            samples.append(HKQuantitySample(
+                type: HKQuantityType(.restingHeartRate),
+                quantity: HKQuantity(unit: HKUnit.count().unitDivided(by: .minute()), doubleValue: Double(56 + offset % 4)),
+                start: day.addingTimeInterval(7 * 3600),
+                end: day.addingTimeInterval(7 * 3600 + 60)
+            ))
+            samples.append(HKQuantitySample(
+                type: HKQuantityType(.heartRateVariabilitySDNN),
+                quantity: HKQuantity(unit: .secondUnit(with: .milli), doubleValue: Double(42 + offset * 2)),
+                start: day.addingTimeInterval(7 * 3600),
+                end: day.addingTimeInterval(7 * 3600 + 60)
+            ))
+
+            // Sleep: 11:10 PM previous day → ~7 AM, so it attributes to
+            // this wake-day (the rule HealthMath pins).
+            let sleepStart = day.addingTimeInterval(-(50 * 60) - 3600)   // 22:10 the night before... adjusted below
+            let bedtime = cal.date(byAdding: .minute, value: -(7 * 60 + 50 - offset * 6), to: day.addingTimeInterval(7 * 3600)) ?? sleepStart
+            samples.append(HKCategorySample(
+                type: HKCategoryType(.sleepAnalysis),
+                value: HKCategoryValueSleepAnalysis.asleepCore.rawValue,
+                start: bedtime,
+                end: day.addingTimeInterval(7 * 3600)
+            ))
+        }
+
+        do {
+            try await store.save(samples)
+        } catch {
+            return
+        }
+
+        // Workouts need HKWorkoutBuilder (the direct HKWorkout init is
+        // deprecated). Three sessions across the week.
+        let workoutSpecs: [(type: HKWorkoutActivityType, daysAgo: Int, startHour: Double, minutes: Double, kcal: Double, meters: Double?)] = [
+            (.traditionalStrengthTraining, 0, 7.0, 46, 210, nil),
+            (.running, 2, 6.5, 32, 335, 5_150),
+            (.walking, 4, 18.0, 27, 120, 2_400),
+        ]
+        for spec in workoutSpecs {
+            guard let day = cal.date(byAdding: .day, value: -spec.daysAgo, to: today) else { continue }
+            let start = day.addingTimeInterval(spec.startHour * 3600)
+            let end = start.addingTimeInterval(spec.minutes * 60)
+            let config = HKWorkoutConfiguration()
+            config.activityType = spec.type
+            let builder = HKWorkoutBuilder(healthStore: store, configuration: config, device: nil)
+            do {
+                try await builder.beginCollection(at: start)
+                var workoutSamples: [HKSample] = [
+                    HKQuantitySample(
+                        type: HKQuantityType(.activeEnergyBurned),
+                        quantity: HKQuantity(unit: .kilocalorie(), doubleValue: spec.kcal),
+                        start: start,
+                        end: end
+                    )
+                ]
+                if let meters = spec.meters {
+                    workoutSamples.append(HKQuantitySample(
+                        type: HKQuantityType(.distanceWalkingRunning),
+                        quantity: HKQuantity(unit: .meter(), doubleValue: meters),
+                        start: start,
+                        end: end
+                    ))
+                }
+                try await builder.addSamples(workoutSamples)
+                try await builder.endCollection(at: end)
+                _ = try await builder.finishWorkout()
+            } catch {
+                continue
+            }
+        }
+
+        UserDefaults.standard.set(true, forKey: seededDefaultsKey)
+    }
+}
+#endif
+
 // MARK: - HealthKit implementation
 
 final class HealthKitDataSource: HealthDataSource {
@@ -163,17 +311,21 @@ final class HealthKitDataSource: HealthDataSource {
     }
 
     /// Everything the dashboard reads. Read-only — no share types.
-    private var readTypes: Set<HKObjectType> {
-        [
-            HKQuantityType(.stepCount),
-            HKQuantityType(.activeEnergyBurned),
-            HKQuantityType(.appleExerciseTime),
-            HKQuantityType(.restingHeartRate),
-            HKQuantityType(.heartRateVariabilitySDNN),
-            HKCategoryType(.sleepAnalysis),
-            HKObjectType.workoutType(),
-        ]
-    }
+    /// Static so the DEBUG seeder can request the SAME read set — the
+    /// connection gate asks `statusForAuthorizationRequest` about this
+    /// exact set, and any type missing from a prior request keeps it
+    /// answering "shouldRequest" (the Connect card would never clear).
+    nonisolated static let readTypes: Set<HKObjectType> = [
+        HKQuantityType(.stepCount),
+        HKQuantityType(.activeEnergyBurned),
+        HKQuantityType(.appleExerciseTime),
+        HKQuantityType(.restingHeartRate),
+        HKQuantityType(.heartRateVariabilitySDNN),
+        HKCategoryType(.sleepAnalysis),
+        HKObjectType.workoutType(),
+    ]
+
+    private var readTypes: Set<HKObjectType> { Self.readTypes }
 
     func connectionState() async -> HealthConnectionState {
         guard isHealthDataAvailable else { return .unavailable }
