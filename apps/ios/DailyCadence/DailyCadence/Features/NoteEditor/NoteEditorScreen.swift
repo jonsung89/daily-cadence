@@ -616,7 +616,7 @@ struct NoteEditorScreen: View {
                         // Video (or image whose data couldn't decode) —
                         // insert directly without cropping.
                         withAnimation(.easeOut(duration: 0.2)) {
-                            draft.insertMedia(payload, size: .medium)
+                            _ = draft.insertMedia(payload, size: .medium)
                         }
                     }
                 case .needsTrim(let source):
@@ -646,7 +646,7 @@ struct NoteEditorScreen: View {
                 )
                 await MainActor.run {
                     withAnimation(.easeOut(duration: 0.2)) {
-                        draft.insertMedia(payload, size: .medium)
+                        _ = draft.insertMedia(payload, size: .medium)
                     }
                 }
             } catch {
@@ -676,7 +676,7 @@ struct NoteEditorScreen: View {
             capturedAt: pending.capturedAt
         )
         withAnimation(.easeOut(duration: 0.2)) {
-            draft.insertMedia(croppedPayload, size: .medium)
+            _ = draft.insertMedia(croppedPayload, size: .medium)
         }
         pendingCropPayload = nil
         pendingCropState = nil

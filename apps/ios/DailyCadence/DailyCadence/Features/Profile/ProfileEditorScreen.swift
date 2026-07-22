@@ -117,6 +117,10 @@ struct ProfileEditorScreen: View {
     /// link when a photo is set.
     private var avatarRow: some View {
         let path = AuthStore.shared.profileImagePath
+        // Read on the MainActor during render (registers the Observation
+        // dependency); the PhotosPicker label closure below is nonisolated
+        // and may not touch main-actor state directly under Swift 6.
+        let isUploading = photoPicker.uploading
         return VStack(spacing: 14) {
             PhotosPicker(
                 selection: $photoPicker.pickerItem,
@@ -142,7 +146,7 @@ struct ProfileEditorScreen: View {
                                 )
                                 .frame(width: 44, height: 60)
                         }
-                        if photoPicker.uploading {
+                        if isUploading {
                             Circle().fill(Color.black.opacity(0.35))
                             ProgressView().tint(Color.DS.fgOnAccent)
                         }
