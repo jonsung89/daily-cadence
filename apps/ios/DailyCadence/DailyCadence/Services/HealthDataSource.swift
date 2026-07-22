@@ -1,0 +1,342 @@
+import Foundation
+import HealthKit
+
+/// Apple Health integration (Beyond-MVP block).
+///
+/// **Why HealthKit first, not vendor APIs:** WHOOP, Oura, and Apple
+/// Watch all sync their sleep / workouts / heart data into Apple
+/// Health. Reading Health gets all of them through one native,
+/// no-OAuth, on-device API. Direct vendor integrations (WHOOP recovery
+/// %, Oura readiness score — fields that never reach Health) are a
+/// Phase 2 item tracked in PROGRESS 🧭 Next.
+///
+/// `HealthDataSource` is the seam (same pattern as `MediaStorage`):
+/// `HealthKitDataSource` is the real implementation; tests mock the
+/// protocol; `HealthMath` holds the pure aggregation logic that unit
+/// tests pin directly.
+
+// MARK: - Models
+
+/// One local-calendar day of Health metrics. `nil` = no data for that
+/// field (source not worn / permission denied for that type — HealthKit
+/// deliberately doesn't distinguish these for reads).
+struct HealthDayMetrics: Hashable {
+    let day: Date
+    var steps: Int?
+    var activeEnergyKcal: Double?
+    var exerciseMinutes: Int?
+    var restingHeartRate: Double?
+    var hrvMs: Double?
+    var sleepHours: Double?
+}
+
+/// One logged workout session from Health (Watch, WHOOP, Oura, manual).
+struct HealthWorkout: Hashable, Identifiable {
+    let id: UUID
+    let activityName: String
+    let systemImage: String
+    let start: Date
+    let end: Date
+    let energyKcal: Double?
+    let distanceMeters: Double?
+    /// Human-readable source ("Apple Watch", "WHOOP").
+    let sourceName: String
+
+    var durationMinutes: Int {
+        Int((end.timeIntervalSince(start) / 60).rounded())
+    }
+}
+
+enum HealthConnectionState: Equatable {
+    /// Health data isn't available on this device (iPad without Health).
+    case unavailable
+    /// We haven't shown the permission sheet yet — surface a Connect card.
+    case needsRequest
+    /// The permission sheet has been presented (grant status for reads
+    /// is invisible by HealthKit design — absent data and denied reads
+    /// look identical).
+    case connected
+}
+
+// MARK: - Protocol
+
+protocol HealthDataSource {
+    var isHealthDataAvailable: Bool { get }
+    func connectionState() async -> HealthConnectionState
+    func requestAuthorization() async throws
+    /// Per-day metrics for the `days` local-calendar days ending on (and
+    /// including) `endingOn`. Oldest first; every day present.
+    func metrics(days: Int, endingOn: Date) async throws -> [HealthDayMetrics]
+    func workouts(from start: Date, to end: Date) async throws -> [HealthWorkout]
+}
+
+// MARK: - Pure aggregation helpers (unit-tested)
+
+enum HealthMath {
+
+    /// Minimal sleep-sample shape so tests don't need HKCategorySample.
+    struct SleepSample: Hashable {
+        let start: Date
+        let end: Date
+        /// Bundle id (or any stable id) of the writing app/device.
+        let sourceId: String
+        /// True for asleep-stage values (core/deep/REM/unspecified) —
+        /// inBed/awake samples must be filtered out by the caller.
+        let isAsleep: Bool
+    }
+
+    /// Total asleep hours per wake-day. A session is attributed to the
+    /// day its sample ENDS on (11 PM–7 AM → the morning's day).
+    ///
+    /// **Multi-source rule: max-per-source, not sum.** iPhone, Watch,
+    /// WHOOP, and Oura can all write the same night; summing would
+    /// double- or triple-count it. Per day, each source's samples sum
+    /// to that source's total, and the day reports the LARGEST source
+    /// total — "the most complete picture of the night, counted once."
+    static func sleepHoursByDay(
+        _ samples: [SleepSample],
+        calendar: Calendar = .current
+    ) -> [Date: Double] {
+        var bySourceByDay: [Date: [String: TimeInterval]] = [:]
+        for sample in samples where sample.isAsleep {
+            let day = calendar.startOfDay(for: sample.end)
+            let duration = sample.end.timeIntervalSince(sample.start)
+            guard duration > 0 else { continue }
+            bySourceByDay[day, default: [:]][sample.sourceId, default: 0] += duration
+        }
+        return bySourceByDay.mapValues { perSource in
+            (perSource.values.max() ?? 0) / 3600.0
+        }
+    }
+
+    /// 7-day-style average over the non-nil values of a metric.
+    static func average(_ values: [Double?]) -> Double? {
+        let present = values.compactMap { $0 }
+        guard !present.isEmpty else { return nil }
+        return present.reduce(0, +) / Double(present.count)
+    }
+
+    /// Display name + SF Symbol for a workout activity type raw value.
+    /// Kept as a rawValue switch so the pure helper doesn't need
+    /// HealthKit linked in unit tests.
+    static func activityPresentation(rawValue: UInt) -> (name: String, systemImage: String) {
+        switch HKWorkoutActivityType(rawValue: rawValue) {
+        case .running:                      return ("Run", "figure.run")
+        case .walking:                      return ("Walk", "figure.walk")
+        case .cycling:                      return ("Cycle", "figure.outdoor.cycle")
+        case .hiking:                       return ("Hike", "figure.hiking")
+        case .swimming:                     return ("Swim", "figure.pool.swim")
+        case .traditionalStrengthTraining:  return ("Strength", "dumbbell")
+        case .functionalStrengthTraining:   return ("Functional", "figure.strengthtraining.functional")
+        case .highIntensityIntervalTraining: return ("HIIT", "figure.highintensity.intervaltraining")
+        case .yoga:                         return ("Yoga", "figure.yoga")
+        case .pilates:                      return ("Pilates", "figure.pilates")
+        case .coreTraining:                 return ("Core", "figure.core.training")
+        case .elliptical:                   return ("Elliptical", "figure.elliptical")
+        case .rowing:                       return ("Row", "figure.rower")
+        case .stairClimbing:                return ("Stairs", "figure.stairs")
+        case .dance, .cardioDance:          return ("Dance", "figure.dance")
+        case .boxing, .kickboxing:          return ("Boxing", "figure.boxing")
+        case .martialArts:                  return ("Martial arts", "figure.martial.arts")
+        case .tennis:                       return ("Tennis", "figure.tennis")
+        case .basketball:                   return ("Basketball", "figure.basketball")
+        case .soccer:                       return ("Soccer", "figure.indoor.soccer")
+        case .golf:                         return ("Golf", "figure.golf")
+        case .climbing:                     return ("Climb", "figure.climbing")
+        case .jumpRope:                     return ("Jump rope", "figure.jumprope")
+        case .crossTraining:                return ("Cross-train", "figure.cross.training")
+        case .mindAndBody:                  return ("Mind & body", "figure.mind.and.body")
+        case .cooldown, .flexibility:       return ("Stretch", "figure.flexibility")
+        default:                            return ("Workout", "figure.mixed.cardio")
+        }
+    }
+}
+
+// MARK: - HealthKit implementation
+
+final class HealthKitDataSource: HealthDataSource {
+
+    private let store = HKHealthStore()
+
+    var isHealthDataAvailable: Bool {
+        HKHealthStore.isHealthDataAvailable()
+    }
+
+    /// Everything the dashboard reads. Read-only — no share types.
+    private var readTypes: Set<HKObjectType> {
+        [
+            HKQuantityType(.stepCount),
+            HKQuantityType(.activeEnergyBurned),
+            HKQuantityType(.appleExerciseTime),
+            HKQuantityType(.restingHeartRate),
+            HKQuantityType(.heartRateVariabilitySDNN),
+            HKCategoryType(.sleepAnalysis),
+            HKObjectType.workoutType(),
+        ]
+    }
+
+    func connectionState() async -> HealthConnectionState {
+        guard isHealthDataAvailable else { return .unavailable }
+        do {
+            let status = try await store.statusForAuthorizationRequest(toShare: [], read: readTypes)
+            return status == .unnecessary ? .connected : .needsRequest
+        } catch {
+            return .needsRequest
+        }
+    }
+
+    func requestAuthorization() async throws {
+        try await store.requestAuthorization(toShare: [], read: readTypes)
+    }
+
+    // MARK: Metrics
+
+    func metrics(days: Int, endingOn: Date) async throws -> [HealthDayMetrics] {
+        let cal = Calendar.current
+        let endDay = cal.startOfDay(for: endingOn)
+        guard let startDay = cal.date(byAdding: .day, value: -(days - 1), to: endDay),
+              let exclusiveEnd = cal.date(byAdding: .day, value: 1, to: endDay)
+        else { return [] }
+
+        // Fire the independent reads concurrently.
+        async let steps = sumByDay(.stepCount, unit: .count(), start: startDay, end: exclusiveEnd)
+        async let energy = sumByDay(.activeEnergyBurned, unit: .kilocalorie(), start: startDay, end: exclusiveEnd)
+        async let exercise = sumByDay(.appleExerciseTime, unit: .minute(), start: startDay, end: exclusiveEnd)
+        async let rhr = averageByDay(.restingHeartRate, unit: HKUnit.count().unitDivided(by: .minute()), start: startDay, end: exclusiveEnd)
+        async let hrv = averageByDay(.heartRateVariabilitySDNN, unit: .secondUnit(with: .milli), start: startDay, end: exclusiveEnd)
+        // Sleep sessions cross midnight — widen the sample window a day
+        // back so a night starting yesterday 11 PM lands in the range.
+        async let sleep = sleepHoursByDay(
+            start: cal.date(byAdding: .day, value: -1, to: startDay) ?? startDay,
+            end: exclusiveEnd
+        )
+
+        let (stepsByDay, energyByDay, exerciseByDay, rhrByDay, hrvByDay, sleepByDay) =
+            try await (steps, energy, exercise, rhr, hrv, sleep)
+
+        var result: [HealthDayMetrics] = []
+        var cursor = startDay
+        while cursor <= endDay {
+            result.append(HealthDayMetrics(
+                day: cursor,
+                steps: stepsByDay[cursor].map { Int($0.rounded()) },
+                activeEnergyKcal: energyByDay[cursor],
+                exerciseMinutes: exerciseByDay[cursor].map { Int($0.rounded()) },
+                restingHeartRate: rhrByDay[cursor],
+                hrvMs: hrvByDay[cursor],
+                sleepHours: sleepByDay[cursor]
+            ))
+            guard let next = cal.date(byAdding: .day, value: 1, to: cursor) else { break }
+            cursor = next
+        }
+        return result
+    }
+
+    /// Day-bucketed cumulative sum. Statistics queries merge overlapping
+    /// sources (iPhone + Watch) by HealthKit's priority rules — no
+    /// double-counting.
+    private func sumByDay(
+        _ id: HKQuantityTypeIdentifier,
+        unit: HKUnit,
+        start: Date,
+        end: Date
+    ) async throws -> [Date: Double] {
+        try await statisticsByDay(id, options: .cumulativeSum, start: start, end: end) { stats in
+            stats.sumQuantity()?.doubleValue(for: unit)
+        }
+    }
+
+    private func averageByDay(
+        _ id: HKQuantityTypeIdentifier,
+        unit: HKUnit,
+        start: Date,
+        end: Date
+    ) async throws -> [Date: Double] {
+        try await statisticsByDay(id, options: .discreteAverage, start: start, end: end) { stats in
+            stats.averageQuantity()?.doubleValue(for: unit)
+        }
+    }
+
+    private func statisticsByDay(
+        _ id: HKQuantityTypeIdentifier,
+        options: HKStatisticsOptions,
+        start: Date,
+        end: Date,
+        extract: @escaping (HKStatistics) -> Double?
+    ) async throws -> [Date: Double] {
+        let cal = Calendar.current
+        let predicate = HKSamplePredicate.quantitySample(
+            type: HKQuantityType(id),
+            predicate: HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate)
+        )
+        let descriptor = HKStatisticsCollectionQueryDescriptor(
+            predicate: predicate,
+            options: options,
+            anchorDate: cal.startOfDay(for: start),
+            intervalComponents: DateComponents(day: 1)
+        )
+        let collection = try await descriptor.result(for: store)
+        var byDay: [Date: Double] = [:]
+        collection.enumerateStatistics(from: start, to: end) { stats, _ in
+            if let value = extract(stats) {
+                byDay[cal.startOfDay(for: stats.startDate)] = value
+            }
+        }
+        return byDay
+    }
+
+    private func sleepHoursByDay(start: Date, end: Date) async throws -> [Date: Double] {
+        let descriptor = HKSampleQueryDescriptor(
+            predicates: [.categorySample(
+                type: HKCategoryType(.sleepAnalysis),
+                predicate: HKQuery.predicateForSamples(withStart: start, end: end, options: [])
+            )],
+            sortDescriptors: [SortDescriptor(\.startDate)]
+        )
+        let samples = try await descriptor.result(for: store)
+        let asleepValues = Set(HKCategoryValueSleepAnalysis.allAsleepValues.map(\.rawValue))
+        let mapped = samples.map { sample in
+            HealthMath.SleepSample(
+                start: sample.startDate,
+                end: sample.endDate,
+                sourceId: sample.sourceRevision.source.bundleIdentifier,
+                isAsleep: asleepValues.contains(sample.value)
+            )
+        }
+        return HealthMath.sleepHoursByDay(mapped)
+    }
+
+    // MARK: Workouts
+
+    func workouts(from start: Date, to end: Date) async throws -> [HealthWorkout] {
+        let descriptor = HKSampleQueryDescriptor(
+            predicates: [.workout(
+                HKQuery.predicateForSamples(withStart: start, end: end, options: [])
+            )],
+            sortDescriptors: [SortDescriptor(\.startDate, order: .reverse)]
+        )
+        let workouts = try await descriptor.result(for: store)
+        return workouts.map { workout in
+            let presentation = HealthMath.activityPresentation(rawValue: workout.workoutActivityType.rawValue)
+            let energy = workout.statistics(for: HKQuantityType(.activeEnergyBurned))?
+                .sumQuantity()?
+                .doubleValue(for: .kilocalorie())
+            let distance = workout.statistics(for: HKQuantityType(.distanceWalkingRunning))?
+                .sumQuantity()?
+                .doubleValue(for: .meter())
+                ?? workout.statistics(for: HKQuantityType(.distanceCycling))?
+                    .sumQuantity()?
+                    .doubleValue(for: .meter())
+            return HealthWorkout(
+                id: workout.uuid,
+                activityName: presentation.name,
+                systemImage: presentation.systemImage,
+                start: workout.startDate,
+                end: workout.endDate,
+                energyKcal: energy,
+                distanceMeters: distance,
+                sourceName: workout.sourceRevision.source.name
+            )
+        }
+    }
+}
