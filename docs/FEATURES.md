@@ -25,6 +25,10 @@ Catching a doc/code drift later is much harder than keeping them in step.
 - [Note editor (text)](#note-editor-text)
 - [Note editor (media)](#note-editor-media)
 - [Reminders](#reminders)
+- [Workout logging](#workout-logging)
+- [Exercise progress charts](#exercise-progress-charts)
+- [Calendar tab](#calendar-tab)
+- [Progress dashboard + Apple Health](#progress-dashboard--apple-health)
 - [Photo crop tool](#photo-crop-tool)
 - [Media viewer](#media-viewer)
 - [Settings](#settings)
@@ -558,6 +562,73 @@ Page 5 of the onboarding flow (illustrated by `RemindersIllustration` — cresce
 
 ---
 
+## Workout logging
+
+**Owns:** `Features/NoteEditor/WorkoutLogSection.swift`, `Features/NoteEditor/ExercisePickerSheet.swift`, `Models/Workout.swift`, `Models/Exercise.swift`, `Services/ExerciseRepository.swift`, `Services/ExerciseStore.swift`, migration `20260722000001_exercise_tracking.sql`
+
+A workout is **still a note** (same architecture call as Reminders): `.text` content plus a structured exercise log riding `notes.structured_data` as `{"kind": "workout", "entries": [...]}`. Free text, photos, tags, and backgrounds all keep working on workout notes.
+
+- **Entry points:** FAB → **Workout** (pre-fills workout type + a time-of-day title: "Morning/Afternoon/Evening/Night workout"; date defaults to the viewed day) — or pick the Workout type on any text note.
+- **Exercises section** appears in the editor when type = workout OR the note already has entries (so re-typing a logged note never hides its data). Per exercise entry:
+  - Set rows, inline (Strong/Hevy pattern, no sub-screen): set number badge, weight field + unit label, `×`, reps field, remove-set ✕.
+  - **"+ Add set" duplicates the previous set's values.** New entries start with one empty set; empty sets are dropped at save (entries with zero sets are kept — a planned exercise is still data).
+  - Weight fields show the exercise's **last-logged top set as placeholder** ("what to beat"); the entry header captions "Last: Jul 12 · 225 lb × 5".
+  - Cardio mode (time + distance fields) auto-selects for cardio/flexibility-tagged exercises or entries whose sets carry duration/distance; switchable per entry via the ⋯ menu ("Log time & distance" / "Log weight & reps").
+  - ⋯ menu also has: View progress (→ progress chart sheet), Add/Remove note (per-exercise note), Remove exercise.
+- **lb/kg toggle** in the section header — app-wide display preference (`AppPreferencesStore.weightUnit`, defaults from locale). **Storage is always canonical kg** (HealthKit convention); display rounds to 0.1 so lb↔kg round-trips are stable.
+- **Exercise picker** (sheet): search field + muscle-group chips (Chest/Back/Legs/Shoulders/Arms/Core/Cardio/Flexibility/Other) + multi-select rows with checkmarks + one bottom CTA ("Add N exercises"). Typing an unknown name surfaces **Create "name"** → inline mini-form (muscle-group chips) → creates the catalog row and selects it. The catalog is per-user (`exercises` table), auto-built from logging; case-insensitive name uniqueness with a DB unique-index race backstop.
+- **Cards** (Timeline + Board) render a workout summary under the note body: one row per exercise (name + top set / cardio totals), capped (4 rows Timeline / 3 Board) with "+N more", plus an aggregate line ("3 exercises · 9 sets · 12,450 lb"; volume omitted for pure cardio).
+- **Server shape:** the `workout_sets` SQL view (security-invoker) flattens entries/sets to one row per set for chart queries; snake_case JSON keys (`exercise_id`, `weight_kg`, `duration_s`, `distance_m`) are a pinned contract (unit-tested).
+
+---
+
+## Exercise progress charts
+
+**Owns:** `Features/Progress/ExerciseProgressScreen.swift`, `Services/ExerciseProgressModel.swift`
+
+Per-exercise progression view (wireframe Screen 5). Reached from the workout editor's entry menu and the dashboard's progression card.
+
+- **Chart:** Swift Charts line + points of the day's **top set** weight, with an **Est. 1RM** toggle (Epley: `w × (1 + reps/30)`; a 1-rep set estimates as its own weight). Monotone interpolation; scrub selection snaps to the nearest day and shows a tooltip ("225 lb × 5 · Jul 20").
+- **Weight axis doesn't start at zero** — it pads around the data range so progressions stay visible (Strong/Hevy convention). Distance charts keep a zero floor.
+- **Ranges:** 1M / 3M / 6M / All (default 3M). Stats compute over the FULL history regardless of range: Heaviest set, Best est. 1RM, Last session's top set, Days logged.
+- **Cardio-shaped histories** (no weighted sets) auto-switch to a total-distance-per-day chart and hide the weight metric toggle.
+- **Recent list:** last 10 active days, newest first ("Wed, Jul 20 · 225 lb × 5 · 3 sets"). Rows are tappable only where the host provides day-navigation (dashboard); from the editor they're inert.
+- States: loading spinner, retry-able error, "No logs yet" empty state.
+
+---
+
+## Calendar tab
+
+**Owns:** `Features/Calendar/CalendarScreen.swift`, `Models/MonthGridModel.swift`, `Services/MonthSummaryStore.swift`
+
+Month overview of logged activity (wireframe Screen 6).
+
+- **Header:** serif month title ("July 2026") — tap it for a jump-to-date sheet (reuses `DatePickerSheet`); chevrons and horizontal swipe page months with a direction-aware slide; a **Today** pill appears under the header whenever the displayed month isn't the current one.
+- **Grid:** locale-aware (respects the calendar's first weekday), single-letter weekday header, leading/trailing blanks pad complete weeks.
+- **Day cells:** day number; up to **4 pigment dots** (one per note type present that day, canonical type order); day-mark **emoji** in the top-right corner; **sage ring** on today; active days get a raised `bg2` surface. Press-down scale feedback matches the week strip.
+- **Tap a day → Today tab at that date** (empty days too — the timeline's empty state + FAB is the "create here" affordance). **Long-press → day-mark emoji picker** (same shared picker + recents history as the week strip).
+- **Legend:** only the types actually present in the displayed month.
+- **Data:** one narrow query per month (`occurred_at`, `type_id`), cached per month with stale-while-revalidate + ±1-month prefetch, so swipes render instantly and timeline edits can't leave the calendar permanently stale. Thin `LoadingBar` overlays during fetches.
+
+---
+
+## Progress dashboard + Apple Health
+
+**Owns:** `Features/Dashboard/DashboardScreen.swift`, `Services/HealthDataSource.swift`, `Services/HealthStore.swift`, `Models/StreakMath.swift`
+
+The Progress tab (wireframe Screen 7, v1 scope — fixed widget order; Screen 8's reorder/hide customization is a tracked follow-up).
+
+- **Scope toggle:** Today ↔ This Week (design-system `Segmented`).
+- **Apple Health integration** (read-only): steps, active energy, exercise minutes, resting heart rate, HRV, sleep, workout sessions. **WHOOP, Oura, and Apple Watch data arrives via their Apple Health sync — no vendor OAuth.** Direct vendor APIs (WHOOP recovery %, Oura readiness) are Phase 2.
+  - Until authorized, a **Connect Apple Health** card explains the value + passthrough and triggers the system permission sheet. Devices without Health (iPad) get an info card.
+  - Sleep rule: samples attribute to the day the session **ends** (wake-day); when multiple sources recorded the same night, the day reports the **largest single source's total** — never a sum (no double-counting Watch + WHOOP + Oura).
+  - HealthKit's statistics queries dedupe overlapping step/energy sources natively.
+- **Widgets:** stat grid (steps, active kcal, sleep with a 7-day sparkline, resting HR + HRV; week scope shows 7-day averages) · workout sessions list (icon, duration, kcal, distance, source app/device) · **progression mini-chart** of the most recently logged exercise ("See all" → full progress screen; its recent rows jump the timeline) · **Coming up** (next 3 reminders; tap → that day) · **streak card**.
+- **Streak rule:** consecutive days with ≥1 note, counting back from today, with a grace rule — an unlogged today doesn't zero the streak until the day ends ("Log something today to keep it going").
+- Health widgets refresh on tab appearance and app foregrounding; journal widgets refetch on appearance. Health and journal loads run concurrently so neither can starve the other.
+
+---
+
 ## Photo crop tool
 
 **Owns:** `Features/MediaCrop/PhotoCropView.swift`
@@ -763,6 +834,9 @@ All `@Observable` singletons. None hit Supabase yet — Phase F follow-up.
 | `NoteDraftStore` | in-memory | session | Recovers in-progress text-note edits across accidental sheet dismiss. |
 | `CardsViewOrderStore` | in-memory | session | Custom note ordering for the Cards Board layout. |
 | `PinStore` | in-memory | session | Set of pinned note ids (Phase E.5.15). Drives the "Pinned" section at the top of Timeline + every Board sub-mode, plus the visible pin glyph on each card. |
+| `ExerciseStore` | Supabase (`exercises` + `workout_sets` view) | session | Exercise catalog + last-logged captions for the picker and dashboard. Loaded lazily on first workout surface. |
+| `MonthSummaryStore` | Supabase (`notes` narrow projection) | session | Per-month day→note-type sets for the Calendar grid. Stale-while-revalidate + ±1-month prefetch. |
+| `HealthStore` | HealthKit (device-local) | session | Connection state + last 7 days of Health metrics/workouts for the dashboard. Not reset on sign-out (the phone's Health data isn't account-scoped). |
 
 Repository services (read-only) for JSON-backed catalogs:
 
@@ -780,8 +854,9 @@ These are deferred. When porting, don't rebuild them on Android either — match
 - Inline text formatting toggles (bold / italic / underline / strikethrough).
 - Auto-bullet on `-` and Apple-Notes-style checkboxes inside text notes.
 - Inline image attachments inside text notes (recommend Apple-Notes-style flow when this lands).
-- Real Calendar / Progress / Library tabs (placeholders only in Phase 1).
-- Supabase auth + persistence wiring.
+- Real Library tab (still a placeholder; Calendar + Progress shipped 2026-07-22).
+- Dashboard widget customization — reorder/hide (wireframe Screen 8).
+- Direct WHOOP / Oura API integrations (recovery %, readiness score — the fields that never reach Apple Health). Requires vendor OAuth apps; core sleep/workout/HR data already flows through the Health integration.
 - Drag-to-reorder on Stack and Group Board layouts (only Cards layout is reorderable in Phase 1).
 - Backdating a note (the editor stamps `Date.now` only).
 

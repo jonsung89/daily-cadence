@@ -20,28 +20,31 @@ daily-cadence/
 
 ## Phase 1: iOS MVP
 
-**Scope**
+**Scope** (all shipped as of 2026-07-22)
 - Daily timeline view
-- Note creation / editing with typed cards (Workout, Meal, Sleep, Mood, Activity)
+- Note creation / editing with typed cards (Workout, Meal, Sleep, Mood, Activity, + 6 more)
 - Exercise tracking with Swift Charts progress visualization
 - Calendar view
-- Customizable dashboard
+- Progress dashboard (fixed widget order; customization is a follow-up)
 - Supabase auth + data sync
+- Apple Health integration (read-only)
 
 **iOS stack**
 - SwiftUI, Swift 5.9+
 - iOS 26.0 minimum deployment target (raised from 17.6 in Phase E.2 — needed for the native `TextEditor(text: $attributedString, selection: $selection)` API and `AttributedString.transformAttributes(in: &selection)` used by rich-text note bodies)
 - `@Observable` macro for view models
 - `NavigationStack` for navigation
-- SwiftData for offline / local cache
-- Swift Charts for progress graphs
-- `async`/`await` for all I/O
+- In-memory session caches (SwiftData deliberately parked — see PROGRESS "Phase F.0"; the repository layer is the seam to add it behind later)
+- Swift Charts for progress graphs (exercise progression, dashboard sparklines)
+- HealthKit (read-only; modern descriptor query APIs). WHOOP / Oura / Apple Watch data arrives through their Apple Health sync — no vendor OAuth in Phase 1
+- `async`/`await` for all I/O; build is Swift-6-warning-free (MainActor default isolation)
 
 **Backend (Phase 1 = Supabase direct, no middle-tier)**
 - Supabase Postgres with Row-Level Security per user
 - Supabase Auth: Sign in with Apple (`AuthenticationServices`) + Google (via Supabase OAuth)
 - Supabase Swift SDK (`supabase-community/supabase-swift`) called directly from iOS
 - Schema maintained as SQL migrations in `supabase/migrations/`
+- Structured data rides the `notes` table (`structured_data jsonb` — e.g. workout entries `{"kind": "workout", "entries": [...]}`), not sibling entity tables. Supporting tables exist only where a real catalog is needed (`exercises`), and SQL views (`workout_sets`, security-invoker) give chart queries flat, server-filtered access to jsonb contents
 
 **Deployment**
 - iOS → TestFlight
