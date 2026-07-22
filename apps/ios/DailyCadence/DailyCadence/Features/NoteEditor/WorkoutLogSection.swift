@@ -30,6 +30,15 @@ struct WorkoutLogSection: View {
     /// entries that already carry a note (edit mode).
     @State private var noteFieldEntryIds: Set<UUID> = []
 
+    /// Non-nil presents `ExerciseProgressScreen` for that catalog
+    /// exercise (entry menu → View progress).
+    @State private var progressTarget: ProgressTarget? = nil
+
+    struct ProgressTarget: Identifiable {
+        let id: UUID       // exercise id
+        let name: String
+    }
+
     var body: some View {
         let unit = AppPreferencesStore.shared.weightUnit
         VStack(alignment: .leading, spacing: 10) {
@@ -61,6 +70,19 @@ struct WorkoutLogSection: View {
                     draft.addWorkoutEntry(exercise: exercise)
                 }
             }
+        }
+        .sheet(item: $progressTarget) { target in
+            NavigationStack {
+                ExerciseProgressScreen(exerciseId: target.id, exerciseName: target.name)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { progressTarget = nil }
+                                .fontWeight(.semibold)
+                                .tint(Color.DS.sageDeep)
+                        }
+                    }
+            }
+            .presentationDragIndicator(.visible)
         }
         .onAppear {
             // Edit mode: entries loaded from a saved note keep their note
@@ -167,6 +189,13 @@ struct WorkoutLogSection: View {
 
     private func entryMenu(_ entry: WorkoutEntry, isCardio: Bool) -> some View {
         Menu {
+            if let exerciseId = entry.exerciseId {
+                Button {
+                    progressTarget = ProgressTarget(id: exerciseId, name: entry.name)
+                } label: {
+                    Label("View progress", systemImage: "chart.xyaxis.line")
+                }
+            }
             Button {
                 if noteFieldEntryIds.contains(entry.id) {
                     noteFieldEntryIds.remove(entry.id)
