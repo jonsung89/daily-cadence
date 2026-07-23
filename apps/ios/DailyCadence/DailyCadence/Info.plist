@@ -310,7 +310,7 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>5</string>
+	<string>8</string>
 	<!--
 	Encryption export compliance. App only uses Apple's standard
 	HTTPS/Keychain/CryptoKit cryptography, all of which are exempt
