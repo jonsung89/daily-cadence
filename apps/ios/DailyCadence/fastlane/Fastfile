@@ -46,7 +46,16 @@ platform :ios do
       output_directory: "build",
       output_name: "DailyCadence.ipa",
       clean: true,
-      export_xcargs: "-allowProvisioningUpdates " \
+      # Cloud-sign the ARCHIVE step too (2026-07-22): adding the
+      # HealthKit entitlement invalidated the cached team profile, and
+      # archive - unlike export - had no -allowProvisioningUpdates, so
+      # it failed before cloud signing ever ran. With the ASC key here,
+      # xcodebuild registers new capabilities on the App ID and
+      # regenerates profiles automatically.
+      # gym forwards `xcargs` to BOTH the archive and export
+      # invocations, so a separate export_xcargs would duplicate the
+      # auth flags ("may only be provided once").
+      xcargs: "-allowProvisioningUpdates " \
         "-authenticationKeyPath #{ENV.fetch('ASC_KEY_PATH')} " \
         "-authenticationKeyID #{ENV.fetch('ASC_KEY_ID')} " \
         "-authenticationKeyIssuerID #{ENV.fetch('ASC_ISSUER_ID')}"
@@ -80,7 +89,16 @@ platform :ios do
       output_directory: "build",
       output_name: "DailyCadence.ipa",
       clean: true,
-      export_xcargs: "-allowProvisioningUpdates " \
+      # Cloud-sign the ARCHIVE step too (2026-07-22): adding the
+      # HealthKit entitlement invalidated the cached team profile, and
+      # archive - unlike export - had no -allowProvisioningUpdates, so
+      # it failed before cloud signing ever ran. With the ASC key here,
+      # xcodebuild registers new capabilities on the App ID and
+      # regenerates profiles automatically.
+      # gym forwards `xcargs` to BOTH the archive and export
+      # invocations, so a separate export_xcargs would duplicate the
+      # auth flags ("may only be provided once").
+      xcargs: "-allowProvisioningUpdates " \
         "-authenticationKeyPath #{ENV.fetch('ASC_KEY_PATH')} " \
         "-authenticationKeyID #{ENV.fetch('ASC_KEY_ID')} " \
         "-authenticationKeyIssuerID #{ENV.fetch('ASC_ISSUER_ID')}"
