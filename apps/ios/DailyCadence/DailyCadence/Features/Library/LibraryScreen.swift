@@ -97,6 +97,12 @@ struct LibraryScreen: View {
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
                 filters(results)
+                if store.loadFailed {
+                    Label("Offline. These are the notes saved on this iPhone.", systemImage: "icloud.slash")
+                        .font(.DS.small)
+                        .foregroundStyle(Color.DS.fg2)
+                        .padding(.horizontal, 16)
+                }
                 if results.notes.isEmpty {
                     if filter.query.isEmpty {
                         ContentUnavailableView(

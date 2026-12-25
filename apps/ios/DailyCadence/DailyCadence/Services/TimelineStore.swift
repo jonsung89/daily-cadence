@@ -127,6 +127,10 @@ final class TimelineStore {
     /// reads `notesByDay[itsDay]` re-renders when that key mutates.
     private(set) var notesByDay: [Date: [MockNote]] = [:]
 
+    /// Days the server has answered for since launch. A day in `notesByDay`
+    /// may hold only what was added here.
+    @ObservationIgnored private var fetchedDays: Set<Date> = []
+
     /// Notes `sync(_:)` is working on right now.
     @ObservationIgnored private var syncingIds: Set<UUID> = []
 
@@ -263,6 +267,7 @@ final class TimelineStore {
     func resetForUserChange() {
         notes = []
         notesByDay.removeAll()
+        fetchedDays.removeAll()
         outbox.close()
         settled.removeAll()
         unsavedNoteIds.removeAll()
@@ -355,6 +360,7 @@ final class TimelineStore {
             // Loaded or edited by something else in the meantime.
             guard notesByDay[key] == nil, currentUserId() == userId else { return }
             notesByDay[key] = withLocalChanges(fetched, day: key, fetchedAt: started)
+            fetchedDays.insert(key)
             PinStore.shared.adopt(notesByDay[key] ?? [])
             log.debug("Prefetched \(fetched.count) notes for day=\(key)")
         } catch is CancellationError {
@@ -366,10 +372,12 @@ final class TimelineStore {
 
     // MARK: - Live load
 
+    func openOutbox(for userId: UUID) { outbox.open(for: userId) }
+
     /// Fetches the current day and merges it with any changes that haven't
     /// been sent yet. Safe to call repeatedly.
     func load(userId: UUID) async {
-        outbox.open(for: userId)
+        openOutbox(for: userId)
         retryUnsaved()
         let day = selectedDate
         let started = Date.now
@@ -390,6 +398,7 @@ final class TimelineStore {
                 lastError = nil
             }
             notesByDay[day] = merged
+            fetchedDays.insert(day)
             log.info("Loaded \(fetched.count) notes for user \(userId) day=\(day)")
         } catch where Self.isCancellation(error) {
             // SwiftUI's `.task(id:)` cancels the prior task when its id
@@ -398,6 +407,15 @@ final class TimelineStore {
         } catch {
             guard currentUserId() == userId, day == selectedDate else { return }
             // What's on screen stays, including anything waiting to be sent.
+            // A day not seen since launch comes from the copy on disk.
+            library.openOfflineCopy(userId: userId, timeline: self)
+            if !fetchedDays.contains(day), let end = Calendar.current.date(byAdding: .day, value: 1, to: day) {
+                let shown = Set(notes.map(\.id))
+                let saved = library.notes(in: DateInterval(start: day, end: end))
+                    .filter { !shown.contains($0.id) }
+                PinStore.shared.adopt(saved)
+                mergeFetched(Self.sorted(notes + saved))
+            }
             loadFailed = true
             lastError = error.localizedDescription
             log.error("load failed: \(error.localizedDescription)")
@@ -427,13 +445,14 @@ final class TimelineStore {
 
     /// Replaces a note with `updated`, moving it to another day if its date
     /// changed. Works for any note, whichever day is on screen.
-    func update(_ updated: MockNote) {
+    /// `original` is what it was before, for a note that may not be loaded.
+    func update(_ updated: MockNote, replacing original: MockNote? = nil) {
         guard !outbox.isClosed else {
             // An editor saving as a forced sign-out closes it. Keep the text
             // for its owner, but show it to nobody.
             return outbox.update(updated.id) { $0.note = updated }
         }
-        let previous = findLoadedNote(by: updated.id)
+        let previous = original ?? findLoadedNote(by: updated.id)
         show(updated)
         log.info("Updated note locally: id=\(updated.id) type=\(updated.type.rawValue)")
         record(updated.id) { change in
@@ -515,6 +534,50 @@ final class TimelineStore {
         }
         announceIfElsewhere(note)
     }
+
+    /// Deletes notes in Recently Deleted for good, with their photos and
+    /// videos. Throws if the server can't be reached; what it had already
+    /// deleted by then stays deleted.
+    func deleteForever(_ noteIds: [UUID], userId: UUID) async throws {
+        // A note restored on this device may not have reached the server yet.
+        let ids = noteIds.filter { outbox.changes[$0]?.isDeletion ?? true }
+        let unsent = unsentNotes
+        // Its own task, so leaving the screen or changing day can't stop it
+        // between a note and its photos.
+        try await Task { [repository] in
+            try await repository.deleteForever(ids, userId: userId, keepingFilesOf: unsent)
+        }.value
+    }
+
+    /// Empties out what was deleted more than 30 days ago, once a day.
+    ///
+    /// The count starts at the first run of a version that does this. Until
+    /// then nothing said deleted notes would go away, so older ones get their
+    /// 30 days from that moment.
+    func emptyOldDeletedNotes(userId: UUID, defaults: UserDefaults = .standard, now: Date = .now) async {
+        let startKey = "deletedNotes.countingSince", lastKey = "deletedNotes.lastEmptied.\(userId.uuidString)"
+        let period: TimeInterval = Double(Self.daysDeletedNotesAreKept) * 86_400
+        guard let start = defaults.object(forKey: startKey) as? Date else {
+            return defaults.set(now, forKey: startKey)
+        }
+        guard now >= start + period else { return }
+        if let last = defaults.object(forKey: lastKey) as? Date, now < last + 86_400 { return }
+        do {
+            // The iPhone's own date can be set wrong. The server's can't.
+            let today = min(now, try await repository.serverDate())
+            let ids = try await repository.fetchDeletedIds(userId: userId, before: today - period)
+            if !ids.isEmpty { try await deleteForever(ids, userId: userId) }
+            defaults.set(now, forKey: lastKey)
+        } catch {
+            log.error("Couldn't empty old deleted notes: \(error.localizedDescription)")
+        }
+    }
+
+    static let daysDeletedNotesAreKept = 30
+
+    /// Notes the server doesn't have yet. They may use a photo that also
+    /// belongs to a deleted one: repeats of a reminder share theirs.
+    private var unsentNotes: [MockNote] { outbox.changes.values.compactMap(\.note) }
 
     func togglePin(_ noteId: UUID) {
         let isPinned = PinStore.shared.togglePin(noteId)
@@ -737,6 +800,9 @@ final class TimelineStore {
         }
         unsavedNoteIds.remove(noteId)
         lastError = nil
+        // Finished after the app was left, so the offline copy was written
+        // without it.
+        if UIApplication.shared.applicationState == .background { library.saveOfflineCopy(userId: userId) }
         LocalReminderScheduler.shared.scheduleDebouncedRefresh()
     }
 

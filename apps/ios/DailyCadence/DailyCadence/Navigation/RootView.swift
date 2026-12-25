@@ -129,6 +129,9 @@ struct RootView: View {
                 await WorkoutDevSeeder.seedIfRequested(userId: userId)
                 await DemoWeekSeeder.seedIfRequested(userId: userId)
                 #endif
+                // Before anything that waits for the network: a note left
+                // open last time has to be back before the user starts one.
+                DraftStorage.shared.open(for: userId)
                 if !TimelineStore.shared.hasLoaded {
                     await TimelineStore.shared.load(userId: userId)
                 }
@@ -173,8 +176,14 @@ struct RootView: View {
                 // re-run on auth re-emits and day-switches (the scheduler
                 // is an actor, calls serialize).
                 await LocalReminderScheduler.shared.refreshAll()
+                // For reading offline. Library fetches again when it's opened.
+                await LibraryStore.shared.load(userId: userId, maxAge: 12 * 3600)
+                await TimelineStore.shared.emptyOldDeletedNotes(userId: userId)
             }
             .onChange(of: scenePhase) { _, newPhase in
+                if newPhase == .background, let userId = AuthStore.shared.currentUserId {
+                    LibraryStore.shared.saveOfflineCopy(userId: userId)
+                }
                 if newPhase == .active {
                     TimelineStore.shared.refreshCurrentDay()
                     TimelineStore.shared.retry()

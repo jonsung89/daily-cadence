@@ -24,7 +24,8 @@ import AVFoundation
 /// `NoteDraftStore.shared` rather than on this view. An accidental sheet
 /// dismissal (swipe-down / tap outside) leaves the draft intact, so the
 /// next FAB tap restores the user's in-progress note. Save and Cancel both
-/// `clear()` the store explicitly.
+/// `clear()` the store explicitly. Whatever is open when the app leaves the
+/// foreground, edits included, also goes to disk: see `DraftStorage`.
 ///
 /// Saved notes go to `TimelineStore.shared`; the timeline re-renders
 /// automatically via Observation. The current wall-clock time is used as
@@ -35,6 +36,7 @@ struct NoteEditorScreen: View {
     /// the live preview background so the editor matches KeepCard's
     /// dark-mode treatment.
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
 
     /// When non-nil, the editor is opened in **edit mode** — pre-populated
     /// with this note's data on appear, and Save calls `TimelineStore.update`
@@ -50,6 +52,9 @@ struct NoteEditorScreen: View {
     /// "New reminder" instead of "New note" — small but worth it for
     /// the discoverability of the entry path.
     let preset: NoteDraftPreset?
+
+    /// A new workout or reminder that was open when iOS closed the app.
+    let resuming: SavedDraft?
 
     /// Source of truth for every editable field. **Create mode** uses the
     /// shared singleton so drafts survive accidental dismissals across
@@ -73,9 +78,15 @@ struct NoteEditorScreen: View {
     @State private var isImporting = false
     @State private var didDiscard = false
 
-    init(editing: MockNote? = nil, preset: NoteDraftPreset? = nil) {
+    /// This editor's file in `DraftStorage`, and whose it is. The user is
+    /// fixed on open: a sign-out can close the editor.
+    @State private var draftId: UUID
+    @State private var ownerId: UUID?
+
+    init(editing: MockNote? = nil, preset: NoteDraftPreset? = nil, resuming: SavedDraft? = nil) {
         self.editing = editing
         self.preset = preset
+        self.resuming = resuming
         let initialDraft: NoteDraftStore
         if let editing {
             let store = NoteDraftStore()
@@ -90,12 +101,19 @@ struct NoteEditorScreen: View {
             let store = NoteDraftStore()
             store.applyPreset(preset)
             initialDraft = store
+        } else if let resuming {
+            let store = NoteDraftStore()
+            store.restore(resuming)
+            initialDraft = store
         } else {
             initialDraft = .shared
         }
         self._draft = State(wrappedValue: initialDraft)
         self._initialSnapshot = State(wrappedValue: initialDraft.snapshot)
         self._isResumingDraft = State(wrappedValue: !initialDraft.isEmpty)
+        self._draftId = State(wrappedValue: initialDraft === NoteDraftStore.shared
+            ? DraftStorage.sharedDraftId : editing?.id ?? resuming?.id ?? UUID())
+        self._ownerId = State(wrappedValue: AuthStore.shared.currentUserId)
     }
 
     @State private var isBackgroundPickerPresented = false
@@ -254,9 +272,7 @@ struct NoteEditorScreen: View {
                     editing == nil ? "Discard Draft" : "Discard Changes",
                     role: .destructive
                 ) {
-                    draft.clear()
-                    didDiscard = true
-                    dismiss()
+                    discard()
                 }
                 Button("Keep Editing", role: .cancel) {}
             } message: {
@@ -269,8 +285,15 @@ struct NoteEditorScreen: View {
         // A plain new note survives a swipe as a draft, and an edit is
         // saved. A new reminder or workout isn't kept anywhere, so swiping
         // it away has to go through Cancel once there's something in it.
-        .interactiveDismissDisabled(isImporting || (preset != nil && isDirty))
-        .onAppear { focusedField = .title }
+        .interactiveDismissDisabled(isImporting || (preset != nil && isDirty) || resuming != nil)
+        .onAppear {
+            focusedField = .title
+            DraftStorage.shared.markOpened(draftId)
+        }
+        // iOS can close an app in the background without warning.
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { storeDraft() }
+        }
         .onChange(of: focusedField) { _, newValue in
             if let newValue { lastEditedField = newValue }
         }
@@ -278,9 +301,12 @@ struct NoteEditorScreen: View {
         // autosaves (Apple Notes pattern); create mode keeps the draft
         // for cross-session recovery (the existing behavior).
         .onDisappear {
-            if editing != nil, !didCommit, !didDiscard {
-                save()
-            }
+            guard !didCommit, !didDiscard else { return }
+            guard editing != nil else { return storeDraft() }
+            save()
+            // Everything was cleared out, so nothing was saved. The file from
+            // an earlier trip to the background mustn't bring it back.
+            if !didCommit { removeStoredDraft() }
         }
         // Phase F.1.0 — Delete confirmation when fired from the edit
         // toolbar's actions menu. Same Apple-pattern alignment as the
@@ -293,13 +319,11 @@ struct NoteEditorScreen: View {
         ) { id in
             Button("Delete", role: .destructive) {
                 TimelineStore.shared.delete(noteId: id)
-                draft.clear()
-                didDiscard = true
-                dismiss()
+                discard()
             }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("This can't be undone.")
+            Text("You can bring it back from Recently Deleted in Library.")
         }
     }
 
@@ -863,12 +887,42 @@ struct NoteEditorScreen: View {
         // A resumed draft is unchanged but still holds something to lose.
         let isClean = !isDirty && (editing != nil || preset != nil || draft.isEmpty)
         if isClean {
-            draft.clear()
-            didDiscard = true
-            dismiss()
+            discard()
         } else {
             isCancelConfirmationPresented = true
         }
+    }
+
+    private func discard() {
+        draft.clear()
+        didDiscard = true
+        removeStoredDraft()
+        dismiss()
+    }
+
+    // MARK: - Keeping the draft
+
+    /// Puts what's here on disk, or removes the file if it was all undone.
+    private func storeDraft() {
+        guard !didCommit, !didDiscard, let ownerId else { return }
+        let hasSomething = editing != nil || preset != nil ? isDirty : !draft.isEmpty
+        guard hasSomething else {
+            // A sign-out empties the shared draft. That isn't the user
+            // changing their mind, so the file stays.
+            if AuthStore.shared.currentUserId == ownerId { removeStoredDraft() }
+            return
+        }
+        DraftStorage.shared.save(
+            SavedDraft(
+                id: draftId, contents: draft.contents, original: editing,
+                navTitle: preset?.navTitle ?? resuming?.navTitle, defaultDate: defaultOccurredAt
+            ),
+            userId: ownerId
+        )
+    }
+
+    private func removeStoredDraft() {
+        if let ownerId { DraftStorage.shared.remove(draftId, userId: ownerId) }
     }
 
     // MARK: - StyleToolbar plumbing
@@ -1000,6 +1054,7 @@ struct NoteEditorScreen: View {
         }
         draft.clear()
         didCommit = true
+        removeStoredDraft()
         dismiss()
     }
 
@@ -1016,6 +1071,7 @@ struct NoteEditorScreen: View {
         if let preset {
             return preset.navTitle
         }
+        if let title = resuming?.navTitle { return title }
         return isResumingDraft ? "Resume draft" : "New note"
     }
 

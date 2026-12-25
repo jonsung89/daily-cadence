@@ -538,7 +538,7 @@ struct NoteSyncTests {
 // MARK: - Stand-ins
 
 @MainActor
-private func waitUntil(
+func waitUntil(
     _ condition: () -> Bool, _ detail: @autoclosure () -> String = "",
     sourceLocation: SourceLocation = #_sourceLocation
 ) async throws {
@@ -562,6 +562,10 @@ final class StubServer: @unchecked Sendable {
     var isOffline = false
     var failWrites = false
     var dropRepliesToWrites = false
+    /// How many more requests to delete rows succeed.
+    var deletesAllowed = Int.max
+    /// What the `Date` header says.
+    var date = Date.now
     private static let typeIds = Dictionary(uniqueKeysWithValues: NoteType.allCases.map { ($0.rawValue, UUID().uuidString) })
 
     let client: SupabaseClient
@@ -596,6 +600,34 @@ final class StubServer: @unchecked Sendable {
         )
     }
 
+    private(set) var backgrounds: [String: [String: Any]] = [:]
+    func addBackgroundPhoto(_ id: UUID, path: String) {
+        lock.withLock {
+            backgrounds[id.uuidString.lowercased()] = [
+                "id": id.uuidString, "kind": "image", "image_url": path, "opacity": 0.5,
+            ]
+        }
+    }
+
+    /// The filters these tests depend on. Others are ignored.
+    private static func matches(_ row: [String: Any], _ filters: [URLQueryItem]) -> Bool {
+        filters.allSatisfy { filter in
+            let value = filter.value ?? ""
+            switch filter.name {
+            case "deleted_at":
+                let deleted = row["deleted_at"] as? String
+                if value.hasPrefix("lt.") { return deleted.map { $0 < value.dropFirst(3) } ?? false }
+                return (deleted != nil) == value.hasPrefix("not.")
+            case "structured_data->>hk_uuid":
+                return (row["structured_data"] as? [String: Any])?["hk_uuid"] is String
+            case "id" where value.hasPrefix("in."):
+                return value.lowercased().contains((row["id"] as! String).lowercased())
+            default:
+                return true
+            }
+        }
+    }
+
     func respond(to request: URLRequest, body: Data) throws -> (Int, Any?) {
         try lock.withLock {
             let method = request.httpMethod ?? "GET"
@@ -606,20 +638,36 @@ final class StubServer: @unchecked Sendable {
             if url.path.hasSuffix("/note_types") {
                 return (200, Self.typeIds.map { ["id": $0.value, "slug": $0.key] })
             }
-            if url.path.hasSuffix("/backgrounds"), method == "GET" { return (200, [Any]()) }
+            if url.path.hasSuffix("/backgrounds"), method == "GET" || method == "DELETE" {
+                let id = url.queryItems?.first { $0.name == "id" }?.value.map { String($0.dropFirst(3)).lowercased() }
+                let kind = url.queryItems?.first { $0.name == "kind" }?.value.map { String($0.dropFirst(3)) }
+                let found = backgrounds.values.filter { row in
+                    (id == nil || (row["id"] as! String).lowercased() == id) && (kind == nil || row["kind"] as? String == kind)
+                }
+                if method == "DELETE", let id { backgrounds[id] = nil }
+                let wantsOne = request.value(forHTTPHeaderField: "Accept")?.contains("pgrst.object") == true
+                return (200, wantsOne ? found.first ?? [:] : found)
+            }
             if url.path.hasSuffix("/backgrounds"), method == "POST" {
                 return (201, json.merging(["id": UUID().uuidString]) { old, _ in old })
             }
             guard url.path.hasSuffix("/notes") else { return (404, ["message": url.path]) }
 
             if method == "GET" {
-                let wantsDeleted = url.queryItems?.contains { $0.name == "deleted_at" && $0.value == "not.is.null" } == true
-                return (200, rows.values.filter { ($0["deleted_at"] is NSNull) != wantsDeleted })
+                return (200, rows.values.filter { Self.matches($0, url.queryItems ?? []) }.map { row in
+                    let data = row["structured_data"] as? [String: Any]
+                    return row.merging(["hk_uuid": data?["hk_uuid"] ?? NSNull()]) { $1 }
+                })
             }
             if failWrites { return (503, ["message": "unavailable"]) }
             let wantsRows = request.value(forHTTPHeaderField: "Prefer")?.contains("representation") == true
             var touched: [[String: Any]] = []
-            if method == "POST" {
+            if method == "DELETE" {
+                guard deletesAllowed > 0 else { return (503, ["message": "unavailable"]) }
+                deletesAllowed -= 1
+                touched = rows.values.filter { Self.matches($0, url.queryItems ?? []) }
+                for row in touched { rows[(row["id"] as! String).lowercased()] = nil }
+            } else if method == "POST" {
                 let id = (json["id"] as! String).lowercased()
                 guard rows[id] == nil else { return (409, ["code": "23505", "message": "duplicate key"]) }
                 var row: [String: Any] = [
@@ -654,6 +702,8 @@ final class StubStorage: MediaStorage, @unchecked Sendable {
     private var count = 0
     private let delay: Duration
     var uploads: Int { lock.withLock { count } }
+    private var removed: [String] = []
+    var deletedPaths: Set<String> { lock.withLock { Set(removed) } }
 
     init(delay: Duration = .zero) { self.delay = delay }
 
@@ -662,8 +712,8 @@ final class StubStorage: MediaStorage, @unchecked Sendable {
         lock.withLock { count += 1 }
         return MediaRef(provider: providerId, path: filename)
     }
-    func signedURL(for ref: MediaRef, ttlSeconds: Int) async throws -> URL { URL(string: "http://x.test")! }
-    func delete(_ ref: MediaRef) async throws {}
+    func signedURL(for ref: MediaRef, ttlSeconds: Int) async throws -> URL { URL(string: "data:;base64,AQID")! }
+    func delete(_ ref: MediaRef) async throws { lock.withLock { removed.append(ref.path) } }
 }
 
 private final class StubProtocol: URLProtocol, @unchecked Sendable {
@@ -685,7 +735,7 @@ private final class StubProtocol: URLProtocol, @unchecked Sendable {
             let (status, reply) = try server.respond(to: request, body: Self.body(of: request))
             let response = HTTPURLResponse(
                 url: request.url!, statusCode: status, httpVersion: nil,
-                headerFields: ["Content-Type": "application/json"]
+                headerFields: ["Content-Type": "application/json", "Date": Self.httpDate(server.date)]
             )!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             if let reply { client?.urlProtocol(self, didLoad: try JSONSerialization.data(withJSONObject: reply)) }
@@ -693,6 +743,14 @@ private final class StubProtocol: URLProtocol, @unchecked Sendable {
         } catch {
             client?.urlProtocol(self, didFailWithError: error)
         }
+    }
+
+    private static func httpDate(_ date: Date) -> String {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.timeZone = .gmt
+        format.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        return format.string(from: date)
     }
 
     /// URLSession moves a request's body into a stream before we see it.

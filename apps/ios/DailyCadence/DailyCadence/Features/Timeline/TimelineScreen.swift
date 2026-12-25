@@ -30,6 +30,7 @@ struct TimelineScreen: View {
     private struct NewNoteRequest: Identifiable {
         let id = UUID()
         var preset: NoteDraftPreset?
+        var resuming: SavedDraft?
     }
 
     /// One-shot guard for the `-devPresentWorkoutEditor` auto-present
@@ -159,10 +160,11 @@ struct TimelineScreen: View {
     /// open `MediaViewerScreen` separately when wired (today, media-card
     /// taps still go through `NoteCard`'s internal viewer presenter).
     private func requestEdit(_ noteId: UUID) {
-        guard let note = TimelineStore.shared.notes.first(where: { $0.id == noteId }) else { return }
-        if case .text = note.content {
-            editingNote = note
-        }
+        guard let note = TimelineStore.shared.notes.first(where: { $0.id == noteId }),
+              case .text = note.content else { return }
+        // Only a note missing its background photo has anything to wait for.
+        guard note.unreadColumns.contains(.background) else { return editingNote = note }
+        Task { editingNote = await TimelineStore.shared.completeNote(note) }
     }
 
     /// Convenience: only fire `requestEdit` for text-shaped notes. Cards
@@ -404,7 +406,7 @@ struct TimelineScreen: View {
             .ignoresSafeArea()
         }
         .sheet(item: $newNote) { request in
-            NoteEditorScreen(preset: request.preset)
+            NoteEditorScreen(preset: request.preset, resuming: request.resuming)
         }
         // Phase F.1.0 — edit-mode editor, presented when the user taps a
         // text card. Uses `.sheet(item:)` so the binding clears when the
@@ -663,7 +665,11 @@ struct TimelineScreen: View {
         let store = TimelineStore.shared
         VStack(alignment: .leading, spacing: 16) {
             if let status = syncStatus {
-                syncBanner(status)
+                banner(status, icon: "icloud.slash", action: "Try again") { TimelineStore.shared.retry() }
+                    .padding(.horizontal, viewMode == .timeline ? 12 : 8)
+            }
+            if let draft = DraftStorage.shared.unfinished.first {
+                banner(unfinishedMessage(draft), icon: "square.and.pencil", action: "Continue") { resume(draft) }
                     .padding(.horizontal, viewMode == .timeline ? 12 : 8)
             }
             if !notes.isEmpty {
@@ -699,16 +705,30 @@ struct TimelineScreen: View {
         }
     }
 
-    private func syncBanner(_ message: String) -> some View {
+    /// A note that was still open when iOS closed the app.
+    private func unfinishedMessage(_ draft: SavedDraft) -> String {
+        let title = draft.contents.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.isEmpty ? "You have an unfinished note." : "You didn't finish \u{201C}\(title)\u{201D}."
+    }
+
+    private func resume(_ draft: SavedDraft) {
+        // The plain note is already back in the shared draft.
+        newNote = draft.id == DraftStorage.sharedDraftId
+            ? NewNoteRequest() : NewNoteRequest(resuming: draft)
+    }
+
+    private func banner(
+        _ message: String, icon: String, action: String, perform: @escaping () -> Void
+    ) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: "icloud.slash")
+            Image(systemName: icon)
                 .foregroundStyle(Color.DS.fg2)
                 .accessibilityHidden(true)
             Text(message)
                 .font(.DS.small)
                 .foregroundStyle(Color.DS.ink)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button("Try again") { TimelineStore.shared.retry() }
+            Button(action, action: perform)
                 .font(.DS.sans(size: 14, weight: .semibold))
                 .foregroundStyle(Color.DS.sageDeep)
                 .buttonStyle(.plain)

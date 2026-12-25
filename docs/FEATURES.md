@@ -153,7 +153,16 @@ The content (colors, type, cards, copy) is DailyCadence's own on every platform.
 - Turning something off (alerts, repeat, title style, background) is sent as an explicit `null`. Columns this version couldn't read are left alone, so an older app never wipes what a newer one wrote.
 - If a change can't be stored on the device either (storage full), the banner says to keep the app open.
 - An edit that is saved while a sign-out closes the editor is kept for its owner, never for the next person who signs in.
-- **Not covered yet:** a new note that is still open in the editor is only in memory, so it is lost if iOS closes the app. Days that were never loaded can't be read offline. There is no local copy of the whole journal.
+- What's open in the note editor is kept too, see "Draft recovery".
+
+### Reading offline
+
+A copy of every note is kept at `Application Support/OfflineNotes/<user id>.plist`, left out of iCloud backup. The list is fetched once per launch (again after 12 hours) and written when the app goes to the background.
+
+- When a day can't load, Today shows it from the copy, still with "Couldn't refresh this day." The week strip, calendar dots, Library and its search use the copy too.
+- Text only: photos, videos and background photos show only if iOS still has them cached. Editing such a note never clears its background.
+- It needs one launch with a connection first. Signing out deletes it.
+- **Not covered:** the Progress tab's charts and Health history offline.
 
 ### Toasts (`NoticeToast.swift`)
 - **Deleted a note** → "Note deleted" with **Undo**.
@@ -456,7 +465,11 @@ A compact `DatePicker(.compact)` row sits at the bottom of the form, between the
   | Cancel | yes | yes (if non-empty) |
   | Drag-to-dismiss | no | no — recovery path |
 
-- Scope: **in-memory only** (no UserDefaults persistence). Drafts don't survive app relaunch — Phase F follow-up.
+- **If iOS closes the app** (`Services/DraftStorage.swift`): what's in the editor is written to `Application Support/Drafts/<user id>/` whenever the app leaves the foreground, photos included. On the next launch:
+  - A new note, workout or reminder is offered on Today: "You didn't finish “Morning workout”." with **Continue**. Without a date of its own it keeps the day it was started on.
+  - An edit to an existing note is saved, as swiping the editor away does. As with any edit, the last save wins if the note was changed on another device meanwhile.
+  - The file goes when the note is saved or discarded. It stays through a sign-out, for that user only.
+- The photo or video editor (caption, crop) isn't covered.
 
 ---
 
@@ -701,7 +714,11 @@ Every note, newest first, under month headings with a count. The Board's cards i
 
 Trash button in Library's toolbar. Deleted notes, most recent first, each with **Restore** (button or swipe). A restored note goes back to its own day. Needs a connection to load.
 
-Notes are kept until the account is deleted. There is no "Delete forever" or 30-day cleanup yet: occurrences of a repeating reminder share photo files, so removing one note's files could break another's.
+- **Delete forever:** swipe left on a note, or **Delete All**. Both ask first. Offline nothing is deleted.
+- **After 30 days** a deleted note is removed for good. The app does this itself, at most once a day, under the owner-only database rules. The cutoff uses the server's clock, not the iPhone's. There is no server job.
+- The 30 days start no earlier than the first run of a version that has this, per device, so notes deleted before then aren't gone without warning.
+- **Photos and videos** go with the note unless another note still uses them (repeats of a reminder share files), including one that hasn't synced yet.
+- A Health import from the last two weeks loses its content but keeps its session id, or it would be imported again.
 
 ---
 
@@ -933,11 +950,12 @@ All `@Observable` singletons, except `NoteOutbox`, which `TimelineStore` owns.
 | --- | --- | --- | --- |
 | `TimelineStore` | Supabase, with unsent changes in `NoteOutbox` | session + unsent | Source of truth for notes by day. Every write goes through it. |
 | `NoteOutbox` | files, per user | persistent until sent | Changes the server hasn't confirmed. |
-| `LibraryStore` | Supabase | session | Every note, for Library. Follows `TimelineStore`'s changes. |
+| `LibraryStore` | Supabase, with a copy on disk | until sign-out | Every note, for Library and for reading offline. Follows `TimelineStore`'s changes. |
 | `ThemeStore` | UserDefaults | persistent | Selected primary color theme. |
 | `NoteTypeStyleStore` | UserDefaults | persistent | Per-`NoteType` color overrides (Settings → Note Types). |
 | `AppPreferencesStore` | UserDefaults | persistent | Behavioral defaults (e.g., `defaultTodayView`). |
 | `NoteDraftStore` | in-memory | session | Recovers in-progress text-note edits across accidental sheet dismiss. |
+| `DraftStorage` | files, per user | until saved or discarded | The open editor's contents, in case iOS closes the app. |
 | `CardsViewOrderStore` | in-memory | session | Custom note ordering for the Cards Board layout. |
 | `PinStore` | Supabase (`notes.pinned_at`) | session cache | Set of pinned note ids (Phase E.5.15). Drives the "Pinned" section at the top of Timeline + every Board sub-mode, plus the visible pin glyph on each card. |
 | `ExerciseStore` | Supabase (`exercises` + `workout_sets` view) | session | Exercise catalog + last-logged captions for the picker and dashboard. Loaded lazily on first workout surface. |
@@ -958,8 +976,6 @@ These are deferred. When porting, don't rebuild them on Android either — match
 
 - Inline text formatting toggles (bold / italic / underline / strikethrough).
 - Auto-bullet on `-` and Apple-Notes-style checkboxes inside text notes.
-- "Delete forever" and automatic cleanup of Recently Deleted (needs a rule for shared photo files, and a scheduled job).
-- Reading days offline that were never loaded.
 - Dashboard widget customization — reorder/hide (wireframe Screen 8).
 - Direct WHOOP / Oura API integrations (recovery %, readiness score — the fields that never reach Apple Health). Requires vendor OAuth apps; core sleep/workout/HR data already flows through the Health integration.
 - Drag-to-reorder on Stack and Group Board layouts (only Cards layout is reorderable in Phase 1).

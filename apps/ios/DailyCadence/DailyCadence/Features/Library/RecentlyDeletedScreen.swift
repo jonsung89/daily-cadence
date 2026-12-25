@@ -1,9 +1,14 @@
 import SwiftUI
 
 /// Notes the user deleted, most recently deleted first, each with a way back.
+/// They're deleted for good after 30 days, or here if the user asks.
 struct RecentlyDeletedScreen: View {
     @State private var notes: [NotesRepository.DeletedNote]?
     @State private var loadFailed = false
+    /// What the user asked to delete for good, waiting for their OK.
+    @State private var pendingDelete: [NotesRepository.DeletedNote]?
+    @State private var isDeleting = false
+    @State private var deleteFailed = false
 
     var body: some View {
         content
@@ -11,6 +16,42 @@ struct RecentlyDeletedScreen: View {
             .navigationTitle("Recently Deleted")
             .navigationBarTitleDisplayMode(.inline)
             .task { await load() }
+            .toolbar {
+                if let notes, !notes.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Delete All", role: .destructive) { pendingDelete = notes }
+                            .disabled(isDeleting)
+                    }
+                }
+            }
+            .alert(
+                pendingDelete?.count == 1 ? "Delete this note forever?" : "Delete \(pendingDelete?.count ?? 0) notes forever?",
+                isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
+                presenting: pendingDelete
+            ) { chosen in
+                Button("Delete Forever", role: .destructive) { Task { await deleteForever(chosen) } }
+                Button("Keep", role: .cancel) {}
+            } message: { _ in
+                Text("Photos and videos in it go too. This can't be undone.")
+            }
+            .alert("Couldn't delete", isPresented: $deleteFailed) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Check your connection and try again.")
+            }
+    }
+
+    private func deleteForever(_ chosen: [NotesRepository.DeletedNote]) async {
+        guard let userId = AuthStore.shared.currentUserId, !isDeleting else { return }
+        isDeleting = true
+        defer { isDeleting = false }
+        do {
+            try await TimelineStore.shared.deleteForever(chosen.map(\.id), userId: userId)
+        } catch {
+            deleteFailed = true
+        }
+        // Shows what's really left, also when only part of it worked.
+        await load()
     }
 
     @ViewBuilder
@@ -21,7 +62,7 @@ struct RecentlyDeletedScreen: View {
                     ForEach(notes) { row($0) }
                         .listRowBackground(Color.DS.bg2)
                 } footer: {
-                    Text("A restored note goes back to its own day.")
+                    Text("A restored note goes back to its own day. After \(TimelineStore.daysDeletedNotesAreKept) days, deleted notes are removed for good.")
                 }
             }
             .scrollContentBackground(.hidden)
@@ -39,7 +80,7 @@ struct RecentlyDeletedScreen: View {
             ContentUnavailableView(
                 "Nothing deleted",
                 systemImage: "trash",
-                description: Text("Notes you delete are kept here, in case you want one back.")
+                description: Text("Notes you delete are kept here for \(TimelineStore.daysDeletedNotesAreKept) days, in case you want one back.")
             )
         } else {
             ProgressView()
@@ -73,6 +114,11 @@ struct RecentlyDeletedScreen: View {
             Button("Restore", systemImage: "arrow.uturn.backward") { restore(deleted) }
                 .tint(Color.DS.sage)
         }
+        .swipeActions(edge: .trailing) {
+            Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = [deleted] }
+                .tint(.red)
+        }
+        .disabled(isDeleting)
     }
 
     private func details(of note: MockNote) -> String {

@@ -223,7 +223,12 @@ final class AuthStore {
         do {
             _ = try await AppSupabase.client.functions.invoke("delete-account")
             lastError = nil
-            if let userId { TimelineStore.shared.eraseUnsent(userId: userId) }
+            if let userId {
+                TimelineStore.shared.eraseUnsent(userId: userId)
+                NoteDraftStore.shared.clear()
+                DraftStorage.shared.erase(userId: userId)
+                LibraryStore.shared.eraseOfflineCopy(userId: userId)
+            }
             try? await AppSupabase.client.auth.signOut(scope: .local)
         } catch {
             lastError = error.localizedDescription
@@ -323,8 +328,10 @@ final class AuthStore {
     /// Forgets the signed-in user and everything of theirs held in memory or
     /// scheduled on this device, so none of it shows up for the next person.
     /// Runs in the auth event handler, before any view's `.task(id:)`
-    /// re-evaluates. Unsent notes stay on disk for this user's next sign-in.
+    /// re-evaluates. Unsent notes and unfinished ones stay on disk for this
+    /// user's next sign-in.
     private func clearUser() {
+        let previous = currentUserId
         currentUserId = nil
         email = nil
         firstName = nil
@@ -337,8 +344,10 @@ final class AuthStore {
         ExerciseStore.shared.resetForUserChange()
         MonthSummaryStore.shared.resetForUserChange()
         LibraryStore.shared.resetForUserChange()
+        if let previous { LibraryStore.shared.eraseOfflineCopy(userId: previous) }
         PinStore.shared.reset()
         CardsViewOrderStore.shared.reset()
+        DraftStorage.shared.close()
         NoteDraftStore.shared.clear()
         ProfileImageCache.shared.invalidate()
         Task { await LocalReminderScheduler.shared.cancelAll() }

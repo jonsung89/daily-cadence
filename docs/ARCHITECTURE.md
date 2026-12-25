@@ -34,7 +34,7 @@ daily-cadence/
 - iOS 26.0 minimum deployment target (raised from 17.6 in Phase E.2 — needed for the native `TextEditor(text: $attributedString, selection: $selection)` API and `AttributedString.transformAttributes(in: &selection)` used by rich-text note bodies)
 - `@Observable` macro for view models
 - System `TabView` + `NavigationStack` for navigation. Liquid Glass comes from the system controls
-- In-memory session caches, plus `NoteOutbox`: unsent note changes as files, one per note and per user (SwiftData deliberately parked — see PROGRESS "Phase F.0"; the repository layer is the seam to add it behind later)
+- In-memory session caches, plus `NoteOutbox`: unsent note changes as files, one per note and per user. `DraftStorage` (open editor) and `LibraryStore` (offline copy of all notes) keep files per user too (SwiftData deliberately parked — see PROGRESS "Phase F.0"; the repository layer is the seam to add it behind later)
 - Swift Charts for progress graphs (exercise progression, dashboard sparklines)
 - HealthKit (read-only; modern descriptor query APIs). WHOOP / Oura / Apple Watch data arrives through their Apple Health sync — no vendor OAuth in Phase 1
 - `async`/`await` for all I/O; build is Swift-6-warning-free (MainActor default isolation)

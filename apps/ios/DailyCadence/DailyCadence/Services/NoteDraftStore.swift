@@ -1,12 +1,12 @@
 import SwiftUI
 
-/// In-session draft cache for the New Note editor.
+/// What's being written in the note editor.
 ///
 /// Why this exists: the `NoteEditorScreen` is presented as a sheet, and a
 /// stray swipe down or tapping outside the sheet dismisses it instantly.
 /// Without a draft cache, half-typed notes vanish on accidental dismiss.
 /// This store keeps the in-progress fields alive across editor presentations
-/// during a single app session so the user gets back exactly what they had.
+/// so the user gets back exactly what they had.
 ///
 /// **Lifecycle**
 /// - **Save** — the editor builds a `MockNote`, hands it to `TimelineStore`,
@@ -18,10 +18,8 @@ import SwiftUI
 ///   open. This is the recovery path.
 ///
 /// **Scope**
-/// In-memory only — drafts don't survive app relaunch. UserDefaults / on-disk
-/// persistence is a Phase F follow-up if it turns out users routinely lose
-/// drafts to backgrounding. The current behavior covers the much more common
-/// "I swiped the sheet away by accident" case.
+/// In memory. `DraftStorage` writes it to disk when the app goes to the
+/// background, and brings it back if iOS closed the app meanwhile.
 ///
 /// **Why not lift state into `TimelineScreen`** — same effect, but `TimelineScreen`
 /// is already a busy view; pulling all editor state up there muddies its
@@ -158,6 +156,60 @@ final class NoteDraftStore {
             workoutEntries: savedWorkoutEntries,
             workoutDurationSeconds: workoutDurationSeconds
         )
+    }
+
+    /// Every field as it stands, for `DraftStorage`. Unlike `snapshot` nothing
+    /// is tidied up: a set still waiting for its numbers has to come back too.
+    struct Contents: Codable, Equatable {
+        var title: String
+        var body: [TextBlock]
+        var titleStyle: TextStyle?
+        var type: NoteType
+        var background: MockNote.Background?
+        var occurredAt: Date?
+        var notificationOffsets: [Int]
+        var userEditedOffsets: Bool
+        var repeatRule: RepeatRule?
+        var tags: [String]
+        var workoutEntries: [WorkoutEntry]
+        var workoutDurationSeconds: Int?
+    }
+
+    var contents: Contents {
+        get {
+            Contents(
+                title: title, body: body, titleStyle: titleStyle, type: selectedType,
+                background: background, occurredAt: occurredAt,
+                notificationOffsets: notificationOffsets, userEditedOffsets: userEditedOffsets,
+                repeatRule: repeatRule, tags: tags, workoutEntries: workoutEntries,
+                workoutDurationSeconds: workoutDurationSeconds
+            )
+        }
+        set {
+            clear()
+            title = newValue.title
+            body = newValue.body
+            titleStyle = newValue.titleStyle
+            selectedType = newValue.type
+            background = newValue.background
+            occurredAt = newValue.occurredAt
+            notificationOffsets = newValue.notificationOffsets
+            userEditedOffsets = newValue.userEditedOffsets
+            repeatRule = newValue.repeatRule
+            tags = newValue.tags
+            workoutEntries = newValue.workoutEntries
+            workoutDurationSeconds = newValue.workoutDurationSeconds
+        }
+    }
+
+    /// Brings back a new note from an earlier run. Last night's workout
+    /// finished this morning still belongs to last night, so a note without
+    /// a date of its own gets the one it was started with.
+    func restore(_ saved: SavedDraft, calendar: Calendar = .current, now: Date = .now) {
+        contents = saved.contents
+        if occurredAt == nil, !calendar.isDate(saved.defaultDate, inSameDayAs: now) {
+            occurredAt = saved.defaultDate
+        }
     }
 
     // MARK: - Saving

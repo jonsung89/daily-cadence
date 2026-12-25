@@ -158,6 +158,8 @@ final class NotesRepository {
         let backgrounds = try await colors
         var notes: [DeletedNote] = []
         for row in rows {
+            // Emptied by `deleteForever`, and only there for the importer.
+            if row.title == nil, row.body.isEmpty, case .healthImport? = row.structured_data { continue }
             guard let deletedAt = row.deleted_at, let note = await decode(row, backgrounds: backgrounds) else { continue }
             notes.append(DeletedNote(note: note, deletedAt: deletedAt))
         }
@@ -383,6 +385,144 @@ final class NotesRepository {
         guard !patch.isEmpty else { return }
         try await client.from("notes").update(patch).eq("id", value: noteId).execute()
         log.info("Updated status: id=\(noteId) fields=\(patch.keys.sorted().joined(separator: ","))")
+    }
+
+    // MARK: - Deleting for good
+
+    /// The server's clock, from the header every reply carries.
+    func serverDate() async throws -> Date {
+        let reply = try await client.from("note_types").select("id").limit(1).execute()
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.timeZone = .gmt
+        format.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        guard let date = reply.response.value(forHTTPHeaderField: "Date").flatMap(format.date) else {
+            throw URLError(.cannotParseResponse)
+        }
+        return date
+    }
+
+    func fetchDeletedIds(userId: UUID, before: Date) async throws -> [UUID] {
+        struct IdRow: Decodable { let id: UUID }
+        let rows: [IdRow] = try await fetchAllPages { from, to in
+            client.from("notes").select("id")
+                .eq("user_id", value: userId)
+                .lt("deleted_at", value: before)
+                .order("id")
+                .range(from: from, to: to)
+        }
+        return rows.map(\.id)
+    }
+
+    /// Removes notes that are in Recently Deleted, and the files only they
+    /// used. Repeats of a reminder point to the same photos, so a file stays
+    /// for as long as any other note, deleted or not, still has it.
+    ///
+    /// The rows go first. If a file can't be removed after that it's only
+    /// left over; the other way around, a note could lose its photo.
+    func deleteForever(_ ids: [UUID], userId: UUID, keepingFilesOf unsent: [MockNote] = []) async throws {
+        struct Row: Decodable {
+            let id: UUID
+            let body: AnyJSON
+            let background_id: UUID?
+        }
+        struct IdRow: Decodable { let id: UUID }
+        struct Import: Decodable { let id: UUID; let hk_uuid: String }
+        guard !ids.isEmpty else { return }
+        let all: [Row] = try await fetchAllPages { from, to in
+            client.from("notes").select("id, body, background_id")
+                .eq("user_id", value: userId).order("id").range(from: from, to: to)
+        }
+
+        // A deleted Health workout keeps its session id, or the importer,
+        // which looks back a week, would add it again. Until it's older than
+        // that only its content goes.
+        let recentImports: [Import] = try await client.from("notes")
+            .select("id, hk_uuid:structured_data->>hk_uuid")
+            .eq("user_id", value: userId)
+            .not("deleted_at", operator: .is, value: "null")
+            .not("structured_data->>hk_uuid", operator: .is, value: "null")
+            .gte("occurred_at", value: Date.now - 14 * 86_400)
+            .execute().value
+        let kept = recentImports.filter { ids.contains($0.id) }
+        let keptIds = Set(kept.map(\.id))
+
+        var removed = Set<UUID>()
+        // Kept for the end: files of the notes that did go are removed first,
+        // because nothing points to them any more.
+        var failure: (any Error)?
+        do {
+            for item in kept {
+                let erased: [String: AnyJSON] = [
+                    "title": .null, "body": .array([]), "background_id": .null, "tags": .array([]),
+                    "structured_data": .object(["kind": "health_import", "hk_uuid": .string(item.hk_uuid)]),
+                ]
+                let rows: [IdRow] = try await client.from("notes").update(erased)
+                    .eq("id", value: item.id).not("deleted_at", operator: .is, value: "null")
+                    .select("id").execute().value
+                removed.formUnion(rows.map(\.id))
+            }
+            let rest = ids.filter { !keptIds.contains($0) }
+            for start in stride(from: 0, to: rest.count, by: 50) {
+                // Only what is still deleted: it may have been restored elsewhere.
+                let rows: [IdRow] = try await client.from("notes").delete()
+                    .in("id", values: Array(rest[start..<min(start + 50, rest.count)]))
+                    .not("deleted_at", operator: .is, value: "null")
+                    .select("id").execute().value
+                removed.formUnion(rows.map(\.id))
+            }
+        } catch {
+            failure = error
+        }
+        log.info("Deleted \(removed.count) note(s) for good")
+
+        var files = Set<String>(), filesInUse = Set<String>()
+        var backgrounds = Set<UUID>(), backgroundsInUse = Set<UUID>()
+        for row in all {
+            let isRemoved = removed.contains(row.id)
+            if isRemoved { files.formUnion(Self.paths(in: row.body)) } else { filesInUse.formUnion(Self.paths(in: row.body)) }
+            if let id = row.background_id {
+                if isRemoved { backgrounds.insert(id) } else { backgroundsInUse.insert(id) }
+            }
+        }
+        for note in unsent {
+            filesInUse.formUnion(note.mediaPaths)
+            if case .image(let image) = note.background, let id = image.savedRowId { backgroundsInUse.insert(id) }
+        }
+        await removeFiles(files.subtracting(filesInUse), backgrounds: backgrounds.subtracting(backgroundsInUse))
+        if let failure { throw failure }
+    }
+
+    private func removeFiles(_ paths: Set<String>, backgrounds: Set<UUID>) async {
+        func attempt(_ what: String, _ work: () async throws -> Void) async {
+            do { try await work() } catch { log.error("Left over \(what): \(error.localizedDescription)") }
+        }
+        for path in paths {
+            await attempt("file") { try await mediaStorage.delete(MediaRef(provider: mediaStorage.providerId, path: path)) }
+        }
+        for id in backgrounds {
+            await attempt("background") {
+                // Colors are shared by every note that uses them.
+                let rows: [BackgroundRow] = try await client.from("backgrounds").delete()
+                    .eq("id", value: id).eq("kind", value: "image").select().execute().value
+                guard let path = rows.first?.image_url else { return }
+                try await backgroundStorage.delete(MediaRef(provider: backgroundStorage.providerId, path: path))
+            }
+        }
+    }
+
+    /// Every `path` in a note's body, whatever kind of block it's in, so a
+    /// block from a newer version of the app counts too.
+    private static func paths(in json: AnyJSON) -> Set<String> {
+        switch json {
+        case .array(let items): return items.reduce(into: []) { $0.formUnion(paths(in: $1)) }
+        case .object(let fields):
+            return fields.reduce(into: []) { found, field in
+                if field.key == "path", case .string(let path) = field.value { found.insert(path) }
+                found.formUnion(paths(in: field.value))
+            }
+        default: return []
+        }
     }
 
     /// Postgres `unique_violation`.
@@ -862,6 +1002,17 @@ final class NotesRepository {
         note.pinnedAt = row.pinned_at
         note.unreadColumns = unread
         return note
+    }
+}
+
+private extension MockNote {
+    /// Where its photos and videos are in Storage.
+    var mediaPaths: [String] {
+        let payloads = [mediaPayload].compactMap(\.self) + textBodyBlocks.compactMap { block in
+            if case .media(let payload, _) = block.kind { return payload }
+            return nil
+        }
+        return payloads.flatMap { [$0.ref, $0.posterRef, $0.thumbnailRef] }.compactMap { $0?.path }
     }
 }
 

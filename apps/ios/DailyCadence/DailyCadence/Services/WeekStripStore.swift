@@ -90,7 +90,8 @@ final class WeekStripStore {
             log.error("WeekStripStore.load failed: \(error.localizedDescription)")
             if weekStart != normalizedStart {
                 weekStart = normalizedStart
-                daysWithNotes = unsentDays
+                let saved = LibraryStore.shared.notes(in: interval).compactMap(\.occurredAt)
+                daysWithNotes = unsentDays.union(saved.map(cal.startOfDay))
                 isComplete = false
             }
         }
