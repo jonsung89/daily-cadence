@@ -2251,7 +2251,7 @@ _Audited 2026-04-29. TestFlight internal shipped 🎉. Next blockers are App Sto
 - **Image-background Storage upload pipeline** — currently inline `Data?`; needs `MediaRef`-style backfill mirroring F.1.1a, plus the `backgrounds` library entry.
 - **Swatch `background_id` linking** — color backgrounds aren't persisted yet; resolve through `backgrounds` table FK so the lib entry is reusable across notes.
 - **AttributedString per-run styling round-trip** — body jsonb encode/decode for inline runs; gated on Phase E.2 polish below.
-- ~~**Recently Deleted UI**~~ — ✅ list + restore shipped 2026-12-25. Permanent delete and the 30-day cleanup are open (shared files, see Audit round).
+- ~~**Recently Deleted UI**~~ — ✅ list + restore shipped 2026-12-25. Permanent delete and the 30-day cleanup followed the same day.
 - **Reschedule action menu + indicator** — push-to-date using `cancelled_at` + `rescheduled_from_id`.
 - **Evergreen toggle in editor** — clear time → `occurred_at = NULL`; separate "Notes" surface for evergreen rows.
 - **Per-day note-count dots** in the date picker.
