@@ -120,16 +120,19 @@ struct StyleToolbar: View {
         // own glass-backed RoundedRectangle floating above the keyboard
         // with horizontal inset, replacing the prior flush rectangle that
         // visually divided the canvas.
-        VStack(spacing: 8) {
-            if let panel = expandedPanel {
-                expandedPanelView(panel)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 12)
-                    .background(toolbarPillBackground)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+        // The container lets the two pieces of glass blend as the panel opens.
+        GlassEffectContainer(spacing: 8) {
+            VStack(spacing: 8) {
+                if let panel = expandedPanel {
+                    expandedPanelView(panel)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 6)
+                        .glassEffect(.regular, in: .rect(cornerRadius: 24, style: .continuous))
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                iconBar
+                    .glassEffect(.regular, in: .rect(cornerRadius: 26, style: .continuous))
             }
-            iconBar
-                .background(toolbarPillBackground)
         }
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
@@ -149,32 +152,6 @@ struct StyleToolbar: View {
     ///    grounds the pill against any backdrop without competing with
     ///    the rim highlight.
     /// 4. **Soft drop shadow** — slight lift off the keyboard, also iOS 26.
-    private var toolbarPillBackground: some View {
-        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
-        return shape
-            .fill(.ultraThinMaterial)
-            // Inner rim highlight — the iOS 26 glass "edge catches the light" effect.
-            .overlay(
-                shape
-                    .stroke(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(0.32),
-                                Color.white.opacity(0.06),
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 0.8
-                    )
-            )
-            // Outermost hairline grounds the pill against any backdrop.
-            .overlay(
-                shape.strokeBorder(Color.DS.border1.opacity(0.25), lineWidth: 0.5)
-            )
-            .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
-    }
-
     // MARK: - Icon bar
 
     private var iconBar: some View {
@@ -193,7 +170,7 @@ struct StyleToolbar: View {
             backgroundIcon
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 6)
+        .padding(.vertical, 4)
     }
 
     /// Phase E.5.18 / E.5.19 — `+image` icon, bare on the floating
@@ -204,7 +181,7 @@ struct StyleToolbar: View {
             Image(systemName: "photo.badge.plus")
                 .font(.system(size: 18, weight: .regular))
                 .foregroundStyle(Color.DS.ink)
-                .frame(width: 44, height: 36)
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -275,7 +252,7 @@ struct StyleToolbar: View {
                     Circle()
                         .strokeBorder(Color.DS.border1.opacity(0.6), lineWidth: 0.5)
                 )
-                .frame(width: 44, height: 36)
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -295,7 +272,7 @@ struct StyleToolbar: View {
     ) -> some View {
         Button(action: action) {
             content()
-                .frame(width: 44, height: 36)
+                .frame(width: 44, height: 44)
                 .background {
                     if isActive {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -326,11 +303,6 @@ struct StyleToolbar: View {
         .padding(.top, 10)
         .padding(.bottom, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .top) {
-            // Hairline separator below the panel header zone — visually
-            // signals "this panel sits on top of the icon bar."
-            EmptyView()
-        }
     }
 
     private func panelHeader(for panel: StyleToolbarPanel) -> some View {
@@ -339,7 +311,8 @@ struct StyleToolbar: View {
                 .foregroundStyle(Color.DS.ink)
             Text("·")
                 .foregroundStyle(Color.DS.fg2)
-            Text(activeField == .message ? "Message" : "Title")
+            // Size only ever applies to the message.
+            Text(activeField.isBodyText || panel == .size ? "Message" : "Title")
                 .foregroundStyle(Color.DS.fg2)
         }
         .font(.system(size: 10, weight: .semibold))
@@ -396,6 +369,8 @@ struct StyleToolbar: View {
                             lineWidth: 0.5
                         )
                 }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -406,7 +381,7 @@ struct StyleToolbar: View {
 
     private var colorRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
+            HStack(spacing: 0) {
                 // Default (slash glyph) — clears any per-note color override.
                 colorDot(
                     isSelected: currentColorId == nil,
@@ -466,7 +441,7 @@ struct StyleToolbar: View {
                     )
                     .frame(width: 30, height: 30)
             }
-            .frame(width: 32, height: 32)
+            .frame(width: 44, height: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -495,8 +470,6 @@ struct StyleToolbar: View {
         .padding(.vertical, 6)
     }
 
-    // (Phase E.5.19 removed the legacy flush `toolbarBackground`. The
-    // floating pills carry their own `toolbarPillBackground` in `body`.)
 }
 
 // MARK: - Panel labels

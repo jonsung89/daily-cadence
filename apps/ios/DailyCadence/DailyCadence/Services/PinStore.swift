@@ -70,4 +70,15 @@ final class PinStore {
     func forget(_ noteId: UUID) {
         pinnedIds.remove(noteId)
     }
+
+    /// Takes over the pins of freshly loaded notes, which is how pins set
+    /// earlier or on another device come back after a relaunch.
+    func adopt(_ notes: [MockNote]) {
+        let pinned = Set(notes.filter { $0.pinnedAt != nil }.map(\.id))
+        let updated = pinnedIds.subtracting(notes.map(\.id)).union(pinned)
+        if updated != pinnedIds { pinnedIds = updated }
+    }
+
+    /// Clears every pin on sign-out.
+    func reset() { pinnedIds = [] }
 }

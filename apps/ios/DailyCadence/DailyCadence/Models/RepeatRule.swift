@@ -33,6 +33,10 @@ struct RepeatRule: Codable, Hashable, Sendable {
     let kind: Kind
     let interval: Int
     let anchor: Anchor
+    /// Day of month a monthly/yearly reminder really belongs on, kept when a
+    /// shorter month pulled it back (the 31st, currently showing Feb 28).
+    /// `nil` for everything else. Optional key in `repeat_rule`.
+    var anchorDay: Int? = nil
 
     init(kind: Kind, interval: Int = 1, anchor: Anchor = .due) {
         self.kind = kind
@@ -49,10 +53,12 @@ struct RepeatRule: Codable, Hashable, Sendable {
         self.kind = try c.decode(Kind.self, forKey: .kind)
         self.interval = try c.decodeIfPresent(Int.self, forKey: .interval) ?? 1
         self.anchor = try c.decodeIfPresent(Anchor.self, forKey: .anchor) ?? .due
+        self.anchorDay = try c.decodeIfPresent(Int.self, forKey: .anchorDay)
     }
 
     private enum CodingKeys: String, CodingKey {
         case kind, interval, anchor
+        case anchorDay = "anchor_day"
     }
 
     /// User-facing label for the picker / chip. Sentence case per the
@@ -77,16 +83,19 @@ struct RepeatRule: Codable, Hashable, Sendable {
         RepeatRule(kind: .yearly),
     ]
 
-    /// Advances a base date by one cadence interval. Calendar-aware so
-    /// DST shifts and month-length variation don't drift the time of
-    /// day or land on impossible dates (Feb 30 etc — Calendar handles
-    /// the rollover by clamping to the last valid day of the target
-    /// month, matching iOS Calendar's recurrence behavior).
+    /// The next date in this cadence after `date`, skipping ahead until it's
+    /// later than `notBefore`. Calendar-aware, so DST shifts don't move the
+    /// time of day and impossible dates clamp to the last day of the month
+    /// (Jan 31 → Feb 28).
     ///
-    /// Used by `TimelineStore.spawnNextOccurrence(from:)` when the
-    /// user marks a recurring reminder done — the spawned next-row's
-    /// `occurredAt` = `nextOccurrence(after: parent.occurredAt)`.
-    func nextOccurrence(after date: Date, calendar: Calendar = .current) -> Date {
+    /// Steps are always counted from `date` itself rather than from the
+    /// previous result, and `anchorDay` remembers a clamped day, so a
+    /// month-end reminder returns to the 31st instead of staying on the 28th.
+    func nextOccurrence(
+        after date: Date,
+        notBefore: Date = .distantPast,
+        calendar: Calendar = .current
+    ) -> Date {
         let component: Calendar.Component
         switch kind {
         case .daily, .intervalDays: component = .day
@@ -94,6 +103,57 @@ struct RepeatRule: Codable, Hashable, Sendable {
         case .monthly:              component = .month
         case .yearly:               component = .year
         }
-        return calendar.date(byAdding: component, value: interval, to: date) ?? date
+        let step = max(interval, 1)
+        let anchor = effectiveAnchorDay(for: date, calendar: calendar)
+
+        // Start near `notBefore` so a long-forgotten daily reminder doesn't
+        // walk every day since. One step back covers clamping.
+        let elapsed = notBefore > date
+            ? calendar.dateComponents([component], from: date, to: notBefore).value(for: component) ?? 0
+            : 0
+        var multiple = max(1, elapsed / step)
+        while true {
+            guard let stepped = calendar.date(byAdding: component, value: step * multiple, to: date) else {
+                return date
+            }
+            let next = restore(anchorDay: anchor, in: stepped, calendar: calendar)
+            if next > notBefore { return next }
+            multiple += 1
+        }
+    }
+
+    /// The rule to store on the occurrence after `date`: the same cadence,
+    /// remembering a day of month that shorter months can't hold.
+    func carriedForward(from date: Date, calendar: Calendar = .current) -> RepeatRule {
+        var rule = self
+        rule.anchorDay = effectiveAnchorDay(for: date, calendar: calendar)
+        return rule
+    }
+
+    /// Same cadence, ignoring the remembered month-end day. Used by pickers
+    /// to decide which row is selected.
+    func hasSameCadence(as other: RepeatRule) -> Bool {
+        kind == other.kind && interval == other.interval
+    }
+
+    /// `anchorDay` if `date` is still sitting on its clamped position,
+    /// otherwise the date's own day when a shorter month could clamp it.
+    /// A user who moved the reminder to the 15th gets the 15th from then on.
+    private func effectiveAnchorDay(for date: Date, calendar: Calendar) -> Int? {
+        guard kind == .monthly || kind == .yearly else { return nil }
+        let day = calendar.component(.day, from: date)
+        if let anchorDay, anchorDay > day,
+           let days = calendar.range(of: .day, in: .month, for: date), day == days.count {
+            return anchorDay
+        }
+        return day > 28 ? day : nil
+    }
+
+    private func restore(anchorDay: Int?, in date: Date, calendar: Calendar) -> Date {
+        guard let anchorDay,
+              let days = calendar.range(of: .day, in: .month, for: date) else { return date }
+        let shift = min(anchorDay, days.count) - calendar.component(.day, from: date)
+        guard shift != 0 else { return date }
+        return calendar.date(byAdding: .day, value: shift, to: date) ?? date
     }
 }

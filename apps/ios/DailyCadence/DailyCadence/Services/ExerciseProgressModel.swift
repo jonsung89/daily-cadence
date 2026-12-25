@@ -16,6 +16,11 @@ enum ExerciseProgressModel {
         /// Total distance across the day's sets (meters) — used when
         /// the history is cardio-shaped.
         case distance
+        /// Total time across the day's sets (seconds): planks, stretching,
+        /// cardio logged without a distance.
+        case duration
+        /// Most reps in one set, for bodyweight exercises.
+        case mostReps
 
         var id: String { rawValue }
 
@@ -24,8 +29,31 @@ enum ExerciseProgressModel {
             case .topSet:       return "Top set"
             case .estOneRepMax: return "Est. 1RM"
             case .distance:     return "Distance"
+            case .duration:     return "Time"
+            case .mostReps:     return "Most reps"
             }
         }
+
+        /// A `DayPoint` value in the unit the user reads it in.
+        func displayValue(_ value: Double, weightUnit: WeightUnit, usesMiles: Bool) -> Double {
+            switch self {
+            case .topSet, .estOneRepMax: return weightUnit.displayValue(fromKg: value)
+            case .distance:              return usesMiles ? value / 1609.344 : value / 1000
+            case .duration:              return value / 60
+            case .mostReps:              return value
+            }
+        }
+    }
+
+    /// What can be charted for this history, best first. Weighted lifts get
+    /// the strength metrics; anything else, whatever was logged.
+    static func availableMetrics(_ samples: [WorkoutSetSample]) -> [Metric] {
+        if samples.contains(where: { $0.weightKg != nil }) { return [.topSet, .estOneRepMax] }
+        var metrics: [Metric] = []
+        if samples.contains(where: { ($0.distanceMeters ?? 0) > 0 }) { metrics.append(.distance) }
+        if samples.contains(where: { ($0.durationSeconds ?? 0) > 0 }) { metrics.append(.duration) }
+        if samples.contains(where: { ($0.reps ?? 0) > 0 }) { metrics.append(.mostReps) }
+        return metrics
     }
 
     /// Chart time window.
@@ -67,15 +95,6 @@ enum ExerciseProgressModel {
         let lastTopSetKg: Double?
         let lastTopSetReps: Int?
         let daysLogged: Int
-    }
-
-    /// True when the history has no weighted sets but does carry
-    /// distance/duration — the screen then defaults to `.distance` and
-    /// hides the weight metric toggle.
-    static func isCardioHistory(_ samples: [WorkoutSetSample]) -> Bool {
-        let hasWeight = samples.contains { $0.weightKg != nil }
-        let hasCardio = samples.contains { $0.distanceMeters != nil || $0.durationSeconds != nil }
-        return !hasWeight && hasCardio
     }
 
     /// Filters samples to the window ending at `now`.
@@ -122,6 +141,13 @@ enum ExerciseProgressModel {
                 let total = rows.reduce(0.0) { $0 + ($1.distanceMeters ?? 0) }
                 guard total > 0 else { continue }
                 points.append(DayPoint(day: day, value: total, reps: nil))
+            case .duration:
+                let total = rows.reduce(0) { $0 + ($1.durationSeconds ?? 0) }
+                guard total > 0 else { continue }
+                points.append(DayPoint(day: day, value: Double(total), reps: nil))
+            case .mostReps:
+                guard let most = rows.compactMap(\.reps).max(), most > 0 else { continue }
+                points.append(DayPoint(day: day, value: Double(most), reps: most))
             }
         }
         return points.sorted { $0.day < $1.day }

@@ -23,7 +23,7 @@ struct OnboardingRemindersPage: View {
             pageIndex: pageIndex,
             pageCount: pageCount,
             title: "Stay on track",
-            body: "We'll only ping you about reminders you set. No spam, no marketing — just the moments you've asked us to remember.",
+            body: "We'll only ping you about reminders you set. No spam and no marketing.",
             primaryLabel: inFlight ? "Asking…" : "Enable reminders",
             secondaryLabel: "Maybe later",
             isPrimaryEnabled: !inFlight,

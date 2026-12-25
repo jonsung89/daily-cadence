@@ -317,14 +317,6 @@ struct TextColorPickerScreen: View {
         .background(Color.DS.bg1)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-        // 60pt of clear scroll padding at the bottom so the last palette's
-        // bottom row can scroll fully above the translucent TabBar (when
-        // pushed from Settings) or the home-indicator zone (when pushed
-        // from the editor's Style sheet). Earlier `.contentMargins` attempt
-        // wasn't reliable on `List`; `safeAreaInset` is.
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            Color.clear.frame(height: 60)
-        }
     }
 
     private func swatchRow(_ swatch: Swatch) -> some View {
@@ -337,7 +329,7 @@ struct TextColorPickerScreen: View {
                     .frame(width: 22, height: 22)
                     .overlay(Circle().stroke(Color.DS.border1, lineWidth: 1))
                 Text(swatch.name)
-                    .foregroundStyle(swatch.color())
+                    .foregroundStyle(Color.DS.ink)
                 Spacer()
                 if selectedColorId == swatch.id {
                     Image(systemName: "checkmark")

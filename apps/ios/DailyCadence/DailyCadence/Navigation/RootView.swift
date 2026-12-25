@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// The app's root container — swaps the visible feature screen based on the
-/// current `RootTab` selection and pins the design-system `TabBar` to the
-/// bottom via `safeAreaInset`.
+/// The app's root container: sign-in, onboarding, or the tab bar with the
+/// five feature screens.
 ///
 /// Each feature screen owns its own `NavigationStack`, so each tab's
 /// navigation stack is independent (iOS standard tab-bar behavior).
@@ -37,12 +36,7 @@ struct RootView: View {
     /// changed.
     @Environment(\.scenePhase) private var scenePhase
 
-    /// Tracks keyboard visibility so the custom TabBar can hide while
-    /// typing — the standard iOS pattern (Mail, Notes, Messages all do
-    /// this). System `TabView` handles this automatically; our custom
-    /// `safeAreaInset`-mounted TabBar doesn't, so we observe keyboard
-    /// notifications and conditionally render the TabBar instead.
-    @State private var keyboardVisible = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Drives the open animation + steady-state viewer. Set/cleared
     /// alongside `openProgress` for the matched-geo zoom feel.
@@ -67,18 +61,9 @@ struct RootView: View {
     /// signed-out → `OnboardingScreen` (sign-in), signed-in and needs
     /// onboarding → `OnboardingFlow`, otherwise → app shell.
     ///
-    /// "Needs onboarding" is the OR of two signals:
-    /// - `!hasCompletedOnboarding` — device-local `UserDefaults` flag.
-    ///   Goes false on a fresh install / new device, even for an
-    ///   existing user.
-    /// - `!auth.hasName` — server-side check via
-    ///   `auth.users.raw_user_meta_data`. If we don't even know the
-    ///   user's name, we definitely haven't onboarded them.
-    ///
-    /// The OR means a returning user on a new device skips onboarding
-    /// (their names are already on the server), AND a fresh user who
-    /// somehow had the flag set without going through the flow still
-    /// gets shown it. Both edges covered.
+    /// Whether onboarding is done is kept with the account, so it doesn't
+    /// return on a new iPhone. Accounts from before that was recorded count
+    /// as done when this device remembers it and the account has a name.
     @ViewBuilder
     private var gatedContent: some View {
         let auth = AuthStore.shared
@@ -89,8 +74,9 @@ struct RootView: View {
             }
         } else if auth.currentUserId == nil {
             OnboardingScreen()
-        } else if (!AppPreferencesStore.shared.hasCompletedOnboarding || !auth.hasName)
-                    && !DevFlags.bypassOnboarding {
+        } else if !auth.hasFinishedOnboarding,
+                  !(AppPreferencesStore.shared.hasCompletedOnboarding && auth.hasName),
+                  !DevFlags.bypassOnboarding {
             OnboardingFlow()
         } else {
             appShell
@@ -98,41 +84,14 @@ struct RootView: View {
     }
 
     private var appShell: some View {
-        content
+        tabs
             .environment(\.mediaTapHandler, mediaTapHandler)
-            // Phase F.1.2.zoomfix — write to the non-observable
-            // `CardFrameStore` singleton instead of a `@State` dict.
-            // Storing in `@State` was the cause of the drag-dismiss
-            // "image duplicates / screen flickers" bug — every layout
-            // pass on every card published a frame preference, this
-            // closure mutated the @State, RootView re-rendered, every
-            // card re-rendered, and frames re-published. Feedback loop
-            // scaled with card count. Plain class breaks the loop —
-            // the only reader is the tap-handler closure below, which
-            // runs at tap time when the dict is settled.
-            .onPreferenceChange(CardFrameKey.self) { newFrames in
-                CardFrameStore.shared.frames = newFrames
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                // Hide the TabBar while the keyboard is up — iOS Mail /
-                // Notes / Messages all do this. A tab bar isn't useful
-                // mid-type, and removing it from the safe-area inset
-                // cleanly recovers the screen real estate so focused
-                // fields + adjacent action buttons (the Delete Account
-                // confirmation, future search bars, etc.) sit above the
-                // keyboard without being sandwiched. System `TabView`
-                // gets this for free; our custom TabBar needs the
-                // observation in `keyboardVisible`.
-                if !keyboardVisible {
-                    TabBar(items: tabItems, selection: $selection)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-            }
             .overlay {
                 if let displayed = presentedMedia ?? hidingMedia {
                     MediaViewerScreen(
                         media: displayed.payload,
-                        sourceFrame: displayed.sourceFrame,
+                        // Without a source the viewer fades in place.
+                        sourceFrame: reduceMotion ? nil : displayed.sourceFrame,
                         openProgress: openProgress,
                         onDismiss: dismissViewer
                     )
@@ -152,12 +111,14 @@ struct RootView: View {
             // Refetch the timeline on either auth changes (anon sign-in
             // completes asynchronously) or day changes (user navigates to
             // a different date via the header / swipe / picker). The id
-            // tuple combines both; SwiftUI restarts the task when either
-            // value changes. `hasLoaded` is the idempotency guard so the
+            // tuple combines both, plus a count of recovered loads, so what
+            // couldn't load offline is fetched once the network is back.
+            // SwiftUI restarts the task when any value changes. `hasLoaded` is the idempotency guard so the
             // task body bails out when a re-render fires the same id.
             .task(id: TimelineLoadKey(
                 userId: AuthStore.shared.currentUserId,
-                date: TimelineStore.shared.selectedDate
+                date: TimelineStore.shared.selectedDate,
+                recoveries: TimelineStore.shared.recoveries
             )) {
                 guard let userId = AuthStore.shared.currentUserId else { return }
                 #if DEBUG
@@ -216,6 +177,7 @@ struct RootView: View {
             .onChange(of: scenePhase) { _, newPhase in
                 if newPhase == .active {
                     TimelineStore.shared.refreshCurrentDay()
+                    TimelineStore.shared.retry()
                     // Reminders v1 — re-sync OS pending notifications on
                     // every foreground transition (covers across-suspension
                     // gaps where the schedule could have drifted from the
@@ -230,53 +192,49 @@ struct RootView: View {
             // so the user lands on the right context. Clearing the
             // pending id after consumption prevents repeat triggers
             // across body re-renders.
-            .onChange(of: NotificationRouter.shared.pendingTappedNoteId) { _, newValue in
-                guard let noteId = newValue else { return }
-                routeTappedNotification(noteId: noteId)
-                NotificationRouter.shared.pendingTappedNoteId = nil
-            }
-            // Keyboard observers drive `keyboardVisible`, which
-            // toggles the TabBar visibility in the bottom safeAreaInset.
-            // `0.25s ease` matches iOS's default keyboard animation
-            // curve so the TabBar slide is visually in sync with the
-            // keyboard rise/fall.
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-                withAnimation(.easeInOut(duration: 0.25)) {
-                    keyboardVisible = true
-                }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-                withAnimation(.easeInOut(duration: 0.25)) {
-                    keyboardVisible = false
-                }
+            // `initial: true` because a tap that launches the app is
+            // recorded before this view exists.
+            .onChange(of: NotificationRouter.shared.pendingTap, initial: true) { _, tap in
+                guard let tap else { return }
+                route(to: tap)
+                NotificationRouter.shared.pendingTap = nil
             }
     }
 
-    @ViewBuilder
-    private var content: some View {
-        switch selection {
-        case .today:
-            // Pass the tab-switch closure so the top-bar gear can
-            // jump straight to Settings (matches what most modern
-            // apps do — gear in upper-right is a shortcut, not a
-            // navigation push).
-            TimelineScreen(onOpenSettings: { selection = .settings })
-        case .calendar:
-            // Tap a calendar day → land on Today at that date (works
-            // for empty days too — the timeline's empty state + FAB is
-            // the "create here" affordance).
-            CalendarScreen(onOpenDay: { day in
-                TimelineStore.shared.selectDate(day)
-                selection = .today
-            })
-        case .progress:
-            DashboardScreen(onOpenDay: { day in
-                TimelineStore.shared.selectDate(day)
-                selection = .today
-            })
-        case .library:  LibraryScreen()
-        case .settings: SettingsScreen()
+    /// The system tab bar: Liquid Glass, gets out of the way of the keyboard
+    /// and of scrolling, and keeps each tab's place. Library has the search
+    /// role, which puts it in its own button with its search field in the bar.
+    private var tabs: some View {
+        // The first tab carries the name and icon of the view it opens in
+        // (Timeline or Board, from Settings).
+        let todayView = AppPreferencesStore.shared.defaultTodayView
+        return TabView(selection: $selection) {
+            Tab(todayView.title, systemImage: todayView.systemImage, value: RootTab.today) {
+                TimelineScreen(onOpenSettings: { selection = .settings })
+                    .reportsCardFrames(for: .today)
+            }
+            // A day tapped in the calendar or on a chart opens on Today, also
+            // when it's empty: that's where a note can be added to it.
+            Tab(RootTab.calendar.title, systemImage: RootTab.calendar.systemImage, value: RootTab.calendar) {
+                CalendarScreen(onOpenDay: openDay)
+            }
+            Tab(RootTab.progress.title, systemImage: RootTab.progress.systemImage, value: RootTab.progress) {
+                DashboardScreen(onOpenDay: openDay)
+            }
+            Tab(RootTab.settings.title, systemImage: RootTab.settings.systemImage, value: RootTab.settings) {
+                SettingsScreen()
+            }
+            Tab(RootTab.library.title, systemImage: RootTab.library.systemImage, value: RootTab.library, role: .search) {
+                LibraryScreen(onOpenDay: openDay)
+                    .reportsCardFrames(for: .library)
+            }
         }
+        .tabBarMinimizeBehavior(.onScrollDown)
+    }
+
+    private func openDay(_ day: Date) {
+        TimelineStore.shared.selectDate(day)
+        selection = .today
     }
 
     // MARK: - Media viewer
@@ -293,10 +251,8 @@ struct RootView: View {
             // Snapshot the source frame at tap time — frozen for the
             // open AND close animations so timeline scrolling /
             // re-layout behind the viewer doesn't move our target.
-            // Fall back to .zero if the card hasn't reported a frame
-            // yet; first-frame zoom will be slightly off but won't
-            // crash, and subsequent renders fill in.
-            let frame = CardFrameStore.shared.frames[sourceID] ?? .zero
+            // Fades in place if the card hasn't reported a frame yet.
+            let frame = CardFrameStore.shared.frames[selection]?[sourceID]
             presentedMedia = PresentedMedia(
                 sourceID: sourceID,
                 payload: payload,
@@ -308,17 +264,14 @@ struct RootView: View {
         }
     }
 
-    /// Navigates to a tapped notification's note. Switches to the
-    /// Today tab + selects the note's day if we can find it in cache.
-    /// If the note isn't loaded (e.g., scheduled outside the prefetch
-    /// window), falls back to "switch to Today tab" — the user lands
-    /// on a known surface and can navigate manually.
-    @MainActor
-    private func routeTappedNotification(noteId: UUID) {
+    /// Opens the day of a tapped reminder. A loaded copy of the note knows
+    /// best (it may have been moved since); otherwise the notification says
+    /// when the event is.
+    private func route(to tap: NotificationRouter.Tap) {
         selection = .today
-        if let note = TimelineStore.shared.findLoadedNote(by: noteId),
-           let day = note.occurredAt.map({ Calendar.current.startOfDay(for: $0) }) {
-            TimelineStore.shared.selectDate(day)
+        let note = TimelineStore.shared.findLoadedNote(by: tap.noteId)
+        if let date = note?.occurredAt ?? tap.occurredAt {
+            TimelineStore.shared.selectDate(date)
         }
     }
 
@@ -339,30 +292,15 @@ struct RootView: View {
             hidingMedia = nil
         }
     }
+}
 
-    /// Tab items for the bottom bar. The `.today` slot's label + icon
-    /// mirror the user's chosen default view (Timeline or Board) from
-    /// `AppPreferencesStore.shared.defaultTodayView` — Phase E.5.2 — so
-    /// the tab communicates what they'll see when they tap it. Reading
-    /// the preference inside `body` registers RootView as an observer,
-    /// so changing the default in Settings updates the tab live.
-    private var tabItems: [TabBarItem<RootTab>] {
-        let defaultView = AppPreferencesStore.shared.defaultTodayView
-        return RootTab.allCases.map { tab in
-            switch tab {
-            case .today:
-                return TabBarItem(
-                    id: tab,
-                    title: defaultView.title,
-                    systemImage: defaultView.systemImage
-                )
-            default:
-                return TabBarItem(
-                    id: tab,
-                    title: tab.title,
-                    systemImage: tab.systemImage
-                )
-            }
+private extension View {
+    /// Keeps the on-screen position of this tab's photos, so the viewer can
+    /// zoom out of the one that was tapped. Kept per tab: tabs stay alive, and
+    /// the same note can be in two of them.
+    func reportsCardFrames(for tab: RootTab) -> some View {
+        onPreferenceChange(CardFrameKey.self) { frames in
+            CardFrameStore.shared.frames[tab] = frames
         }
     }
 }
@@ -374,6 +312,7 @@ struct RootView: View {
 private struct TimelineLoadKey: Equatable {
     let userId: UUID?
     let date: Date
+    let recoveries: Int
 }
 
 #Preview("Light") {

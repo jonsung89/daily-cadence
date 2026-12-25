@@ -123,17 +123,152 @@ final class NoteDraftStore {
 
     init() {}
 
-    /// True when the user has typed nothing and made no styling choices.
-    /// Used to skip the draft-restore branch on a totally fresh open so the
-    /// editor still autofocuses cleanly.
-    var isEmpty: Bool {
-        title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-        bodyIsEmpty &&
-        background == nil &&
-        titleStyle == nil &&
-        messageFontId == nil &&
-        messageColorId == nil &&
-        workoutEntries.isEmpty
+    /// `true` when nothing in the draft differs from a brand-new one, so
+    /// there's nothing to resume or to warn about discarding.
+    var isEmpty: Bool { snapshot == NoteDraftStore().snapshot }
+
+    /// Everything the user can change, as it would be saved. The editor
+    /// takes one when it opens and compares it later to see whether anything
+    /// really changed; blank lines and suggested alerts don't count.
+    struct Snapshot: Equatable {
+        var title: String
+        var body: [TextBlock]
+        var titleStyle: TextStyle?
+        var type: NoteType
+        var background: MockNote.Background?
+        var occurredAt: Date?
+        var notificationOffsets: [Int]
+        var repeatRule: RepeatRule?
+        var tags: [String]
+        var workoutEntries: [WorkoutEntry]
+        var workoutDurationSeconds: Int?
+    }
+
+    var snapshot: Snapshot {
+        Snapshot(
+            title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+            body: savedBody,
+            titleStyle: titleStyle,
+            type: selectedType,
+            background: background,
+            occurredAt: occurredAt,
+            notificationOffsets: userEditedOffsets ? notificationOffsets : [],
+            repeatRule: repeatRule,
+            tags: tags,
+            workoutEntries: savedWorkoutEntries,
+            workoutDurationSeconds: workoutDurationSeconds
+        )
+    }
+
+    // MARK: - Saving
+
+    /// Whether there's enough here to make a note. A title isn't required:
+    /// `makeNote` finds one.
+    var canSave: Bool {
+        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !bodyIsEmpty
+            || !savedWorkoutEntries.isEmpty
+    }
+
+    /// The note this draft saves as, or `nil` when there's nothing in it.
+    /// With `original`, only what the editor edits is replaced; everything
+    /// else about the note (its Health import id, the reminder it recurred
+    /// from, its pin) stays as it was.
+    func makeNote(from original: MockNote? = nil, defaultDate: Date, now: Date = .now) -> MockNote? {
+        guard canSave else { return nil }
+        var blocks = savedBody
+        let title = resolveTitle(takingFrom: &blocks)
+
+        var note = original ?? MockNote(occurredAt: nil, type: selectedType, content: .text(title: title))
+        note.occurredAt = occurredAt ?? original?.occurredAt ?? (original == nil ? defaultDate : nil)
+        note.type = selectedType
+        note.content = content(title: title, body: blocks, original: original?.content)
+        note.background = background
+        note.titleStyle = titleStyle
+        note.notificationOffsets = notificationOffsets
+        note.repeatRule = repeatRule
+        note.tags = tags
+        note.workoutEntries = savedWorkoutEntries
+        note.workoutDurationSeconds = workoutDurationSeconds
+
+        let isUpcoming = note.occurredAt.map { $0 > now } ?? false
+        if original == nil, !isUpcoming, !userEditedOffsets {
+            // Suggested for a date the user has since moved off.
+            note.notificationOffsets = []
+        }
+        if let original, isUpcoming, note.occurredAt != original.occurredAt {
+            // A done or cancelled reminder moved to a later time is being
+            // rescheduled. Left resolved, it would never fire.
+            note.completedAt = nil
+            note.cancelledAt = nil
+        }
+        return note
+    }
+
+    /// The body without empty paragraphs or stray whitespace at the ends.
+    private var savedBody: [TextBlock] {
+        body.compactMap { block in
+            guard case .paragraph(let text) = block.kind else { return block }
+            let trimmed = text.trimmingTrailingAndLeadingWhitespace()
+            return trimmed.characters.isEmpty ? nil : TextBlock(id: block.id, kind: .paragraph(trimmed))
+        }
+    }
+
+    /// The log without blank sets. An exercise with no sets stays: it's
+    /// planned, just not done yet.
+    private var savedWorkoutEntries: [WorkoutEntry] {
+        workoutEntries.map { entry in
+            var cleaned = entry
+            cleaned.sets = entry.sets.filter { !$0.isEmpty }
+            let note = entry.note?.trimmingCharacters(in: .whitespacesAndNewlines)
+            cleaned.note = note?.isEmpty == false ? note : nil
+            return cleaned
+        }
+    }
+
+    /// Stat, list and quote notes have parts this editor doesn't show. They
+    /// keep them unless the user wrote a message, which only a text note can
+    /// hold.
+    private func content(title: String, body: [TextBlock], original: MockNote.Content?) -> MockNote.Content {
+        if body.isEmpty {
+            switch original {
+            case .stat(_, let value, let sub): return .stat(title: title, value: value, sub: sub)
+            case .list(_, let items):          return .list(title: title, items: items)
+            case .quote:                       return .quote(text: title)
+            default:                           break
+            }
+        }
+        return .text(title: title, body: body)
+    }
+
+    /// The typed title, or one made from the note itself: the first line of
+    /// the message (moved out of the body when it's short enough to be a
+    /// title), then the first photo or video, then the exercises.
+    private func resolveTitle(takingFrom blocks: inout [TextBlock]) -> String {
+        let typed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !typed.isEmpty { return typed }
+
+        if let index = blocks.firstIndex(where: \.isParagraph),
+           case .paragraph(var text) = blocks[index].kind {
+            let line = String(text.characters.prefix { !$0.isNewline })
+            guard line.count <= 80 else {
+                let start = line.prefix(60)
+                let end = start.lastIndex(of: " ") ?? start.endIndex
+                return start[..<end] + "…"
+            }
+            text.characters.removeFirst(line.count)
+            text = text.trimmingTrailingAndLeadingWhitespace()
+            if text.characters.isEmpty {
+                blocks.remove(at: index)
+            } else {
+                blocks[index].kind = .paragraph(text)
+            }
+            return line.trimmingCharacters(in: .whitespaces)
+        }
+        if let kind = blocks.lazy.compactMap(\.mediaKind).first {
+            return kind == .video ? "Video" : "Photo"
+        }
+        return savedWorkoutEntries.map(\.name).joined(separator: ", ")
     }
 
     /// True when every block in `body` is an empty paragraph (no media,
@@ -214,10 +349,11 @@ final class NoteDraftStore {
         repeatRule = note.repeatRule
         workoutEntries = note.workoutEntries
         workoutDurationSeconds = note.workoutDurationSeconds
-        // Treat any pre-existing offsets as user intent so a schedule
-        // change in the editor doesn't blow them away. Only an empty
-        // offset set leaves the cascade free to re-suggest.
+        // Whatever an upcoming note has is the user's choice, including no
+        // alerts at all. Only a note without a schedule leaves the cascade
+        // free to suggest.
         userEditedOffsets = !note.notificationOffsets.isEmpty
+            || (note.occurredAt.map { $0 > .now } ?? false)
         tags = note.tags
 
         switch note.content {
@@ -301,8 +437,9 @@ final class NoteDraftStore {
 
     func setEntryNote(entryId: UUID, note: String?) {
         guard let i = workoutEntries.firstIndex(where: { $0.id == entryId }) else { return }
-        let trimmed = note?.trimmingCharacters(in: .whitespacesAndNewlines)
-        workoutEntries[i].note = (trimmed?.isEmpty ?? true) ? nil : trimmed
+        // Kept as typed. Trimming here would eat the space between two words
+        // as it's typed; saving trims the ends.
+        workoutEntries[i].note = note?.isEmpty == false ? note : nil
     }
 
     // MARK: - Single-paragraph compatibility bridge
@@ -420,14 +557,35 @@ final class NoteDraftStore {
 
     /// Removes the block with the given id. If removing leaves the body
     /// empty, restores a single empty paragraph block so the editor
-    /// keeps a cursor target. Adjacent paragraph blocks are intentionally
-    /// NOT merged — the user can collapse them by hand if desired (matches
-    /// how Apple Notes handles deletion of inline images).
+    /// keeps a cursor target.
     func removeBlock(id: UUID) {
         body.removeAll { $0.id == id }
+        mergeUnreachableParagraphs()
         if body.isEmpty {
             body = [.paragraph()]
         }
+    }
+
+    /// The editor shows two text fields: one above the photos, and one below
+    /// when there are any. This folds every other paragraph into those two,
+    /// so no text ends up saved but impossible to see or edit, like the
+    /// words under a photo that was just removed.
+    private func mergeUnreachableParagraphs() {
+        let firstMedia = body.firstIndex(where: \.isMedia) ?? body.endIndex
+        body = Self.merged(body[..<firstMedia].filter(\.isParagraph))
+            + body.filter(\.isMedia)
+            + Self.merged(body[firstMedia...].filter(\.isParagraph))
+    }
+
+    private static func merged(_ paragraphs: [TextBlock]) -> [TextBlock] {
+        guard var first = paragraphs.first else { return [] }
+        var text = AttributedString()
+        for case .paragraph(let part) in paragraphs.map(\.kind) where !part.characters.isEmpty {
+            if !text.characters.isEmpty { text.append(AttributedString("\n")) }
+            text.append(part)
+        }
+        first.kind = .paragraph(text)
+        return [first]
     }
 
     /// Updates the size preset of a media block. No-op if the id refers
@@ -457,6 +615,7 @@ final class NoteDraftStore {
     /// both resolve to the same paragraph block and the trailerEditor
     /// renders identical text to the messageEditor.
     func ensureMediaParagraphInvariant() {
+        mergeUnreachableParagraphs()
         guard hasMedia else { return }
         if body.first?.isParagraph != true {
             body.insert(.paragraph(), at: 0)
@@ -465,5 +624,24 @@ final class NoteDraftStore {
         if body.last?.isParagraph != true || body.last!.id == leadingId {
             body.append(.paragraph())
         }
+    }
+}
+
+// MARK: - AttributedString helpers
+
+private extension AttributedString {
+    /// Drops leading and trailing whitespace+newline characters, preserving
+    /// per-run attributes on surviving characters.
+    func trimmingTrailingAndLeadingWhitespace() -> AttributedString {
+        var copy = self
+        while let first = copy.characters.first,
+              first.isWhitespace || first.isNewline {
+            copy.characters.removeFirst()
+        }
+        while let last = copy.characters.last,
+              last.isWhitespace || last.isNewline {
+            copy.characters.removeLast()
+        }
+        return copy
     }
 }

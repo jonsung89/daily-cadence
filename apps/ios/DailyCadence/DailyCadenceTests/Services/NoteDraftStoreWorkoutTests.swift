@@ -71,10 +71,11 @@ struct NoteDraftStoreWorkoutTests {
     @Test func entryNoteTrimsAndNilsWhenBlank() {
         let (store, entry) = makeStore()
         store.setEntryNote(entryId: entry.id, note: "  felt strong  ")
-        #expect(store.workoutEntries[0].note == "felt strong")
+        #expect(store.workoutEntries[0].note == "  felt strong  ", "Untouched while typing, or spaces can't be typed")
+        #expect(store.makeNote(defaultDate: .now)?.workoutEntries[0].note == "felt strong")
 
         store.setEntryNote(entryId: entry.id, note: "   ")
-        #expect(store.workoutEntries[0].note == nil)
+        #expect(store.makeNote(defaultDate: .now)?.workoutEntries[0].note == nil)
     }
 
     @Test func clearWipesEntries() {

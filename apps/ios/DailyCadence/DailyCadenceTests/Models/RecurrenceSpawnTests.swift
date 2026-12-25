@@ -143,8 +143,78 @@ struct RecurrenceSpawnTests {
 
     @Test func nextOccurrenceAdvancesOccurredAtPerRule() {
         let original = reminder(rule: RepeatRule(kind: .daily), occurredAt: now)
-        let next = original.nextOccurrence()!
+        let next = original.nextOccurrence(now: now)!
         let delta = next.occurredAt!.timeIntervalSince(now)
         #expect(delta == 86_400)
+    }
+
+    // MARK: - Late completion and month ends
+
+    private let cal = Calendar.current
+    private func date(_ y: Int, _ m: Int, _ d: Int) -> Date {
+        cal.date(from: DateComponents(year: y, month: m, day: d, hour: 9))!
+    }
+
+    @Test func finishingLateSkipsToTheNextFutureDate() {
+        // Due Monday, ticked off Thursday afternoon.
+        let note = reminder(rule: RepeatRule(kind: .daily), occurredAt: date(2026, 3, 2))
+        let next = note.nextOccurrence(now: date(2026, 3, 5).addingTimeInterval(6 * 3600))
+        #expect(next?.occurredAt == date(2026, 3, 6), "Tuesday's would already be past, and never fire")
+    }
+
+    @Test func aLongForgottenDailyReminderCatchesUp() {
+        let note = reminder(rule: RepeatRule(kind: .intervalDays, interval: 3), occurredAt: date(2020, 1, 1))
+        let next = note.nextOccurrence(now: date(2026, 3, 5))!.occurredAt!
+        #expect(next > date(2026, 3, 5) && next <= date(2026, 3, 8))
+        let days = cal.dateComponents([.day], from: date(2020, 1, 1), to: next).day!
+        #expect(days % 3 == 0, "Still on the original every-three-days rhythm")
+    }
+
+    @Test func monthEndRemindersReturnToTheThirtyFirst() {
+        var note = reminder(rule: RepeatRule(kind: .monthly), occurredAt: date(2026, 1, 31))
+        var days: [Int] = []
+        for _ in 0..<4 {
+            note = note.nextOccurrence(now: note.occurredAt!)!
+            days.append(cal.component(.day, from: note.occurredAt!))
+        }
+        #expect(days == [28, 31, 30, 31])
+    }
+
+    @Test func leapDayRemindersReturnToTheTwentyNinth() {
+        var note = reminder(rule: RepeatRule(kind: .yearly), occurredAt: date(2024, 2, 29))
+        var days: [Int] = []
+        for _ in 0..<4 {
+            note = note.nextOccurrence(now: note.occurredAt!)!
+            days.append(cal.component(.day, from: note.occurredAt!))
+        }
+        #expect(days == [28, 28, 28, 29])
+    }
+
+    @Test func movingAMonthEndReminderMovesTheSeries() {
+        var feb = reminder(rule: RepeatRule(kind: .monthly), occurredAt: date(2026, 1, 31))
+            .nextOccurrence(now: date(2026, 1, 31))!
+        feb.occurredAt = date(2026, 2, 15)
+        #expect(feb.nextOccurrence(now: date(2026, 2, 15))?.occurredAt == date(2026, 3, 15))
+    }
+
+    @Test func anchorDaySurvivesTheRoundTrip() throws {
+        let rule = RepeatRule(kind: .monthly).carriedForward(from: date(2026, 1, 31))
+        let json = try JSONEncoder().encode(rule)
+        #expect(try JSONDecoder().decode(RepeatRule.self, from: json) == rule)
+        #expect(rule.hasSameCadence(as: RepeatRule(kind: .monthly)))
+        #expect(RepeatRule(kind: .monthly).carriedForward(from: date(2026, 1, 15)) == RepeatRule(kind: .monthly))
+    }
+
+    @Test func theNextOccurrenceAlwaysHasTheSameId() {
+        let note = reminder(rule: RepeatRule(kind: .daily), occurredAt: now)
+        #expect(note.nextOccurrence()?.id == note.nextOccurrence()?.id)
+    }
+
+    @Test func loggedSetsAreNotCopiedForward() {
+        var note = reminder(rule: RepeatRule(kind: .weekly), occurredAt: now)
+        note.workoutEntries = [WorkoutEntry(exerciseId: UUID(), name: "Squat", sets: [WorkoutSet(reps: 5, weightKg: 100)])]
+        let next = note.nextOccurrence()!
+        #expect(next.workoutEntries.map(\.name) == ["Squat"])
+        #expect(next.workoutEntries[0].sets.isEmpty, "Planned, not performed")
     }
 }

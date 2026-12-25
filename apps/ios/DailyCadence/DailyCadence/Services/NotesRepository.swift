@@ -12,7 +12,7 @@ import Supabase
 ///   image backgrounds, swatch backgrounds (need Storage + backgrounds-library work),
 ///   AttributedString per-run styling (needs the Phase E.2 polish to introduce
 ///   `fontId` / `colorId` AttributedStringKeys for round-trip).
-/// - **Soft delete:** `delete(id:)` sets `deleted_at = now()`.
+/// - **Soft delete:** `updateStatus(noteId:_:)` sets or clears `deleted_at`.
 ///
 /// All methods accept the user's UUID rather than reading `AuthStore` directly so
 /// the repository stays a pure persistence layer (easier to test, no implicit
@@ -21,12 +21,14 @@ enum NotesRepositoryError: Error, LocalizedError {
     case authNotReady
     case unknownNoteTypeSlug(String)
     case unknownNoteTypeId(UUID)
+    case mediaMissing
 
     var errorDescription: String? {
         switch self {
         case .authNotReady:                 return "Auth not ready"
         case .unknownNoteTypeSlug(let s):   return "Unknown note type slug '\(s)'"
         case .unknownNoteTypeId(let id):    return "Unknown note type id \(id)"
+        case .mediaMissing:                 return "A photo or video in this note has no data to upload"
         }
     }
 }
@@ -43,7 +45,23 @@ final class NotesRepository {
     private var noteTypeSlugById: [UUID: String] = [:]
     private var typesLoaded = false
 
-    private init() {}
+    /// Injectable so tests can run the real request code against a stubbed
+    /// network. A closure, so creating the repository doesn't touch config.
+    private let makeClient: () -> SupabaseClient
+    private lazy var client = makeClient()
+
+    private let mediaStorage: any MediaStorage
+    private let backgroundStorage: any MediaStorage
+
+    init(
+        client: @escaping @autoclosure () -> SupabaseClient = AppSupabase.client,
+        mediaStorage: any MediaStorage = MediaStorageProvider.current,
+        backgroundStorage: any MediaStorage = MediaStorageProvider.backgrounds
+    ) {
+        makeClient = client
+        self.mediaStorage = mediaStorage
+        self.backgroundStorage = backgroundStorage
+    }
 
     // MARK: - Public CRUD
 
@@ -65,7 +83,7 @@ final class NotesRepository {
         let cal = Calendar.current
         let startOfDay = cal.startOfDay(for: day)
         let startOfNext = cal.date(byAdding: .day, value: 1, to: startOfDay) ?? day
-        let rows: [NoteRow] = try await AppSupabase.client
+        let rows: [NoteRow] = try await client
             .from("notes")
             .select()
             .eq("user_id", value: userId)
@@ -73,6 +91,10 @@ final class NotesRepository {
             .gte("occurred_at", value: startOfDay)
             .lt("occurred_at", value: startOfNext)
             .order("occurred_at", ascending: true)
+            // The SDK retries reads for about seven seconds before it reports
+            // a failure. Being offline should show right away; TimelineStore
+            // tries again when the network returns.
+            .retry(enabled: false)
             .execute()
             .value
         // Phase F.1.2.bgpersist — `decode` is async because notes with
@@ -89,6 +111,81 @@ final class NotesRepository {
         return notes
     }
 
+    /// Every note, newest first, for Library. Background photos aren't
+    /// downloaded (that's one request per note), so those notes come with
+    /// `.background` in `unreadColumns`.
+    func fetchAll(userId: UUID) async throws -> [MockNote] {
+        try await ensureNoteTypesLoaded()
+        async let colors = fetchColorBackgrounds()
+        let rows: [NoteRow] = try await fetchAllPages { from, to in
+            client
+                .from("notes")
+                .select()
+                .eq("user_id", value: userId)
+                .is("deleted_at", value: nil)
+                .order("occurred_at", ascending: false)
+                .order("id")
+                .range(from: from, to: to)
+        }
+        let backgrounds = try await colors
+        var notes: [MockNote] = []
+        notes.reserveCapacity(rows.count)
+        for row in rows {
+            if let note = await decode(row, backgrounds: backgrounds) { notes.append(note) }
+        }
+        return notes
+    }
+
+    struct DeletedNote: Identifiable {
+        let note: MockNote
+        let deletedAt: Date
+        var id: UUID { note.id }
+    }
+
+    /// The last notes the user deleted, most recent first.
+    func fetchDeleted(userId: UUID, limit: Int = 200) async throws -> [DeletedNote] {
+        try await ensureNoteTypesLoaded()
+        async let colors = fetchColorBackgrounds()
+        let rows: [NoteRow] = try await client
+            .from("notes")
+            .select()
+            .eq("user_id", value: userId)
+            .not("deleted_at", operator: .is, value: "null")
+            .order("deleted_at", ascending: false)
+            .limit(limit)
+            .execute()
+            .value
+        let backgrounds = try await colors
+        var notes: [DeletedNote] = []
+        for row in rows {
+            guard let deletedAt = row.deleted_at, let note = await decode(row, backgrounds: backgrounds) else { continue }
+            notes.append(DeletedNote(note: note, deletedAt: deletedAt))
+        }
+        return notes
+    }
+
+    /// One note with everything, including its background photo.
+    func fetchNote(id: UUID) async throws -> MockNote? {
+        try await ensureNoteTypesLoaded()
+        let rows: [NoteRow] = try await client
+            .from("notes")
+            .select()
+            .eq("id", value: id)
+            .is("deleted_at", value: nil)
+            .retry(enabled: false)
+            .execute()
+            .value
+        guard let row = rows.first else { return nil }
+        return await decode(row)
+    }
+
+    private func fetchColorBackgrounds() async throws -> [UUID: MockNote.Background] {
+        let rows: [BackgroundRow] = try await fetchAllPages { from, to in
+            client.from("backgrounds").select().eq("kind", value: "color").order("id").range(from: from, to: to)
+        }
+        return rows.reduce(into: [:]) { $0[$1.id] = $1.swatch_id.map { .color(swatchId: $0) } }
+    }
+
     /// Phase F.1.2.weekstrip — returns the set of local-calendar days
     /// within the week containing `day` that have at least one
     /// non-deleted note for `userId`. Powers the Today screen's week
@@ -102,13 +199,14 @@ final class NotesRepository {
     func fetchDaysWithNotes(userId: UUID, weekContaining day: Date) async throws -> Set<Date> {
         let cal = Calendar.current
         guard let interval = cal.dateInterval(of: .weekOfYear, for: day) else { return [] }
-        let rows: [OccurredAtRow] = try await AppSupabase.client
+        let rows: [OccurredAtRow] = try await client
             .from("notes")
             .select("occurred_at")
             .eq("user_id", value: userId)
             .is("deleted_at", value: nil)
             .gte("occurred_at", value: interval.start)
             .lt("occurred_at", value: interval.end)
+            .retry(enabled: false)  // the app retries when it is back online
             .execute()
             .value
         return Set(rows.compactMap { row in
@@ -118,18 +216,20 @@ final class NotesRepository {
 
     /// Dashboard streak — distinct local-calendar days with at least one
     /// non-deleted dated note since `since`. Narrow projection
-    /// (`occurred_at` only); dedup happens client-side. A year of daily
-    /// logging is ≤ ~5k rows of one timestamp column per fetch; if that
-    /// ever matters, swap to a `count(distinct date_trunc(...))` RPC.
+    /// (`occurred_at` only); dedup happens client-side. Paged, because
+    /// Supabase returns at most 1,000 rows per request and a busy year has
+    /// more: an unpaged fetch would silently miss days and break the streak.
     func fetchActiveDays(userId: UUID, since: Date) async throws -> Set<Date> {
-        let rows: [OccurredAtRow] = try await AppSupabase.client
-            .from("notes")
-            .select("occurred_at")
-            .eq("user_id", value: userId)
-            .is("deleted_at", value: nil)
-            .gte("occurred_at", value: since)
-            .execute()
-            .value
+        let rows: [OccurredAtRow] = try await fetchAllPages { from, to in
+            client
+                .from("notes")
+                .select("occurred_at")
+                .eq("user_id", value: userId)
+                .is("deleted_at", value: nil)
+                .gte("occurred_at", value: since)
+                .order("occurred_at", ascending: false)
+                .range(from: from, to: to)
+        }
         let cal = Calendar.current
         return Set(rows.compactMap { row in
             row.occurred_at.map { cal.startOfDay(for: $0) }
@@ -151,7 +251,7 @@ final class NotesRepository {
         let cal = Calendar.current
         let start = MonthGridModel.monthStart(containing: month, calendar: cal)
         guard let end = cal.date(byAdding: .month, value: 1, to: start) else { return [:] }
-        let rows: [SummaryRow] = try await AppSupabase.client
+        let rows: [SummaryRow] = try await client
             .from("notes")
             .select("occurred_at, type_id")
             .eq("user_id", value: userId)
@@ -176,138 +276,128 @@ final class NotesRepository {
     /// for this user, INCLUDING soft-deleted rows: a removed import is
     /// a tombstone ("the user said no"), not an invitation to re-import.
     func fetchImportedHealthUUIDs(userId: UUID) async throws -> Set<String> {
-        struct Row: Decodable {
-            struct SD: Decodable { let hk_uuid: String? }
-            let structured_data: SD?
+        struct Row: Decodable { let hk_uuid: String? }
+        // Matched on the uuid rather than on `kind`, because an import the
+        // user added exercises to is stored as a workout.
+        let rows: [Row] = try await fetchAllPages { from, to in
+            client
+                .from("notes")
+                .select("hk_uuid:structured_data->>hk_uuid")
+                .eq("user_id", value: userId)
+                .not("structured_data->>hk_uuid", operator: .is, value: "null")
+                .order("created_at")
+                .order("id")
+                .range(from: from, to: to)
         }
-        let rows: [Row] = try await AppSupabase.client
-            .from("notes")
-            .select("structured_data")
-            .eq("user_id", value: userId)
-            .eq("structured_data->>kind", value: "health_import")
-            .execute()
-            .value
-        return Set(rows.compactMap { $0.structured_data?.hk_uuid })
+        return Set(rows.compactMap(\.hk_uuid))
     }
 
-    /// Persists a new note. Returns the server-assigned `id` so the caller
-    /// can replace the optimistic client UUID with the canonical one.
-    /// **Phase F.1.1**: media bytes (standalone media notes + inline media
-    /// blocks in text bodies) are uploaded to Supabase Storage during
-    /// encoding; the inserted row's `body` contains `MediaRef`s, not bytes.
-    @discardableResult
-    func insert(_ note: MockNote, userId: UUID) async throws -> UUID? {
-        try await ensureNoteTypesLoaded()
-        guard let typeId = noteTypeIdBySlug[note.type.rawValue] else {
-            throw NotesRepositoryError.unknownNoteTypeSlug(note.type.rawValue)
+    /// Every row of a query, a page at a time. Supabase caps a single
+    /// response at 1,000 rows and says nothing when it cuts one short.
+    /// `query` must have a stable order.
+    private func fetchAllPages<Row: Decodable>(
+        pageSize: Int = 1000,
+        _ query: (_ from: Int, _ to: Int) -> PostgrestTransformBuilder
+    ) async throws -> [Row] {
+        var all: [Row] = []
+        while true {
+            let page: [Row] = try await query(all.count, all.count + pageSize - 1).execute().value
+            all += page
+            if page.count < pageSize { return all }
         }
-        let payload = try await encodeForInsert(note, userId: userId, typeId: typeId)
-        let row: NoteRow = try await AppSupabase.client
-            .from("notes")
-            .insert(payload)
-            .select()
-            .single()
-            .execute()
-            .value
-        log.info("Inserted note: id=\(row.id) type=\(note.type.rawValue)")
-        return row.id
     }
 
-    /// Updates an existing note's mutable fields. The `id` and `user_id`
-    /// stay fixed (RLS scopes the update to rows the user owns). Re-uploads
-    /// any media bytes whose `MediaPayload.ref` is nil (newly-attached
-    /// media); leaves already-uploaded refs untouched.
-    func update(_ note: MockNote, userId: UUID) async throws {
-        try await ensureNoteTypesLoaded()
-        guard let typeId = noteTypeIdBySlug[note.type.rawValue] else {
-            throw NotesRepositoryError.unknownNoteTypeSlug(note.type.rawValue)
+    // MARK: - Writes
+
+    /// Uploads whatever `note` carries that isn't in Storage yet (photos,
+    /// videos, a new background image) and returns the note pointing at the
+    /// uploads. Kept apart from the row write so a retry after a dropped
+    /// connection doesn't send a video a second time.
+    func uploadAttachments(of note: MockNote, userId: UUID) async throws -> MockNote {
+        var prepared = note
+        switch note.content {
+        case .media(let payload):
+            prepared.content = .media(try await uploadIfNeeded(payload, userId: userId))
+        case .text(let title, var blocks):
+            for i in blocks.indices {
+                guard case .media(let payload, let size) = blocks[i].kind else { continue }
+                blocks[i].kind = .media(try await uploadIfNeeded(payload, userId: userId), size: size)
+            }
+            prepared.content = .text(title: title, body: blocks)
+        case .stat, .list, .quote:
+            break
         }
-        let payload = try await encodeForInsert(note, userId: userId, typeId: typeId)
-        try await AppSupabase.client
+        if case .image(let image) = note.background, image.savedRowId == nil {
+            let rowId = try await saveBackgroundImage(image, userId: userId)
+            prepared.background = .image(MockNote.ImageBackground(
+                imageData: image.imageData, opacity: image.opacity, cacheKey: rowId.uuidString
+            ))
+        }
+        return prepared
+    }
+
+    /// Creates the note's row. If it's already there (an earlier attempt got
+    /// through but its reply didn't), brings it up to date instead, or leaves
+    /// it alone when `onlyIfMissing` is set.
+    func insert(_ note: MockNote, userId: UUID, onlyIfMissing: Bool = false) async throws {
+        let payload = try await encode(note, userId: userId)
+        do {
+            try await client.from("notes").insert(payload).execute()
+            log.info("Inserted note: id=\(note.id) type=\(note.type.rawValue)")
+        } catch let error as PostgrestError where error.code == Self.duplicateKeyCode {
+            log.info("Note \(note.id) already exists (onlyIfMissing=\(onlyIfMissing))")
+            guard !onlyIfMissing else { return }
+            try await client.from("notes").update(payload).eq("id", value: note.id).execute()
+        }
+    }
+
+    /// Writes an existing note's content. Returns `false` when no such row
+    /// exists: a filter that matches nothing isn't an error to PostgREST, so
+    /// without checking, an edit to a missing note would look saved.
+    func update(_ note: MockNote, userId: UUID) async throws -> Bool {
+        struct IdRow: Decodable { let id: UUID }
+        let payload = try await encode(note, userId: userId)
+        let rows: [IdRow] = try await client
             .from("notes")
             .update(payload)
             .eq("id", value: note.id)
+            .select("id")
             .execute()
-        log.info("Updated note: id=\(note.id) type=\(note.type.rawValue)")
+            .value
+        log.info("Updated note: id=\(note.id) type=\(note.type.rawValue) rows=\(rows.count)")
+        return !rows.isEmpty
     }
 
-    /// Soft-delete: sets `deleted_at = now()`. The 30-day hard-delete sweep
-    /// is server-side (a future `pg_cron` job).
-    func delete(id: UUID) async throws {
-        struct DeletePatch: Encodable { let deleted_at: Date }
-        try await AppSupabase.client
-            .from("notes")
-            .update(DeletePatch(deleted_at: .now))
-            .eq("id", value: id)
-            .execute()
-        log.info("Soft-deleted note id=\(id)")
+    /// Writes only the timestamp columns in `change`: done, cancelled,
+    /// pinned, deleted. Kept out of `update` so saving an edit never
+    /// disturbs them.
+    func updateStatus(noteId: UUID, _ change: NoteStatusChange) async throws {
+        // A dictionary with optional values encodes `nil` as an explicit
+        // null, which is what empties a column. A struct with optional
+        // properties would leave those keys out and change nothing.
+        var patch: [String: Date?] = [:]
+        if let value = change.completedAt { patch["completed_at"] = .some(value.date) }
+        if let value = change.cancelledAt { patch["cancelled_at"] = .some(value.date) }
+        if let value = change.pinnedAt { patch["pinned_at"] = .some(value.date) }
+        if let value = change.deletedAt { patch["deleted_at"] = .some(value.date) }
+        guard !patch.isEmpty else { return }
+        try await client.from("notes").update(patch).eq("id", value: noteId).execute()
+        log.info("Updated status: id=\(noteId) fields=\(patch.keys.sorted().joined(separator: ","))")
     }
 
-    /// Marks a reminder note as completed by PATCHing only
-    /// `completed_at`. Also clears `cancelled_at` so the two
-    /// resolution states stay mutually exclusive (user can't be both
-    /// done and cancelled).
-    ///
-    /// Dedicated PATCH (vs. routing through `update()`) because the
-    /// general edit flow doesn't carry resolution state in
-    /// `NoteRowInsert` — including it there would cause every editor
-    /// save to clear completed_at unintentionally.
-    func markCompleted(noteId: UUID) async throws {
-        struct CompletedPatch: Encodable {
-            let completed_at: Date
-            let cancelled_at: Date?
-        }
-        try await AppSupabase.client
-            .from("notes")
-            .update(CompletedPatch(completed_at: .now, cancelled_at: nil))
-            .eq("id", value: noteId)
-            .execute()
-        log.info("Marked completed: id=\(noteId)")
-    }
+    /// Postgres `unique_violation`.
+    private static let duplicateKeyCode = "23505"
 
-    /// Marks a reminder note as cancelled. Mirrors `markCompleted`'s
-    /// mutex behavior — clears `completed_at` so the two resolution
-    /// states can't coexist.
-    func markCancelled(noteId: UUID) async throws {
-        struct CancelledPatch: Encodable {
-            let cancelled_at: Date
-            let completed_at: Date?
-        }
-        try await AppSupabase.client
-            .from("notes")
-            .update(CancelledPatch(cancelled_at: .now, completed_at: nil))
-            .eq("id", value: noteId)
-            .execute()
-        log.info("Marked cancelled: id=\(noteId)")
-    }
-
-    /// Clears both resolution timestamps — used when the user
-    /// "un-marks" a completed or cancelled reminder via long-press
-    /// → Restore. Goes from a resolved state back to scheduled /
-    /// overdue depending on `occurred_at`.
-    func clearReminderResolution(noteId: UUID) async throws {
-        struct UnsetPatch: Encodable {
-            let completed_at: Date?
-            let cancelled_at: Date?
-        }
-        try await AppSupabase.client
-            .from("notes")
-            .update(UnsetPatch(completed_at: nil, cancelled_at: nil))
-            .eq("id", value: noteId)
-            .execute()
-        log.info("Cleared resolution: id=\(noteId)")
-    }
+    // MARK: - Reminders
 
     /// Reminder candidates for `LocalReminderScheduler.refreshAll()` —
     /// upcoming, non-deleted/completed/cancelled notes for `userId`. The
     /// partial index `notes_notification_due_idx` (added in the reminders
     /// migration) covers this query when its WHERE-clause matches.
     ///
-    /// `notification_offsets` non-empty is filtered client-side rather
-    /// than server-side, sidestepping a dependency on the
-    /// `not.is.null` PostgREST filter shape; the row limit caps the
-    /// over-fetch waste at a few KB. The scheduler's ~32-pending cap
-    /// further trims fires by date in `computeRequests`.
+    /// Notes without offsets are filtered out by the server, before `limit`
+    /// applies. Otherwise a run of plain future notes could fill the page and
+    /// push real reminders off the end of it.
     func fetchUpcomingReminders(userId: UUID, limit: Int = 64) async throws -> [ReminderCandidate] {
         struct ReminderRow: Decodable {
             let id: UUID
@@ -315,7 +405,7 @@ final class NotesRepository {
             let occurred_at: Date
             let notification_offsets: [Int]?
         }
-        let rows: [ReminderRow] = try await AppSupabase.client
+        let rows: [ReminderRow] = try await client
             .from("notes")
             .select("id, title, occurred_at, notification_offsets")
             .eq("user_id", value: userId)
@@ -323,6 +413,7 @@ final class NotesRepository {
             .is("deleted_at", value: nil)
             .is("completed_at", value: nil)
             .is("cancelled_at", value: nil)
+            .not("notification_offsets", operator: .is, value: "null")
             .order("occurred_at", ascending: true)
             .limit(limit)
             .execute()
@@ -342,10 +433,11 @@ final class NotesRepository {
 
     private func ensureNoteTypesLoaded() async throws {
         if typesLoaded { return }
-        let rows: [NoteTypeRow] = try await AppSupabase.client
+        let rows: [NoteTypeRow] = try await client
             .from("note_types")
             .select("id, slug")
             .is("created_by_user_id", value: nil)
+            .retry(enabled: false)
             .execute()
             .value
         for row in rows {
@@ -358,7 +450,11 @@ final class NotesRepository {
 
     // MARK: - Encode (client → server)
 
-    private func encodeForInsert(_ note: MockNote, userId: UUID, typeId: UUID) async throws -> NoteRowInsert {
+    private func encode(_ note: MockNote, userId: UUID) async throws -> NoteRowWrite {
+        try await ensureNoteTypesLoaded()
+        guard let typeId = noteTypeIdBySlug[note.type.rawValue] else {
+            throw NotesRepositoryError.unknownNoteTypeSlug(note.type.rawValue)
+        }
         let title: String?
         var body: [BodyBlockDTO] = []
         let structuredData: StructuredDataDTO?
@@ -371,15 +467,15 @@ final class NotesRepository {
                     body.append(dto)
                 }
             }
-            // Workout log rides structured_data alongside the text body
-            // (`{"kind": "workout", "entries": [...]}`). Empty log → null
-            // so the `workout_sets` view + partial index skip the row.
-            // Health imports carry their provenance envelope instead
-            // (imports never have a set log in v1).
-            if !note.workoutEntries.isEmpty {
+            // The workout log rides structured_data alongside the text
+            // body. A Health import keeps its session uuid even after the
+            // user logs exercises on it; losing it would import the same
+            // session again.
+            if !note.workoutEntries.isEmpty || note.workoutDurationSeconds != nil {
                 structuredData = .workout(
                     entries: note.workoutEntries,
-                    durationSeconds: note.workoutDurationSeconds
+                    durationSeconds: note.workoutDurationSeconds,
+                    healthUUID: note.healthImportUUID
                 )
             } else if let hkUUID = note.healthImportUUID {
                 structuredData = .healthImport(uuid: hkUUID)
@@ -414,7 +510,7 @@ final class NotesRepository {
         // a half-written background.
         let backgroundId = try await encodeBackground(note.background, userId: userId)
 
-        return NoteRowInsert(
+        return NoteRowWrite(
             id: note.id,
             user_id: userId,
             type_id: typeId,
@@ -424,28 +520,18 @@ final class NotesRepository {
             occurred_at: note.occurredAt,
             title_style: note.titleStyle.flatMap(TitleStyleDTO.init(from:)),
             background_id: backgroundId,
-            position: nil,
             // Empty array → null so the partial reminder index drops the
             // row (a non-reminder note shouldn't be in the firing query).
             notification_offsets: note.notificationOffsets.isEmpty ? nil : note.notificationOffsets,
             repeat_rule: note.repeatRule,
             tags: note.tags,
-            recurred_from_id: note.recurredFromId
+            recurred_from_id: note.recurredFromId,
+            unreadColumns: note.unreadColumns
         )
     }
 
-    /// Phase F.1.2.bgpersist — uploads image-background bytes to Storage
-    /// and inserts a `backgrounds` row, returning the new row's id (which
-    /// becomes `notes.background_id`). Returns nil for `nil` and `.color`
-    /// backgrounds (the latter is deferred to a separate F+ TODO that
-    /// resolves swatches against the seeded `backgrounds` library rows).
-    ///
-    /// **Known inefficiency for this round.** Each save re-uploads the
-    /// background bytes — `MockNote.ImageBackground` doesn't carry a ref,
-    /// so encode can't tell "same bytes as last save" from "user picked
-    /// a new image." Old `backgrounds` rows + Storage objects become
-    /// orphans on every edit. Cleanup via a `pg_cron` GC job + a future
-    /// `ref` field on `ImageBackground` are deferred to Phase F+.
+    /// The `backgrounds` row id to link from the note, or `nil` for none.
+    /// Image backgrounds were given a row by `uploadAttachments`.
     private func encodeBackground(_ background: MockNote.Background?, userId: UUID) async throws -> UUID? {
         guard let background else { return nil }
         switch background {
@@ -470,7 +556,7 @@ final class NotesRepository {
                 image_url: nil,
                 opacity: 1.0
             )
-            let inserted: BackgroundRow = try await AppSupabase.client
+            let inserted: BackgroundRow = try await client
                 .from("backgrounds")
                 .insert(row, returning: .representation)
                 .select()
@@ -480,32 +566,38 @@ final class NotesRepository {
             log.info("Inserted swatch backgrounds row id=\(inserted.id) swatch=\(swatchId)")
             return inserted.id
         case .image(let img):
-            let storage = MediaStorageProvider.backgrounds
-            let ref = try await storage.upload(
-                img.imageData,
-                contentType: "image/jpeg",
-                userId: userId,
-                filename: "\(UUID().uuidString.lowercased()).jpg"
-            )
-            let row = BackgroundRowInsert(
-                user_id: userId,
-                label: nil,
-                kind: "image",
-                swatch_id: nil,
-                color_hex: nil,
-                image_url: ref.path,
-                opacity: img.opacity
-            )
-            let inserted: BackgroundRow = try await AppSupabase.client
-                .from("backgrounds")
-                .insert(row, returning: .representation)
-                .select()
-                .single()
-                .execute()
-                .value
-            log.info("Inserted backgrounds row id=\(inserted.id) image_url=\(ref.path)")
-            return inserted.id
+            if let saved = img.savedRowId { return saved }
+            return try await saveBackgroundImage(img, userId: userId)
         }
+    }
+
+    /// Uploads a background photo to the `note-backgrounds` bucket and records
+    /// it in `backgrounds`. Returns the new row's id.
+    private func saveBackgroundImage(_ img: MockNote.ImageBackground, userId: UUID) async throws -> UUID {
+        let ref = try await backgroundStorage.upload(
+            img.imageData,
+            contentType: "image/jpeg",
+            userId: userId,
+            filename: "\(UUID().uuidString.lowercased()).jpg"
+        )
+        let row = BackgroundRowInsert(
+            user_id: userId,
+            label: nil,
+            kind: "image",
+            swatch_id: nil,
+            color_hex: nil,
+            image_url: ref.path,
+            opacity: img.opacity
+        )
+        let inserted: BackgroundRow = try await client
+            .from("backgrounds")
+            .insert(row, returning: .representation)
+            .select()
+            .single()
+            .execute()
+            .value
+        log.info("Inserted backgrounds row id=\(inserted.id) image_url=\(ref.path)")
+        return inserted.id
     }
 
     /// Phase F.1.2.bgpersist + F.1.2.swatchpersist — fetches a
@@ -519,11 +611,11 @@ final class NotesRepository {
     ///
     /// Errors are caught and logged rather than thrown — a missing /
     /// network-failed background shouldn't take down the whole note.
-    /// The note loads with no background; the user can re-pick to
-    /// recover.
+    /// The note loads without its background, and `decode` marks the column
+    /// unread so saving the note doesn't remove it.
     private func fetchBackground(id: UUID) async -> MockNote.Background? {
         do {
-            let row: BackgroundRow = try await AppSupabase.client
+            let row: BackgroundRow = try await client
                 .from("backgrounds")
                 .select()
                 .eq("id", value: id)
@@ -534,7 +626,7 @@ final class NotesRepository {
             case "image":
                 guard let path = row.image_url else { return nil }
                 let ref = MediaRef(provider: SupabaseStorageImpl.id, path: path)
-                let storage = MediaStorageProvider.backgrounds
+                let storage = backgroundStorage
                 let signed = try await storage.signedURL(for: ref, ttlSeconds: 3000)
                 let (data, _) = try await URLSession.shared.data(from: signed)
                 // Phase F.1.2.bgcache — pass the row id as the
@@ -567,7 +659,7 @@ final class NotesRepository {
     /// with whichever wins, no harm).
     private func fetchBackgroundIdForSwatch(_ swatchId: String, userId: UUID) async throws -> UUID? {
         struct IdRow: Decodable { let id: UUID }
-        let rows: [IdRow] = try await AppSupabase.client
+        let rows: [IdRow] = try await client
             .from("backgrounds")
             .select("id")
             .eq("user_id", value: userId)
@@ -592,80 +684,76 @@ final class NotesRepository {
         }
     }
 
-    /// Phase F.1.1 — uploads media bytes to Storage (when not already
-    /// uploaded) and returns the body block DTO with refs filled in.
-    /// Skips uploads when the payload's ref is already set (e.g., editing
-    /// a previously-uploaded note re-saves the same media block).
-    /// Phase F.1.1b — also uploads image thumbnails (`thumbnailData`)
-    /// alongside the full asset; the ext + content-type derive from kind.
+    /// The block that references already-uploaded media. Uploads first if
+    /// something hasn't been yet.
     private func encodeMediaBlock(
         _ payload: MediaPayload,
         userId: UUID,
         size: MediaBlockSize?
     ) async throws -> BodyBlockDTO {
-        let storage = MediaStorageProvider.current
-
-        // Asset extensions / content types per kind. Images are HEIC after
-        // F.1.1b; videos are MP4 (HEVC). Falls back to JPEG/MOV labels
-        // only for legacy/edge bytes — encoding always produces HEIC/HEVC.
-        let assetExt: String = (payload.kind == .video) ? "mp4" : "heic"
-        let assetContentType: String = (payload.kind == .video) ? "video/mp4" : "image/heic"
-
-        // Upload the full asset if we have inline bytes and no existing ref.
-        let assetRef: MediaRef
-        if let existing = payload.ref {
-            assetRef = existing
-        } else if let data = payload.data {
-            assetRef = try await storage.upload(
-                data,
-                contentType: assetContentType,
-                userId: userId,
-                filename: "\(UUID().uuidString.lowercased()).\(assetExt)"
-            )
-        } else {
-            throw NotesRepositoryError.unknownNoteTypeSlug("media payload without bytes or ref")
-        }
-
-        // Upload poster (videos only) when we have inline bytes.
-        let posterRef: MediaRef?
-        if let existing = payload.posterRef {
-            posterRef = existing
-        } else if payload.kind == .video, let posterBytes = payload.posterData {
-            posterRef = try await storage.upload(
-                posterBytes,
-                contentType: "image/jpeg",
-                userId: userId,
-                filename: "\(UUID().uuidString.lowercased())-poster.jpg"
-            )
-        } else {
-            posterRef = nil
-        }
-
-        // Upload thumbnail (images only) — Phase F.1.1b dual-size.
-        let thumbnailRef: MediaRef?
-        if let existing = payload.thumbnailRef {
-            thumbnailRef = existing
-        } else if payload.kind == .image, let thumbBytes = payload.thumbnailData {
-            thumbnailRef = try await storage.upload(
-                thumbBytes,
-                contentType: "image/heic",
-                userId: userId,
-                filename: "\(UUID().uuidString.lowercased())-thumb.heic"
-            )
-        } else {
-            thumbnailRef = nil
-        }
-
+        let uploaded = try await uploadIfNeeded(payload, userId: userId)
         return .media(MediaBlockDTO(
-            mediaKind: payload.kind,
-            aspect: Double(payload.aspectRatio),
+            mediaKind: uploaded.kind,
+            aspect: Double(uploaded.aspectRatio),
+            caption: uploaded.caption,
+            capturedAt: uploaded.capturedAt,
+            size: size?.rawValue,
+            ref: uploaded.ref,
+            posterRef: uploaded.posterRef,
+            thumbnailRef: uploaded.thumbnailRef
+        ))
+    }
+
+    /// Sends the full asset plus its small companion (a video's poster, an
+    /// image's thumbnail) to Storage, skipping whatever already has a ref.
+    /// Images are HEIC and videos MP4 (HEVC); `MediaImporter` sees to that.
+    private func uploadIfNeeded(_ payload: MediaPayload, userId: UUID) async throws -> MediaPayload {
+        let storage = mediaStorage
+        let isVideo = payload.kind == .video
+
+        func upload(_ data: Data?, suffix: String = "") async throws -> MediaRef? {
+            guard let data else { return nil }
+            // Photos are HEIC unless encoding failed, which leaves a JPEG.
+            // Name them by what they are, not by what was intended.
+            let isJPEG = data.starts(with: [0xFF, 0xD8, 0xFF])
+            let isVideoFile = isVideo && suffix.isEmpty
+            let (ext, contentType) = isVideoFile ? ("mp4", "video/mp4")
+                : isJPEG || isVideo ? ("jpg", "image/jpeg") : ("heic", "image/heic")
+            return try await storage.upload(
+                data,
+                contentType: contentType,
+                userId: userId,
+                filename: "\(UUID().uuidString.lowercased())\(suffix).\(ext)"
+            )
+        }
+
+        var ref = payload.ref
+        if ref == nil {
+            ref = try await upload(payload.data)
+        }
+        guard let ref else { throw NotesRepositoryError.mediaMissing }
+
+        var posterRef = payload.posterRef
+        if posterRef == nil, isVideo {
+            posterRef = try await upload(payload.posterData, suffix: "-poster")
+        }
+        var thumbnailRef = payload.thumbnailRef
+        if thumbnailRef == nil, !isVideo {
+            thumbnailRef = try await upload(payload.thumbnailData, suffix: "-thumb")
+        }
+
+        return MediaPayload(
+            kind: payload.kind,
+            data: payload.data,
+            posterData: payload.posterData,
+            thumbnailData: payload.thumbnailData,
+            aspectRatio: payload.aspectRatio,
             caption: payload.caption,
             capturedAt: payload.capturedAt,
-            size: size?.rawValue,
-            ref: assetRef,
+            ref: ref,
             posterRef: posterRef,
             thumbnailRef: thumbnailRef
-        ))
+        )
     }
 
     // MARK: - Decode (server → client)
@@ -677,7 +765,9 @@ final class NotesRepository {
     /// callers fully populated. The bg fetch is wrapped in a graceful
     /// catch (logs + returns nil), so a failed background still returns
     /// the note with no background — never blocks loading the rest.
-    private func decode(_ row: NoteRow) async -> MockNote? {
+    /// - Parameter backgrounds: Already fetched ones to choose from. Without
+    ///   it the note's own background is fetched, photo included.
+    private func decode(_ row: NoteRow, backgrounds: [UUID: MockNote.Background]? = nil) async -> MockNote? {
         guard let slug = noteTypeSlugById[row.type_id],
               let type = NoteType(rawValue: slug)
         else {
@@ -692,9 +782,10 @@ final class NotesRepository {
         var workoutEntries: [WorkoutEntry] = []
         var workoutDuration: Int? = nil
         var healthImportUUID: String? = nil
-        if case .workout(let entries, let durationSeconds)? = row.structured_data {
+        if case .workout(let entries, let durationSeconds, let hkUUID)? = row.structured_data {
             workoutEntries = entries
             workoutDuration = durationSeconds
+            healthImportUUID = hkUUID
         }
         if case .healthImport(let uuid)? = row.structured_data {
             healthImportUUID = uuid
@@ -725,13 +816,16 @@ final class NotesRepository {
             // Default: text variant, body blocks → paragraph + inline
             // media TextBlocks. Inline media is reconstructed with refs
             // populated and inline bytes nil (lazy fetch via MediaResolver).
-            let blocks: [TextBlock] = row.body.compactMap { dto -> TextBlock? in
+            // Block ids are derived from the row, not random, so the same
+            // note fetched twice compares equal and doesn't redraw.
+            let blocks: [TextBlock] = row.body.enumerated().map { index, dto in
+                let id = Self.blockId(noteId: row.id, index: index)
                 switch dto {
                 case .paragraph(let text):
-                    return .paragraph(AttributedString(text))
+                    return TextBlock(id: id, kind: .paragraph(AttributedString(text)))
                 case .media(let m):
                     let size = m.size.flatMap(MediaBlockSize.init(rawValue:)) ?? .medium
-                    return TextBlock(kind: .media(m.toPayload(), size: size))
+                    return TextBlock(id: id, kind: .media(m.toPayload(), size: size))
                 }
             }
             content = .text(title: row.title ?? "", body: blocks)
@@ -739,10 +833,16 @@ final class NotesRepository {
 
         let background: MockNote.Background? = await {
             guard let bgId = row.background_id else { return nil }
+            if let backgrounds { return backgrounds[bgId] }
             return await fetchBackground(id: bgId)
         }()
 
-        return MockNote(
+        var unread: Set<MockNote.UnreadColumn> = []
+        if row.background_id != nil, background == nil { unread.insert(.background) }
+        if row.structured_data == .unknown { unread.insert(.structuredData) }
+        if let rule = row.repeat_rule, rule.value == nil { unread.insert(.repeatRule) }
+
+        var note = MockNote(
             id: row.id,
             occurredAt: row.occurred_at,
             type: type,
@@ -750,7 +850,7 @@ final class NotesRepository {
             background: background,
             titleStyle: row.title_style?.toTextStyle(),
             notificationOffsets: row.notification_offsets ?? [],
-            repeatRule: row.repeat_rule,
+            repeatRule: row.repeat_rule?.value,
             tags: row.tags ?? [],
             completedAt: row.completed_at,
             cancelledAt: row.cancelled_at,
@@ -759,6 +859,18 @@ final class NotesRepository {
             workoutDurationSeconds: workoutDuration,
             healthImportUUID: healthImportUUID
         )
+        note.pinnedAt = row.pinned_at
+        note.unreadColumns = unread
+        return note
+    }
+}
+
+private extension NotesRepository {
+    static func blockId(noteId: UUID, index: Int) -> UUID {
+        var bytes = noteId.uuid
+        bytes.14 ^= UInt8(truncatingIfNeeded: (index + 1) >> 8)
+        bytes.15 ^= UInt8(truncatingIfNeeded: index + 1)
+        return UUID(uuid: bytes)
     }
 }
 
@@ -794,12 +906,19 @@ private struct NoteRow: Decodable {
     let cancelled_at: Date?
     let deleted_at: Date?
     let notification_offsets: [Int]?
-    let repeat_rule: RepeatRule?
+    let repeat_rule: Lenient<RepeatRule>?
     let tags: [String]?
     let recurred_from_id: UUID?
     let position: Double?
     let created_at: Date
     let updated_at: Date
+}
+
+/// Decodes to `nil` instead of throwing when the value has a shape this build
+/// doesn't know. One such row would otherwise fail the whole day's fetch.
+private struct Lenient<Value: Decodable>: Decodable {
+    let value: Value?
+    init(from decoder: Decoder) throws { value = try? Value(from: decoder) }
 }
 
 /// Phase F.1.2.bgpersist — mirror of the `backgrounds` table. Fetched
@@ -831,14 +950,18 @@ private struct BackgroundRowInsert: Encodable {
     let opacity: Double
 }
 
-/// Insert payload — `id` is **client-supplied** (matches `MockNote.id`)
-/// so the optimistic UI never has to "swap" a server-assigned UUID.
-/// Same UUID throughout the lifecycle eliminates a class of races
-/// between background uploads and concurrent user actions (delete /
-/// edit while an upload is in flight).
+/// A note's content columns, for both insert and update. `id` is
+/// **client-supplied** (matches `MockNote.id`), so the optimistic UI never
+/// has to swap in a server-assigned one.
 ///
-/// `created_at` / `updated_at` stay server-generated.
-private struct NoteRowInsert: Encodable {
+/// Emptied fields are written as explicit nulls. Swift's generated encoder
+/// leaves `nil` out of the JSON altogether, and to PostgREST a missing key
+/// means "don't change this column", so turning off a reminder or removing a
+/// background would never reach the server.
+///
+/// Not written here: `created_at` / `updated_at` (server-generated),
+/// `position`, and the status columns (see `updateStatus`).
+private struct NoteRowWrite: Encodable {
     let id: UUID
     let user_id: UUID
     let type_id: UUID
@@ -848,18 +971,40 @@ private struct NoteRowInsert: Encodable {
     let occurred_at: Date?
     let title_style: TitleStyleDTO?
     let background_id: UUID?
-    let position: Double?
     let notification_offsets: [Int]?
     let repeat_rule: RepeatRule?
-    /// Always emitted (never nil). Schema's `tags text[] not null
-    /// default '{}'` rejects null, so we send an explicit empty array
-    /// for non-tagged notes rather than letting the column default
-    /// kick in — predictable client behaviour either way.
+    /// Always an array: the column is `not null default '{}'`.
     let tags: [String]
-    /// Set on next-occurrence spawns (`MockNote.nextOccurrence`); nil
-    /// for user-authored notes. The DB column is nullable; omitting it
-    /// for non-recurrence inserts keeps the chain field clean.
     let recurred_from_id: UUID?
+    /// Columns this device couldn't read, so mustn't clear.
+    let unreadColumns: Set<MockNote.UnreadColumn>
+
+    private enum CodingKeys: String, CodingKey {
+        case id, user_id, type_id, title, body, structured_data, occurred_at, title_style
+        case background_id, notification_offsets, repeat_rule, tags, recurred_from_id
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        func encode<T: Encodable>(_ value: T?, _ key: CodingKeys, unless unread: MockNote.UnreadColumn) throws {
+            if value == nil, unreadColumns.contains(unread) { return }
+            try c.encode(value, forKey: key)
+        }
+        try c.encode(id, forKey: .id)
+        try c.encode(user_id, forKey: .user_id)
+        try c.encode(type_id, forKey: .type_id)
+        try c.encode(title, forKey: .title)
+        try c.encode(body, forKey: .body)
+        try encode(structured_data, .structured_data, unless: .structuredData)
+        try c.encode(occurred_at, forKey: .occurred_at)
+        try c.encode(title_style, forKey: .title_style)
+        try encode(background_id, .background_id, unless: .background)
+        try c.encode(notification_offsets, forKey: .notification_offsets)
+        try encode(repeat_rule, .repeat_rule, unless: .repeatRule)
+        try c.encode(tags, forKey: .tags)
+        // Only ever set when a repeating reminder spawns its next occurrence.
+        try c.encodeIfPresent(recurred_from_id, forKey: .recurred_from_id)
+    }
 }
 
 /// `body jsonb` shape: array of typed blocks. `kind` discriminator follows
@@ -976,7 +1121,7 @@ private enum StructuredDataDTO: Codable, Hashable {
     case stat(value: String, sub: String?)
     case list(items: [String])
     case quote(text: String)
-    case workout(entries: [WorkoutEntry], durationSeconds: Int?)
+    case workout(entries: [WorkoutEntry], durationSeconds: Int?, healthUUID: String?)
     case healthImport(uuid: String)
     case unknown
 
@@ -1019,7 +1164,8 @@ private enum StructuredDataDTO: Codable, Hashable {
         case .workout:
             self = .workout(
                 entries: try c.decodeIfPresent([WorkoutEntry].self, forKey: .entries) ?? [],
-                durationSeconds: try c.decodeIfPresent(Int.self, forKey: .durationSeconds)
+                durationSeconds: try c.decodeIfPresent(Int.self, forKey: .durationSeconds),
+                healthUUID: try c.decodeIfPresent(String.self, forKey: .hkUUID)
             )
         case .healthImport:
             self = .healthImport(uuid: try c.decodeIfPresent(String.self, forKey: .hkUUID) ?? "")
@@ -1039,16 +1185,17 @@ private enum StructuredDataDTO: Codable, Hashable {
         case .quote(let text):
             try c.encode(Kind.quote, forKey: .kind)
             try c.encode(text, forKey: .text)
-        case .workout(let entries, let durationSeconds):
+        case .workout(let entries, let durationSeconds, let healthUUID):
             try c.encode(Kind.workout, forKey: .kind)
             try c.encode(entries, forKey: .entries)
             try c.encodeIfPresent(durationSeconds, forKey: .durationSeconds)
+            try c.encodeIfPresent(healthUUID, forKey: .hkUUID)
         case .healthImport(let uuid):
             try c.encode(Kind.healthImport, forKey: .kind)
             try c.encode(uuid, forKey: .hkUUID)
         case .unknown:
             // Never encoded — `.unknown` only exists as a decode
-            // fallback, and encodeForInsert never constructs it. Encode
+            // fallback, and `encode` never constructs it. Encode
             // an empty object defensively rather than crashing.
             break
         }

@@ -46,7 +46,7 @@ final class WorkoutScreenCaptureUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 2.0)
         snap(app, "12-exercise-picker")
 
-        let searchField = app.textFields["Search exercises"].firstMatch
+        let searchField = app.searchFields["Search exercises"].firstMatch
         if searchField.waitForExistence(timeout: 3) {
             searchField.tap()
             searchField.typeText("Back Squat")

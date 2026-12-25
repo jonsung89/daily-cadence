@@ -161,15 +161,26 @@ final class ExerciseRepository {
     /// history is small (daily logging for 5 years ≈ low thousands of
     /// rows), and Postgres does the filtering.
     func fetchHistory(exerciseId: UUID, userId: UUID) async throws -> [WorkoutSetSample] {
-        let rows: [WorkoutSetRow] = try await AppSupabase.client
-            .from("workout_sets")
-            .select()
-            .eq("user_id", value: userId)
-            .eq("exercise_id", value: exerciseId)
-            .not("occurred_at", operator: .is, value: "null")
-            .order("occurred_at", ascending: true)
-            .execute()
-            .value
+        // In pages: a response stops at 1,000 rows without saying so, and
+        // oldest-first the ones missing would be the newest.
+        var rows: [WorkoutSetRow] = []
+        while true {
+            let page: [WorkoutSetRow] = try await AppSupabase.client
+                .from("workout_sets")
+                .select()
+                .eq("user_id", value: userId)
+                .eq("exercise_id", value: exerciseId)
+                .not("occurred_at", operator: .is, value: "null")
+                .order("occurred_at", ascending: true)
+                .order("note_id", ascending: true)
+                .order("entry_index", ascending: true)
+                .order("set_index", ascending: true)
+                .range(from: rows.count, to: rows.count + 999)
+                .execute()
+                .value
+            rows += page
+            if page.count < 1000 { break }
+        }
         return rows.compactMap { $0.toSample() }
     }
 }

@@ -47,7 +47,7 @@ struct NoteTypePickerScreen: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(Color.DS.bg1)
-        .navigationTitle("Note Types")
+        .navigationTitle("Note types")
         .navigationBarTitleDisplayMode(.inline)
     }
 

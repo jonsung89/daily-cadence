@@ -35,6 +35,23 @@ struct OffsetChipsRowTests {
         #expect(result == [60])
     }
 
+    @Test func movingAReminderSoonerNeverLeavesItSilent() {
+        // "1 day before" on something now 3 hours away can't fire.
+        let result = OffsetChipsRow.recomputeOffsets(
+            currentOffsets: [1440], userEdited: true,
+            newOccurredAt: now.addingTimeInterval(3 * 3600), now: now
+        )
+        #expect(result == [60, 0])
+    }
+
+    @Test func alertsTurnedOffStayOff() {
+        let result = OffsetChipsRow.recomputeOffsets(
+            currentOffsets: [], userEdited: true,
+            newOccurredAt: now.addingTimeInterval(3 * 3600), now: now
+        )
+        #expect(result.isEmpty)
+    }
+
     @Test func scheduleChangeAcrossHorizonBandsRecascadesWhenNotEdited() {
         // Move from 3 days out (cascade → [1440, 60]) to 60 days out
         // (cascade → [43200, 10080, 1440]). With userEdited = false the

@@ -28,6 +28,14 @@ final class ExerciseStore {
     /// True once the initial bulk fetch completed this session.
     private(set) var hasLoaded = false
 
+    /// Set when a saved workout changes what "last logged" should say.
+    @ObservationIgnored private var isStale = false
+
+    /// Whether a screen that shows the catalog should fetch it.
+    var needsLoad: Bool { !hasLoaded || isStale }
+
+    func markStale() { isStale = true }
+
     /// True while `load` is in flight — drives the picker's loading row.
     private(set) var isLoading = false
 
@@ -61,6 +69,7 @@ final class ExerciseStore {
     func load(userId: UUID) async {
         if isLoading { return }
         isLoading = true
+        isStale = false
         defer { isLoading = false }
         do {
             async let catalogTask = repository.fetchAll(userId: userId)
@@ -71,8 +80,10 @@ final class ExerciseStore {
             lastError = nil
             log.info("Loaded \(self.exercises.count) exercises")
         } catch is CancellationError {
+            isStale = true
             log.debug("ExerciseStore.load cancelled")
         } catch {
+            isStale = true
             lastError = error.localizedDescription
             log.error("ExerciseStore.load failed: \(error.localizedDescription)")
         }

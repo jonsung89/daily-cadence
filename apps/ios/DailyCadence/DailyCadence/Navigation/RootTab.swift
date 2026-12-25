@@ -2,9 +2,6 @@ import SwiftUI
 
 /// The five top-level tabs of DailyCadence.
 ///
-/// Choice of five matches the design system's 5-column `.tabbar` grid.
-/// Order and roster is a Phase 1 first pass — easy to adjust once we have
-/// real usage data.
 enum RootTab: Hashable, CaseIterable, Identifiable {
     /// The daily timeline — primary surface.
     case today
@@ -12,7 +9,7 @@ enum RootTab: Hashable, CaseIterable, Identifiable {
     case calendar
     /// Progress dashboard — widgets + links to exercise charts.
     case progress
-    /// All-time notes browser (Google Keep-style filterable grid).
+    /// Every note, with search and filters. Has the tab bar's search button.
     case library
     /// App settings, profile, preferences.
     case settings
@@ -29,14 +26,12 @@ enum RootTab: Hashable, CaseIterable, Identifiable {
         }
     }
 
-    /// SF Symbol placeholder. Swap to the design system's custom line icons
-    /// (see `design/claude-design-system/preview/icons.html`) once extracted.
     var systemImage: String {
         switch self {
         case .today:    return "list.bullet"
         case .calendar: return "calendar"
         case .progress: return "chart.line.uptrend.xyaxis"
-        case .library:  return "square.grid.2x2"
+        case .library:  return "magnifyingglass"
         case .settings: return "gearshape"
         }
     }

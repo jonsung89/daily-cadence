@@ -21,6 +21,7 @@ Catching a doc/code drift later is much harder than keeping them in step.
 
 - [Global concerns](#global-concerns)
 - [Navigation shell](#navigation-shell)
+- [Saving and syncing](#saving-and-syncing)
 - [Today screen](#today-screen)
 - [Note editor (text)](#note-editor-text)
 - [Note editor (media)](#note-editor-media)
@@ -28,6 +29,7 @@ Catching a doc/code drift later is much harder than keeping them in step.
 - [Workout logging](#workout-logging)
 - [Exercise progress charts](#exercise-progress-charts)
 - [Calendar tab](#calendar-tab)
+- [Library tab](#library-tab)
 - [Progress dashboard + Apple Health](#progress-dashboard--apple-health)
 - [Photo crop tool](#photo-crop-tool)
 - [Media viewer](#media-viewer)
@@ -42,10 +44,10 @@ Catching a doc/code drift later is much harder than keeping them in step.
 ## Global concerns
 
 ### Theming
-- Single user-pickable **primary color** (sage default + 7 alternates: blush, coral, mulberry, taupe, lavender, storm, teal). Drives FAB, active-tab indicator, accent buttons. Persisted to local prefs.
+- Single user-pickable **primary color** (sage default + 7 alternates: blush, coral, mulberry, taupe, lavender, storm, teal). Drives the add button, active-tab indicator, accent buttons. Persisted to local prefs.
 - All design-system color tokens are **dark-mode aware** via runtime trait checks. Light + dark palettes match the design system's `colors_and_type.css`.
 - Per-note background customization: a swatch palette (Neutral / Pastel / Bold / Bright × 6 each) or a photo with adjustable opacity.
-- Per-note-type **semantic color overrides** — user can repaint Workout / Meal / Sleep / Mood / Activity / General with any palette swatch from Settings → Note Types.
+- Per-note-type **semantic color overrides** — user can repaint Workout / Meal / Sleep / Mood / Activity / General with any palette swatch from Settings → Note types.
 
 ### Typography
 - Sans display: **Inter** variable (bundled).
@@ -58,6 +60,24 @@ Catching a doc/code drift later is much harder than keeping them in step.
 - 8pt grid (`s1`–`s9`).
 - Card radius: 10pt (KeepCard / Board), 12pt (NoteCard / Timeline).
 - Shadow tokens: 4 levels via `dsShadow(_:)`. Tint switches by color scheme (warm ink in light, pure black in dark).
+
+### Platform chrome
+The content (colors, type, cards, copy) is DailyCadence's own on every platform. The controls around it are the platform's.
+- **iOS** uses system controls, which bring Liquid Glass, Dynamic Type, VoiceOver and Reduce Motion with them: `TabView`, `NavigationStack` toolbars, `Picker(.segmented)`, `.searchable`, `Menu`, `.alert`, `.glassProminent` buttons. Glass is for controls that float over content, never for cards. Tap targets are at least 44pt.
+- **Android** (Phase 2+, no app yet) should use the Material 3 counterpart instead of copying the iOS look:
+
+  | iOS | Material 3 |
+  | --- | --- |
+  | Tab bar with separate search button | Navigation bar with five destinations, search bar at the top of Library |
+  | Large title toolbar | Medium top app bar |
+  | Glass add button with menu | FAB menu |
+  | Segmented picker | Connected button group |
+  | Sheet with detents | Modal bottom sheet |
+  | Long-press menu | Long-press menu |
+  | Toast with Undo | Snackbar with action |
+  | Centered delete alert | Basic dialog |
+  | Compact date picker | Date and time picker dialogs |
+  | Filter capsules | Filter chips |
 
 ### Voice / copy
 - Sentence case in UI labels.
@@ -73,7 +93,13 @@ Catching a doc/code drift later is much harder than keeping them in step.
 `RootView` reads `AuthStore.shared`:
 - `!isReady` → quiet loading (`ProgressView` on `bg1`) so users with a valid Keychain session don't see a flash of OnboardingScreen.
 - `isReady && currentUserId == nil` → `OnboardingScreen`.
-- `isReady && currentUserId != nil` → app shell.
+- `isReady && currentUserId != nil` → onboarding if it hasn't been finished, otherwise the app shell.
+
+**A stored session opens the app even with an expired token or no network.** The SDK refreshes the token before the next request.
+
+**Onboarding is shown once per account.** Finishing it writes `onboarding_finished` to the account's user metadata, so it doesn't come back on a new device. Accounts from before that count as done when this device remembers it and the account has a name. A first or last name is enough on the profile page, and the page can be skipped.
+
+**Signing out** clears everything of that user's from memory, plus their scheduled and delivered reminders. Notes that haven't been sent yet stay on disk for their next sign-in.
 
 `OnboardingScreen` shows the brand logo + tagline, two stacked sign-in buttons, and a small terms disclaimer. Errors render inline below the buttons; user-cancelled is silent.
 
@@ -102,14 +128,36 @@ Catching a doc/code drift later is much harder than keeping them in step.
 
 ## Navigation shell
 
-**Owns:** `Navigation/RootView.swift`, `Navigation/RootTab.swift`, `DesignSystem/Components/TabBar.swift`
+**Owns:** `Navigation/RootView.swift`, `Navigation/RootTab.swift`
 
-- Five-tab bottom bar: **Today**, **Calendar**, **Progress**, **Library**, **Settings**.
-- Custom tab bar (not iOS's `TabView`) with translucent cream backdrop, active sage-tinted dot indicator. 88pt tall.
+- System `TabView`: **Today**, **Calendar**, **Progress**, **Settings**, and **Library** as the separate search button (`role: .search`). It shrinks when scrolling down (`.tabBarMinimizeBehavior(.onScrollDown)`).
 - The first tab's label + icon **mirror the user's chosen default Today view** — if the user picked Board, the first tab reads **Board** with `square.grid.2x2`; otherwise **Timeline** with `list.bullet`. Updates live when the preference changes.
 - Each feature screen owns its own `NavigationStack` so per-tab navigation history is independent (iOS standard).
+- Tabs stay alive, so each keeps its place when you leave it.
+- Large titles are Playfair Display bold.
 - Root applies `.tint(Color.DS.sage)` to propagate the user's primary color to all SwiftUI controls.
 - Mounted only when `AuthStore.shared.currentUserId != nil`. See the Auth gate section above.
+
+---
+
+## Saving and syncing
+
+**Owns:** `Services/TimelineStore.swift`, `Services/NoteOutbox.swift`, `Services/NotesRepository.swift`
+
+**Nothing the user wrote is dropped because a save failed.** Every add, edit, delete, pin and done/cancel shows at once, is recorded on disk (`Application Support/PendingNotes/<user id>/`, one file per note), then sent.
+
+- One save at a time per note. Edits made meanwhile fold into the next one, so changes can't arrive out of order.
+- Retried when the network returns, when the app comes to the foreground, and from **Try again**.
+- While something couldn't be sent, Today shows a banner: "1 change hasn't synced yet. It's safe on this iPhone." with **Try again**.
+- A day that fails to load says so, with **Try again**, instead of claiming to be empty. Once it loads, the week strip, day marks and neighbouring days are fetched too. Notes that only exist on this device are still shown.
+- Turning something off (alerts, repeat, title style, background) is sent as an explicit `null`. Columns this version couldn't read are left alone, so an older app never wipes what a newer one wrote.
+- If a change can't be stored on the device either (storage full), the banner says to keep the app open.
+- An edit that is saved while a sign-out closes the editor is kept for its owner, never for the next person who signs in.
+- **Not covered yet:** a new note that is still open in the editor is only in memory, so it is lost if iOS closes the app. Days that were never loaded can't be read offline. There is no local copy of the whole journal.
+
+### Toasts (`NoticeToast.swift`)
+- **Deleted a note** → "Note deleted" with **Undo**.
+- **Saved to another day** than the one on screen → "Saved to Fri, Jan 1" with **View**, which goes there. The year is added when it isn't this one.
 
 ---
 
@@ -121,17 +169,13 @@ The day's notes, viewable as a Timeline rail or a Board grid.
 
 ### Header
 
-Two-row layout introduced in Phase F.0.3:
+**Toolbar** (glass, stays put while scrolling)
+- Leading: small caps day caption (`TODAY · FRIDAY`). Once the big date has scrolled away it becomes the short date ("Fri, Dec 25").
+- Trailing: **Today** (only when another day is selected), the Board layout menu (Board only), and the Settings gear.
 
-**Top row** — small caption + right-side controls.
-- Day-of-week label: 11pt sans-bold uppercase, tracked, `fg2` color. Resolves to `TODAY` / `YESTERDAY` / `TOMORROW` for those three days; otherwise the full weekday name (`MONDAY`, etc.).
-- Board sub-mode menu icon (Board view only) + gear icon (Settings shortcut) sit on the trailing edge.
-
-**Bottom row** — date navigator.
-- Left chevron (`chevron.left`) = previous day. Right chevron (`chevron.right`) = next day. 32×44pt hit targets, `fg2` ink.
-- Date title between them: 28pt serif-bold, `-0.02em` tracking. Format: full month + day. Reflects `TimelineStore.shared.selectedDate`. Tappable — opens a **graphical `DatePicker` sheet** at `.medium` detent for jumping to any date (past or future; future-dated notes are reminders/todos per the schema design).
-
-**"Today" pill**: appears below the navigator when `selectedDate` is not today's local-calendar day. Sage-tinted capsule with `arrow.uturn.backward` glyph + "Today" label. Tap returns to today.
+**Date navigator** (scrolls with the content)
+- Chevrons for the previous and next day, 44pt targets.
+- Date title between them: 28pt serif-bold, full month + day. Tap opens a **graphical `DatePicker` sheet** for jumping to any date.
 
 **Swipe gesture**: a horizontal drag on the content area (≥60pt translation, dominant-horizontal motion: `|dx| > |dy| × 1.5`) advances/rewinds one day. Vertical scroll keeps working — the gesture only fires when motion is decisively horizontal.
 
@@ -146,8 +190,9 @@ Minimal motivational indicator slotted between the date header and the view togg
 - **Tappable** — tap a column → `TimelineStore.shared.selectDate(...)`. Doubles as day-level navigation alongside the chevrons.
 - **Apple Calendar–style dial** (Phase F.1.2.weekstrip.dial) — paged via `TabView(.page(indexDisplayMode: .never))`. Day-of-week letters (S M T W T F S) render in a fixed row above the TabView and **never move**; only the date numbers slide horizontally as the user drags. TabView gives the interactive drag, peek of adjacent weeks during the swipe, snap-on-release physics, and velocity-based commit — all native, no custom gesture math. Soft `UIImpactFeedbackGenerator` haptic when a swipe commits to a new week. **Selection sync:** the TabView's selection is the visible week's start date; when the user pages, `selectedDay` shifts by the matching day delta to preserve the weekday (Wed → Wed in the new week, Apple Calendar pattern). When `selectedDay` changes externally (chevron tap, day picker, etc.), the TabView animates to the matching week. Page range is ±52 weeks from app-launch (105 total) — TabView is lazy so off-screen pages don't pay layout costs. Per-cell taps and long-presses still arbitrate cleanly inside each page; TabView's pan gesture handles horizontal swipe physics, individual cells handle their own tap / long-press / hit-area pad.
 - **Long-press → emoji marker** (Phase F.1.2.daymarks) — long-press (0.35 s, `maximumDistance: 50pt` so finger jitter during the hold doesn't silently cancel) any column to mark that day with an emoji. The cell scales to 0.94× during the hold (spring-back when the sheet takes over). Two haptics make the gesture feel native: a soft `UIImpactFeedbackGenerator(.soft)` on touch-down (the "I felt that" feedback iOS context menus give) and a medium one on long-press completion. Each column carries an extra 4pt-vertical / 2pt-horizontal hit-area pad outside its visible bounds so a slightly-off finger still registers without growing the strip's visible height.
-- **`EmojiPickerSheet`** (Phase F.1.2.daymarks) — reusable bottom-sheet emoji picker, mirrors iOS-native reaction trays (Messenger / Discord / iMessage). `.medium` + `.large` detents with drag indicator, slide-up animation, dimmed backdrop, swipe-down to dismiss — all free with `.sheet`. Layout: subtitle + bold title (e.g., "Mark this day" + the weekday/month/day) → search field → "Commonly used" curated quick-picks (caller-supplied per feature) → "Recent" (last 10 picks for that feature, persisted to `UserDefaults` per `recentStorageKey`) → six categorized sections (Celebrations / Hearts / Faces & people / Food & drink / Travel & places / Symbols) with ~18 emojis each, sourced from `EmojiCatalog.default` (~108 hand-picked). Search filters by emoji-keyword (lowercase substring match against `EmojiCatalog.keywords`), category title, or the emoji itself. Designed for reuse: any future feature that needs emoji input (message reactions, mood tagging, etc.) passes its own `commonlyUsed` curation + `recentStorageKey` and gets the same UX.
+- **`EmojiPickerSheet`** (Phase F.1.2.daymarks) — reusable bottom-sheet emoji picker, mirrors iOS-native reaction trays (Messenger / Discord / iMessage). `.medium` + `.large` detents with drag indicator, slide-up animation, dimmed backdrop, swipe-down to dismiss — all free with `.sheet`. Layout: navigation title and subtitle (e.g., "Mark this day" + the weekday/month/day) → system search field → "Commonly used" curated quick-picks (caller-supplied per feature) → "Recent" (last 10 picks for that feature, persisted to `UserDefaults` per `recentStorageKey`) → six categorized sections (Celebrations / Hearts / Faces & people / Food & drink / Travel & places / Symbols) with ~18 emojis each, sourced from `EmojiCatalog.default` (~108 hand-picked). Search filters by emoji-keyword (lowercase substring match against `EmojiCatalog.keywords`), category title, or the emoji itself. Designed for reuse: any future feature that needs emoji input (message reactions, mood tagging, etc.) passes its own `commonlyUsed` curation + `recentStorageKey` and gets the same UX.
 - **Day-mark configuration:** the picker's `commonlyUsed` for week-strip day marks is 20 special-day picks (🎂 🎉 ❤️ 💍 ⭐ / ✨ 🎁 🎈 🍾 🥂 / 👶 🎓 🌈 ✈️ 🏠 / ❗ 📅 🏆 💐 🌙), `recentStorageKey` is `com.jonsung.DailyCadence.daymarks.recentEmojis`, and `onRemove` surfaces a wide Remove footer button (fg2 + trash icon) only when the day is already marked. Selection commits and dismisses; the chosen emoji renders in the cell's top-right corner (~14pt, offset 2pt up/right of the rounded-rectangle corner) and animates in via `.bouncy(duration: 0.4, extraBounce: 0.2)` scale-in spring; removes via fade. Marks sync across devices via the `day_marks` Supabase table — household TestFlight scenario: marking the anniversary on one phone surfaces on the partner's.
+- **VoiceOver:** each day is a button that reads the full date, whether it has notes, and its mark. "Mark this day" is a custom action, since a long press isn't discoverable.
 - Sized ~36pt tall total. Padded 12pt horizontal so the columns spread across the screen evenly.
 
 Backed by `WeekStripStore` (`@Observable @MainActor` singleton) which caches `daysWithNotes: Set<Date>` for the loaded week. `RootView`'s existing `.task(id:)` triggers `WeekStripStore.load(userId:day:)` alongside the regular timeline load — same-week navigations short-circuit; cross-week navigations refetch via `NotesRepository.fetchDaysWithNotes`. Optimistic in-memory updates fire from `TimelineStore.add` / `update` / `delete` so dot fills track live with no refetch.
@@ -156,16 +201,17 @@ Day marks are backed by `DayMarkStore` (`@Observable @MainActor` singleton) keye
 
 ### Loading state
 
-While the day's notes are being fetched (initial app launch or any day-switch), a thin 2pt indeterminate progress bar overlays the very top of the screen. Sage-tinted, segment slides left → right, animated linearly with `.repeatForever`. The rest of the layout doesn't change — empty days show the same `emptyState` they show after a confirmed-empty load. Replaces the prior redacted-skeleton approach (which flashed in/out on every short fetch and felt noisy).
+"Nothing yet" only appears once the day has really loaded. While the day's notes are being fetched (initial app launch or any day-switch), a thin 2pt indeterminate progress bar overlays the very top of the screen. Sage-tinted, segment slides left → right, animated linearly with `.repeatForever`. The rest of the layout doesn't change — empty days show the same `emptyState` they show after a confirmed-empty load. Replaces the prior redacted-skeleton approach (which flashed in/out on every short fetch and felt noisy).
 
 ### View mode toggle
 
-- Pill-style segmented control with **Timeline** + **Board** options.
+- System segmented `Picker` with **Timeline** + **Board** options.
 - Order: the user's **default view leads** (default = Timeline → "Timeline | Board"; default = Board → "Board | Timeline"). Live-updates when the default changes in Settings.
-- Active segment: filled `bg2`, warm-ink shadow. Inactive: `taupe` track.
 - Initial value: `AppPreferencesStore.shared.defaultTodayView` (default `.timeline`).
 
 ### Pinned section (shared by Timeline + Board)
+
+Pins are stored with the note (`pinned_at`), so they survive a relaunch and show on every device.
 
 A **Pinned section** appears at the top of every Today view whenever any note is pinned. Section header is uppercase "PINNED" with a honey-yellow `pin.fill` glyph and a count. Layout per mode:
 - **Timeline / Cards / Stack** — pinned cards render in a flat 2-col masonry. Drag-to-reorder is intentionally disabled in the pinned section (matches Apple Notes — pinned items keep chronological order; unpin + re-pin to rearrange).
@@ -196,7 +242,7 @@ Three sub-layouts, picked from a **top-right toolbar Menu** that only appears wh
 
 #### Cards (default)
 
-- 2-column shortest-column-first masonry — pure SwiftUI via the iOS 16+ `Layout` protocol (`MasonryLayout`).
+- 2-column (one column at accessibility text sizes) shortest-column-first masonry — pure SwiftUI via the iOS 16+ `Layout` protocol (`MasonryLayout`).
 - 12pt gap between cards (column gap = row gap), 12pt outer horizontal padding.
 - Each card uses its **intrinsic** height — short cards don't inflate to fill column space.
 - Card max height capped at 480pt.
@@ -245,19 +291,19 @@ Every card surfaces actions through two parallel paths (Phase E.5.15 — modeled
 
 iOS arbitrates between the two automatically — the same Apple Photos / Files pattern, expressed in SwiftUI primitives.
 
-**Delete confirmation.** Selecting Delete arms `pendingDeleteId` on `TimelineScreen`, which presents an `.alert("Delete this note?" / "This can't be undone.")` (centered modal — Apple's pattern for irreversible single-item destruction; see Notes / Photos / Calendar / Reminders). Buttons: destructive **Delete** + cancel **Keep**. Confirmation animates the row out via `withAnimation(.easeOut(0.2))` while `TimelineStore.delete(noteId:)` removes the note (and `PinStore.forget(_:)` clears any ghost pin reference). Cancel just clears `pendingDeleteId` and dismisses.
+**Delete confirmation.** Selecting Delete arms `pendingDeleteId` on `TimelineScreen`, which presents an `.alert("Delete this note?" / "You can bring it back from Recently Deleted in Library.")` (centered modal — Apple's pattern for irreversible single-item destruction; see Notes / Photos / Calendar / Reminders). Buttons: destructive **Delete** + cancel **Keep**. Confirmation animates the row out via `withAnimation(.easeOut(0.2))` while `TimelineStore.delete(noteId:)` removes the note (and `PinStore.forget(_:)` clears any ghost pin reference). Cancel just clears `pendingDeleteId` and dismisses. Deleting offers **Undo** in a toast, and the note stays in Library → Recently Deleted.
 
-### FAB (floating action button)
+### Add button
 
-**Owns:** `DesignSystem/Components/FAB.swift` + the menu wiring inside `TimelineScreen`
+**Owns:** the add menu in `TimelineScreen`. The choice travels with the sheet (`NewNoteRequest`), so each option opens its own editor from the first use
 
-- 56pt sage circle, white plus icon (24pt semibold), level-2 shadow.
-- Anchored bottom-trailing of the screen, 16pt above the tab bar, 20pt from the right edge.
-- Tap opens a SwiftUI `Menu` (popover anchored to the FAB). Items in visual top-to-bottom order (most-frequent first to minimize thumb travel):
-  - **Text Note** → opens `NoteEditorScreen`.
-  - **Photo or Video** → opens `PhotosPicker` (filter `.any(of: [.images, .videos])`, `preferredItemEncoding: .current` to skip Apple's H.264 transcode for ProRes / ProRAW); on selection, presents `MediaNoteEditorScreen` with the picked item wrapped in `InitialMedia.pickerItem(...)`.
-  - **Take Photo or Video** (Phase F.1.1b'.camera) → presents `CameraPicker` (a `UIViewControllerRepresentable` over `UIImagePickerController(.camera)`) full-screen. On capture, the result wraps into `InitialMedia.cameraImage(UIImage)` for stills or `InitialMedia.cameraVideoURL(URL)` for clips and the same `MediaNoteEditorScreen` opens. Captured videos route through the same `MediaImporter.videoImportResult` pipeline as picker imports — including the trim sheet for >60 s captures. Permissions: `NSCameraUsageDescription` + `NSMicrophoneUsageDescription` in `Info.plist`.
-- **Persistent — does not hide on scroll.** Bottom of the ScrollView reserves a 120pt buffer via `.contentMargins(.bottom, 120, for: .scrollContent)` so the last card never lands underneath the FAB. (Apple Mail / Reminders / Google Keep iOS pattern; we explicitly chose this over Material-style hide-on-scroll.)
+- Round sage `.glassProminent` button with a plus, bottom-trailing above the tab bar.
+- Tap opens a SwiftUI `Menu` (popover anchored to the button). Items in visual top-to-bottom order (most-frequent first to minimize thumb travel):
+  - **Note** → opens `NoteEditorScreen`.
+  - **Reminder** and **Workout** → the same editor, prefilled. See [Reminders](#reminders) and [Workout logging](#workout-logging).
+  - **Gallery** → opens `PhotosPicker` (filter `.any(of: [.images, .videos])`, `preferredItemEncoding: .current` to skip Apple's H.264 transcode for ProRes / ProRAW); on selection, presents `MediaNoteEditorScreen` with the picked item wrapped in `InitialMedia.pickerItem(...)`.
+  - **Camera** (Phase F.1.1b'.camera) → presents `CameraPicker` (a `UIViewControllerRepresentable` over `UIImagePickerController(.camera)`) full-screen. On capture, the result wraps into `InitialMedia.cameraImage(UIImage)` for stills or `InitialMedia.cameraVideoURL(URL)` for clips and the same `MediaNoteEditorScreen` opens. Captured videos route through the same `MediaImporter.videoImportResult` pipeline as picker imports — including the trim sheet for >60 s captures. Hidden on devices without a camera. Permissions: `NSCameraUsageDescription` + `NSMicrophoneUsageDescription` in `Info.plist`.
+- **Persistent — does not hide on scroll.** Bottom of the ScrollView reserves a 120pt buffer via `.contentMargins(.bottom, 120, for: .scrollContent)` so the last card never lands underneath the button. (Apple Mail / Reminders / Google Keep iOS pattern; we explicitly chose this over Material-style hide-on-scroll.)
 
 ---
 
@@ -268,7 +314,6 @@ iOS arbitrates between the two automatically — the same Apple Photos / Files p
 - **Crash-proof rows.** Row data (headers, rail segments) is precomputed into row models before the ForEach — row closures never index the live notes array (a stale index during a day swap crashed the app once; structurally impossible now).
 - **Week strip paging** navigates to the SAME WEEKDAY of the new week (Tue → Tue), computed as week-start + weekday offset (cannot drift). The day-swipe gesture lives ONLY on the note content below the toggle — strip swipes and content swipes are separate owners (they used to stack into ±8-day jumps).
 - **Header chevrons never glide**: animations are scoped (content crossfade on the content subtree, Today-pill transition keyed to today-ness), so date-width changes snap instead of animating the chevron like a button press.
-- **Segmented control** (Timeline|Board and all other uses) slides its active pill between segments via matched geometry — native segmented feel.
 - **Media-only text notes** (only inline photos/videos, no text) show a type-aware indicator ("1 photo" / "1 video" / "N attachments") instead of rendering a blank card.
 
 ---
@@ -277,14 +322,15 @@ iOS arbitrates between the two automatically — the same Apple Photos / Files p
 
 **Owns:** `Features/NoteEditor/NoteEditorScreen.swift`, `Features/NoteEditor/StyleToolbar.swift`, `Features/NoteEditor/BackgroundPickerView.swift`, `Services/NoteDraftStore.swift`
 
-Sheet presented from the FAB menu's **Text Note** option.
+Sheet presented from the add menu's **Note** option.
 
 ### Layout
 
 - Header: nav-bar-inline title.
   - "New note" when the draft is empty.
-  - "Resume draft" when a draft exists from a prior accidentally-dismissed session.
-- Cancel / Save in nav bar.
+  - "Resume draft" when a draft exists from a prior accidentally-dismissed session. Decided when the editor opens, so it doesn't change while typing.
+- Cancel / Save in nav bar. **Save needs something to save, not a title.** Without one, the note takes the first line of the message (moved out of the body when it's 80 characters or less), then "Photo" or "Video", then the exercise names.
+- Save waits while a photo or video is being prepared ("Adding to your note…").
 - Whole content is wrapped in a `ScrollView(.vertical)` with `.scrollDismissesKeyboard(.interactively)` so the canvas can be panned even when the keyboard is up.
 
 ### Type picker (top of editor) — Phase F.1.2.picker
@@ -292,7 +338,7 @@ Sheet presented from the FAB menu's **Text Note** option.
 **Defer the decision + searchable sheet** (combo A+B from the captured TODO discussion). The editor opens straight to writing — the type is represented by a single chip near the title field showing the current selection. The user never has to interact with a type picker just to start typing.
 
 - Default selected type: `.general` (neutral, warm-gray pigment, generic note icon — quick notes don't get implicitly tagged).
-- Tap the chip → presents `NoteTypePickerSheet` (`.medium` / `.large` detents) with a search field at the top + 2-column grid of all `NoteType.textEditorPickable` (`.media` excluded — auto-tagged on bare-media saves).
+- Tap the chip → presents `NoteTypePickerSheet` (`.medium` / `.large` detents) with the system search field + 2-column grid of all `NoteType.textEditorPickable` (`.media` excluded — auto-tagged on bare-media saves).
 - Type to filter live — `title.lowercased().contains(query.lowercased())` against the type's display name.
 - Tap a grid cell → commits the selection + dismisses. Cancel via toolbar dismisses without changing.
 - Scales to N types without changing the UI — handles the existing 7 system types, future custom user types, and any new system types added via migration.
@@ -317,7 +363,7 @@ Sheet presented from the FAB menu's **Text Note** option.
 Phase E.5.18 / E.5.18a. When the user taps the `+image` icon in the StyleToolbar, the iOS PhotosPicker opens (`.any(of: [.images, .videos])`); the selected asset is imported via `MediaImporter`. **For images, a crop sheet** (`PhotoCropView`) is presented with freeform + aspect-preset chips before the cropped payload is added to `draft.body` as a `TextBlock.media` (Phase E.5.18a). Videos skip cropping and insert directly. The strip below the message editor renders one `InlineMediaBlockView` per media block, sized by `MediaBlockSize.widthFraction` (Small ~45% / Medium ~75% / Large 100%).
 
 - **Tap a thumbnail in the editor** → opens the fullscreen `MediaViewerScreen` viewer (Phase E.5.18a — pinch-zoom for images, AVPlayer for videos). Same behavior as cards.
-- **Long-press a thumbnail in the editor** → `.contextMenu` opens with a size `Picker` (Small / Medium / Large) and a destructive **Remove** entry. Apple Notes / Photos pattern. Picking a size mutates the block's size in `NoteDraftStore.resizeMediaBlock(id:to:)`; Remove drops the block via `NoteDraftStore.removeBlock(id:)`. If removal would empty the body, an empty paragraph is restored so the editor keeps a cursor target.
+- **Long-press a thumbnail in the editor** → `.contextMenu` opens with a size `Picker` (Small / Medium / Large) and a destructive **Remove** entry. Apple Notes / Photos pattern. Picking a size mutates the block's size in `NoteDraftStore.resizeMediaBlock(id:to:)`; Remove drops the block via `NoteDraftStore.removeBlock(id:)`. If removal would empty the body, an empty paragraph is restored so the editor keeps a cursor target. When the last photo goes, the text below it joins the text above, so no words end up saved but out of reach.
 - Errors during import surface inline below the strip ("Couldn't load that file…") so the user knows without a disruptive alert.
 - Saved blocks survive `TimelineStore.add` round-trip — the test suite covers paragraph + media interleaving.
 
@@ -337,7 +383,7 @@ Phase E.5.18a. `NoteDraftStore.insertMedia(...)` maintains the structural invari
 
 Pinned via `.safeAreaInset(edge: .bottom)`. Always visible.
 
-- 56pt tall icon bar with four buttons; each shows a **live preview** of its current value:
+- Glass icon bar with 44pt buttons; each shows a **live preview** of its current value:
   - **Aa** (Font) — rendered in the active font face. Tap → expands the Font panel (horizontal scrolling chips per `FontRepository` font, each chip rendered in its own face). Tap a chip = apply.
   - **●** (Color) — filled with the active swatch (slash-glyph for default). Tap → expands the Color panel (horizontal scrolling dots, all 24 swatches across the 4 palettes, "Default" first).
   - **↕** (Size) — two stacked `A` glyphs. Tap → expands a one-line hint and reveals the vertical size slider on the canvas right edge.
@@ -360,7 +406,7 @@ Sheet pushed from the toolbar's `🖼` icon.
 - Three sections: **None** (slash-swatch), **Photo** (PhotosPicker + opacity slider + Replace / Edit crop / Remove when set), **Color** (palette tabs + adaptive swatch grid).
 - Photo and Color are mutually exclusive.
 - Opacity slider: 0.1 to 1.0, sage-tinted.
-- **Photo import (Phase D.2.2)** — picking a photo downscales it to 1024px max longest edge (JPEG q=0.85) so the stored bytes stay small, then auto-launches the same `PhotoCropView` media notes use for cropping (full Free / 1:1 / 4:3 / 3:4 / 16:9 / 9:16 aspect chips). Cancel from the auto-crop keeps the uncropped picked photo. **Edit crop** re-opens the same sheet against the current bytes for refinement. The cropped bytes replace `ImageBackground.imageData`; cards still render `.scaledToFill().clipped()` against those bytes — no render-time transform.
+- **Photo import (Phase D.2.2)** — picking a photo downscales it to 1024px max longest edge (JPEG q=0.85) so the stored bytes stay small, then auto-launches the same `PhotoCropView` media notes use for cropping (full Free / 1:1 / 4:3 / 3:4 / 16:9 / 9:16 aspect chips). Cancel from the auto-crop keeps the uncropped picked photo. The crop sheet closes only with its buttons. **Edit crop** re-opens the same sheet against the current bytes for refinement. The cropped bytes replace `ImageBackground.imageData`; cards still render `.scaledToFill().clipped()` against those bytes — no render-time transform.
 
 ### Background row in editor (deprecated path)
 
@@ -370,9 +416,11 @@ The dedicated "Background" row was removed when the toolbar got a `🖼` icon (P
 
 Tapping a text card on the timeline opens `NoteEditorScreen` in **edit mode**, pre-populated with the note's data. Modern instant-edit pattern — no separate view-only mode (the cards already are the read view). Mode-specific behaviors:
 
-- **Save button** reads "Done"; calls `TimelineStore.update(_:)` (optimistic in-memory swap + background `NotesRepository.update`; reverts on failure).
+- **Save button** reads "Done"; calls `TimelineStore.update(_:)` (see [Saving and syncing](#saving-and-syncing)). An untouched note writes nothing.
+- **Only what the editor shows is replaced.** The Health import id, the reminder it recurred from and its pin stay. Stat, list and quote notes keep their extra parts unless a message is added.
+- **Moving a done or cancelled reminder to a later time** makes it active again.
 - **Drag-to-dismiss autosaves** — Apple Notes pattern. Different from create mode, where drag-to-dismiss preserves the draft for cross-session recovery.
-- **Cancel** triggers a "Discard changes?" alert when any of title / body / type / background / titleStyle / occurredAt differ from the original note; otherwise dismisses immediately.
+- **Cancel** triggers a "Discard changes?" alert when anything that would be saved differs from when the editor opened; otherwise dismisses immediately. Blank lines and suggested alerts don't count as changes.
 - **Toolbar actions menu** (`ellipsis.circle`): Pin/Unpin toggle + Delete (arms the standard centered-alert delete confirmation).
 - **Per-instance `NoteDraftStore`** so opening a note for edit doesn't trample any in-progress new-note draft (and vice versa). The shared singleton remains the create-mode store.
 - **Nav title** shows the note's `occurredAt` formatted as `Apr 27`.
@@ -384,7 +432,7 @@ Tapping a text card on the timeline opens `NoteEditorScreen` in **edit mode**, p
 
 A compact `DatePicker(.compact)` row sits at the bottom of the form, between the body content and the toolbar. Layout: `🕐 Time ........ [picker]`. Tapping the picker opens iOS's standard popover with a calendar grid + time wheels.
 
-- **Default value:** `TimelineStore.selectedDate` spliced with the current wall-clock time-of-day. So when you tap FAB while viewing today, it defaults to right-now; when you've navigated to a past day and tap FAB, it defaults to that day at the current time-of-day so the new note lands at a believable position in that day's chronology.
+- **Default value:** `TimelineStore.selectedDate` spliced with the current wall-clock time-of-day. So when you tap + while viewing today, it defaults to right-now; when you've navigated to a past day and tap +, it defaults to that day at the current time-of-day so the new note lands at a believable position in that day's chronology.
 - **User picks override the default** — once the picker is touched, `draft.occurredAt` is the source of truth on save. `draft.clear()` resets it to `nil` so the next session re-defaults.
 - **Range:** unbounded. Future dates are valid (those notes appear in the timeline as reminders/todos per the schema). If/when the timeline gains a "Today" filter or there's UX to distinguish "what happened" vs "what's planned," the picker may grow a constraint.
 - **Same row in `MediaNoteEditorScreen`** — visually identical, except its `occurredAt` lives in local `@State` rather than the shared draft store (media notes don't persist drafts). Additionally, when an imported photo or video has capture metadata (`payload.capturedAt`), the picker auto-seeds to that timestamp so the note lands at the moment the media was actually taken — even for older library imports. Falls back to the "selected day + now" default when metadata is missing (screenshots, edited exports). User edits to the picker are sticky across photo replacement.
@@ -399,7 +447,7 @@ A compact `DatePicker(.compact)` row sits at the bottom of the form, between the
 - All editor state lives on `NoteDraftStore.shared` (not local `@State`).
 - **Save** → builds a `MockNote`, hands it to `TimelineStore`, calls `draft.clear()`.
 - **Cancel** → if draft is non-empty, shows confirmation dialog ("Discard draft?" / "Keep Editing" / "Discard Draft"); if empty, dismisses immediately.
-- **Drag-to-dismiss** (sheet swipe) → does NOT clear the draft. Re-opening the FAB shows the draft with "Resume draft" title.
+- **Drag-to-dismiss** (sheet swipe) → does NOT clear the draft. Re-opening the editor shows the draft with "Resume draft" title. New reminders and workouts aren't kept as drafts, so once there's something in them they close only with Cancel or Save.
 - Three-path discard model:
 
   | Path | Clears? | Confirms? |
@@ -416,7 +464,7 @@ A compact `DatePicker(.compact)` row sits at the bottom of the form, between the
 
 **Owns:** `Features/NoteEditor/MediaNoteEditorScreen.swift`, `Services/MediaImporter.swift`
 
-Sheet presented from the FAB menu's **Photo or Video** path. Single-purpose — no rich-text apparatus, no type picker. Always saves with `NoteType.media` (Phase E.5.10), so all bare media notes auto-collect into the Media section in Group / Stack views.
+Sheet presented from the add menu's **Gallery** and **Camera** paths. Single-purpose — no rich-text apparatus, no type picker. Always saves with `NoteType.media` (Phase E.5.10), so all bare media notes auto-collect into the Media section in Group / Stack views.
 
 ### Layout
 
@@ -427,7 +475,8 @@ Sheet presented from the FAB menu's **Photo or Video** path. Single-purpose — 
 
 - Selected image is loaded via `MediaImporter.makePayload(from:)` → decodes via `UIImage`, computes aspect ratio.
 - Preview displays a `PhotoCropView` for cropping (see [Photo crop tool](#photo-crop-tool)).
-- Save commits the user's crop into a fresh `MediaPayload`, then attaches the optional caption.
+- Save commits the user's crop into a fresh `MediaPayload` (re-encoded, with its own thumbnail), then attaches the optional caption.
+- Decoding and encoding run off the main thread.
 
 ### Video flow
 
@@ -448,8 +497,9 @@ Shown automatically when the user picks a video longer than `MediaImporter.video
 - **Preview**: `AVPlayerLayer` (bare — no `AVKit.VideoPlayer` chrome). Tap to play / pause; preview audio is muted by default. Playback loops within the trim window — a boundary observer at the end seeks back to start and resumes.
 - **Filmstrip**: 14 evenly-spaced frames generated via `AVAssetImageGenerator` across the full source duration. Empty `bg2` block while frames generate (decorative; trim still works without them).
 - **Range selection**: dual sage handles + sage border around the trim window. **Three drag zones**:
-  - Left handle: shrinks the window from the start (1 s minimum, 60 s maximum — past the cap, the right handle is pulled in).
-  - Right handle: shrinks the window from the end (same constraints, mirrored).
+  - Left handle: moves the start (1 s minimum, 60 s maximum — past the cap, the right handle comes along, so the window slides).
+  - Right handle: moves the end (same constraints, mirrored).
+  - Both handles are adjustable with VoiceOver. The sheet closes only with its buttons.
   - Middle band: slides the window as a unit (essential when the desired slice is in the middle of a long clip).
 - **Playhead**: 2 pt white bar inside the window, animated via a 30 Hz periodic time observer during playback; snaps to the dragged handle's time during scrubs.
 - **Duration label**: "0:43 of 1:00 max" plus current `start – end` timestamps (mm:ss, monospaced digits).
@@ -476,9 +526,9 @@ Shown automatically when the user picks a video longer than `MediaImporter.video
 
 A reminder in DailyCadence is **a regular note with a future `occurred_at` and one or more notification offsets**. There's no separate reminder entity — reminders compose with the rest of the note model (type, body, media, tags, backgrounds) and surface in search the same way as journal entries. The longitudinal-memory promise: searching `#dental` two years from now returns last visit's notes alongside next month's reminder, no special-case query.
 
-### FAB → Reminder
+### Add menu → Reminder
 
-The Today screen's FAB Menu has a third action below Note and Photo / Video: **Reminder** (bell icon). Tapping it opens the note editor pre-configured for time-anchored use:
+The Today screen's add menu has **Reminder** (bell icon). Tapping it opens the note editor pre-configured for time-anchored use:
 
 - Note type defaults to `appointment` (broad shape covering medical visits, vehicle service, deadlines, follow-ups). The user can switch via the type chip; `milestone` is one tap away for birthdays / anniversaries.
 - `occurred_at` defaults to **tomorrow at 9:00 AM**.
@@ -519,13 +569,15 @@ Each (note, offset) pair becomes one `UNNotificationRequest` with stable identif
 
 Notification payloads carry the note's `title`, a state-aware **subtitle** showing how soon the event is from the moment the alert fires (`In 1 hour` / `Tomorrow` / `Now` / etc.), and a `threadIdentifier` per note so multiple cascade alerts for the same reminder collapse into one expandable group in iOS's notification center.
 
-Tap a delivered notification → app routes to the Today tab and selects the note's day. (Routing is best-effort — if the note isn't in the prefetched ±7-day window, we land on Today and the user navigates manually.)
+Tap a delivered notification → the Today tab opens on the event's day. The date travels in the notification, so this also works when the tap launches the app and the note isn't loaded yet.
+
+A refresh replaces the scheduled set only after the list has loaded, so being offline never clears existing reminders. Reminders that haven't been sent to the server yet are scheduled too.
 
 ### Tags
 
 Free-form tags (`#dental`, `#dr-park`, `#tax-2026`) attach to any note, not just reminders. Lowercase, hyphens-not-spaces, alphanumeric — typed in any case, stored normalized, displayed title-cased.
 
-The tag input surfaces a suggestion picker (`TagPickerSheet`, `.medium`/`.large` detents) when focused. Suggestions ranked: recently used → user's frequency-ranked history → curated starter set (`dental`, `medical`, `vision`, `car`, `home`, `bills`, `subscription`, `travel`, `work`, `tax`, `gift`, `pets-vet`, `kids`) → a "Create '#typed-string'" row at the bottom. Suggestions are **type-aware** — when the editor's note type is `appointment`, tags previously used on `appointment`-typed notes weight 2× higher than the user's all-time history.
+The tag input surfaces a suggestion picker (`TagPickerSheet`, `.medium`/`.large` detents, system search field) when focused. Suggestions ranked: recently used → user's frequency-ranked history → curated starter set (`dental`, `medical`, `vision`, `car`, `home`, `bills`, `subscription`, `travel`, `work`, `tax`, `gift`, `pets-vet`, `kids`) → a "Create '#typed-string'" row at the bottom. Suggestions are **type-aware** — when the editor's note type is `appointment`, tags previously used on `appointment`-typed notes weight 2× higher than the user's all-time history.
 
 When the user types a title that obviously matches an existing tag (e.g., "Dental cleaning at Dr. Park"), a single non-modal **Suggested: #dental** chip surfaces above the tag input. Tap to add; long-press dismisses for that draft. A small synonym table covers semantic-but-not-substring aliases (`tooth → dental`, `dr → medical`, `glasses → vision`, etc.).
 
@@ -536,6 +588,10 @@ Validation: max 8 tags per note, max 32 chars per tag.
 Recurring reminders are defined by a `repeat_rule` on the note row of the form `{kind: yearly|monthly|weekly|daily|interval_days, interval: N, anchor: due}`.
 
 When the user marks a recurring reminder done via the long-press menu, the device **immediately spawns the next occurrence as a new note row**: every content field copied (title, body, type, background, tags, media), `occurred_at` advanced by the rule, completion / cancellation cleared, and `recurred_from_id` set to the prior row's id. Each occurrence gets its own dated row with its own attached photos / notes. Searching `#dental` in 2027 surfaces both 2026's completed appointment (with that visit's notes) and the upcoming 2027 reminder; the chain walks backward via `recurred_from_id`.
+
+**Dates.** The next occurrence is the first one still in the future, however long the reminder sat unresolved. Monthly and yearly reminders on the 29th to 31st fall on the last day of shorter months and return to their own day afterwards (`anchor_day` in the rule). The time of day survives daylight saving changes.
+
+**One next occurrence, once.** Its id is derived from the one it follows, so completing the same reminder on two devices, or retrying a lost save, can't create two.
 
 (Spawning is on-completion only in v1. A midnight sweep that auto-spawns next occurrences for recurring reminders the user never explicitly completed is a v1.1 backend addition.)
 
@@ -580,15 +636,16 @@ Page 5 of the onboarding flow (illustrated by `RemindersIllustration` — cresce
 
 A workout is **still a note** (same architecture call as Reminders): `.text` content plus a structured exercise log riding `notes.structured_data` as `{"kind": "workout", "entries": [...]}`. Free text, photos, tags, and backgrounds all keep working on workout notes.
 
-- **Entry points:** FAB → **Workout** (pre-fills workout type + a time-of-day title: "Morning/Afternoon/Evening/Night workout"; date defaults to the viewed day) — or pick the Workout type on any text note.
+- **Entry points:** Add menu → **Workout** (pre-fills workout type + a time-of-day title: "Morning/Afternoon/Evening/Night workout"; date defaults to the viewed day) — or pick the Workout type on any text note.
 - **Exercises section** appears in the editor when type = workout OR the note already has entries (so re-typing a logged note never hides its data). Per exercise entry:
   - Set rows, inline (Strong/Hevy pattern, no sub-screen): set number badge, weight field + unit label, `×`, reps field, remove-set ✕.
   - **"+ Add set" duplicates the previous set's values.** New entries start with one empty set; empty sets are dropped at save (entries with zero sets are kept — a planned exercise is still data).
+  - **A value changes only when it's typed.** Focusing a field and leaving it keeps the stored number exactly, though it shows rounded. Fields accept the region's decimal separator, and the keyboard has Done.
   - Weight fields show the exercise's **last-logged top set as placeholder** ("what to beat"); the entry header captions "Last: Jul 12 · 225 lb × 5".
   - Cardio mode (time + distance fields) auto-selects for cardio/flexibility-tagged exercises or entries whose sets carry duration/distance; switchable per entry via the ⋯ menu ("Log time & distance" / "Log weight & reps").
   - ⋯ menu also has: View progress (→ progress chart sheet), Add/Remove note (per-exercise note), Remove exercise.
 - **lb/kg toggle** in the section header — app-wide display preference (`AppPreferencesStore.weightUnit`, defaults from locale). **Storage is always canonical kg** (HealthKit convention); display rounds to 0.1 so lb↔kg round-trips are stable.
-- **Exercise picker** (sheet): search field + muscle-group chips (Chest/Back/Legs/Shoulders/Arms/Core/Cardio/Flexibility/Other) + multi-select rows with checkmarks + one bottom CTA ("Add N exercises"). Typing an unknown name surfaces **Create "name"** → inline mini-form (muscle-group chips) → creates the catalog row and selects it. The catalog is per-user (`exercises` table), auto-built from logging; case-insensitive name uniqueness with a DB unique-index race backstop.
+- **Exercise picker** (sheet): system search field + muscle-group chips (Chest/Back/Legs/Shoulders/Arms/Core/Cardio/Flexibility/Other) + multi-select rows with checkmarks + one bottom CTA ("Add N exercises"). Typing an unknown name surfaces **Create "name"** → inline mini-form (muscle-group chips) → creates the catalog row and selects it. The catalog is per-user (`exercises` table), auto-built from logging; case-insensitive name uniqueness with a DB unique-index race backstop.
 - **Cards** (Timeline + Board) render a workout summary under the note body: one row per exercise (name + top set / cardio totals), capped (4 rows Timeline / 3 Board) with "+N more", plus an aggregate line ("3 exercises · 9 sets · 12,450 lb"; volume omitted for pure cardio).
 - **Server shape:** the `workout_sets` SQL view (security-invoker) flattens entries/sets to one row per set for chart queries; snake_case JSON keys (`exercise_id`, `weight_kg`, `duration_s`, `distance_m`) are a pinned contract (unit-tested).
 
@@ -607,7 +664,7 @@ Per-exercise progression view (wireframe Screen 5). Reached from the workout edi
 - **Chart:** Swift Charts line + points of the day's **top set** weight, with an **Est. 1RM** toggle (Epley: `w × (1 + reps/30)`; a 1-rep set estimates as its own weight). Monotone interpolation; scrub selection snaps to the nearest day and shows a tooltip ("225 lb × 5 · Jul 20").
 - **Weight axis doesn't start at zero** — it pads around the data range so progressions stay visible (Strong/Hevy convention). Distance charts keep a zero floor.
 - **Ranges:** 1M / 3M / 6M / All (default 3M). Stats compute over the FULL history regardless of range: Heaviest set, Best est. 1RM, Last session's top set, Days logged.
-- **Cardio-shaped histories** (no weighted sets) auto-switch to a total-distance-per-day chart and hide the weight metric toggle.
+- **Exercises without weights** chart what was logged: total distance, total time (planks, stretching), or most reps in a set (bodyweight). When there is more than one, the toggle switches between them.
 - **Recent list:** last 10 active days, newest first ("Wed, Jul 20 · 225 lb × 5 · 3 sets"). Rows are tappable only where the host provides day-navigation (dashboard); from the editor they're inert.
 - States: loading spinner, retry-able error, "No logs yet" empty state.
 
@@ -619,12 +676,32 @@ Per-exercise progression view (wireframe Screen 5). Reached from the workout edi
 
 Month overview of logged activity (wireframe Screen 6).
 
-- **Header:** serif month title ("July 2026") — tap it for a jump-to-date sheet (reuses `DatePickerSheet`); chevrons and horizontal swipe page months with a direction-aware slide; a **Today** pill appears under the header whenever the displayed month isn't the current one.
+- **Header:** navigation toolbar with the month as title, a jump-to-date button (reuses `DatePickerSheet`), chevrons, and **Today** whenever the displayed month isn't the current one. Horizontal swipe also pages months, with a direction-aware slide.
 - **Grid:** locale-aware (respects the calendar's first weekday), single-letter weekday header, leading/trailing blanks pad complete weeks.
 - **Day cells:** day number; up to **4 pigment dots** (one per note type present that day, canonical type order); day-mark **emoji** in the top-right corner; **sage ring** on today; active days get a raised `bg2` surface. Press-down scale feedback matches the week strip.
-- **Tap a day → Today tab at that date** (empty days too — the timeline's empty state + FAB is the "create here" affordance). **Long-press → day-mark emoji picker** (same shared picker + recents history as the week strip).
+- **Tap a day → Today tab at that date** (empty days too — the timeline's empty state + add button is the "create here" affordance). **Long-press → day-mark emoji picker** (same shared picker + recents history as the week strip).
 - **Legend:** only the types actually present in the displayed month.
 - **Data:** one narrow query per month (`occurred_at`, `type_id`), cached per month with stale-while-revalidate + ±1-month prefetch, so swipes render instantly and timeline edits can't leave the calendar permanently stale. Thin `LoadingBar` overlays during fetches.
+
+---
+
+## Library tab
+
+**Owns:** `Features/Library/{LibraryScreen, RecentlyDeletedScreen}.swift`, `Models/LibraryFilter.swift`, `Services/LibraryStore.swift`
+
+Every note, newest first, under month headings with a count. The Board's cards in two columns, each with its date below.
+
+- **Search** is the tab bar's own search field. Every word has to match somewhere: title, text, caption, list items, exercises, tags or the type's name. Case and accents don't matter, and `#dental` works like `dental`.
+- **Filter chips:** types widen the result (Recipe or Meal), tags narrow it (korean and spicy). Only filters that still lead somewhere are offered, plus the ones already on. Most used tags come first.
+- **Cards** open, pin, complete and delete like on the Board. The long-press menu adds **Go to day**.
+- **Data:** all notes are fetched once in pages, without background photos, then kept in step with every change made on this device. Pull to refresh, or reopening after a minute, picks up changes from other devices.
+- **Empty and failed states:** "No notes yet", "No notes with these filters", the system's no-results view, and "Couldn't load your notes" with **Try again**.
+
+### Recently Deleted
+
+Trash button in Library's toolbar. Deleted notes, most recent first, each with **Restore** (button or swipe). A restored note goes back to its own day. Needs a connection to load.
+
+Notes are kept until the account is deleted. There is no "Delete forever" or 30-day cleanup yet: occurrences of a repeating reminder share photo files, so removing one note's files could break another's.
 
 ---
 
@@ -634,13 +711,13 @@ Month overview of logged activity (wireframe Screen 6).
 
 The Progress tab (wireframe Screen 7, v1 scope — fixed widget order; Screen 8's reorder/hide customization is a tracked follow-up).
 
-- **Scope toggle:** Today ↔ This Week (design-system `Segmented`).
+- **Scope toggle:** Today ↔ This Week (system segmented `Picker`).
 - **Apple Health integration** (read-only): steps, active energy, exercise minutes, resting heart rate, HRV, sleep, workout sessions. **WHOOP, Oura, and Apple Watch data arrives via their Apple Health sync — no vendor OAuth.** Direct vendor APIs (WHOOP recovery %, Oura readiness) are Phase 2.
   - Until authorized, a **Connect Apple Health** card explains the value + passthrough and triggers the system permission sheet. Devices without Health (iPad) get an info card.
-  - Sleep rule: samples attribute to the day the session **ends** (wake-day); when multiple sources recorded the same night, the day reports the **largest single source's total** — never a sum (no double-counting Watch + WHOOP + Oura).
+  - Sleep rule: samples attribute to the day the session **ends** (wake-day), and anything ending after 6 PM counts toward the next morning; when multiple sources recorded the same night, the day reports the **largest single source's total** — never a sum (no double-counting Watch + WHOOP + Oura).
   - HealthKit's statistics queries dedupe overlapping step/energy sources natively.
-- **Widgets:** stat grid (steps, active kcal, sleep with a 7-day sparkline, resting HR + HRV; week scope shows 7-day averages) · workout sessions list (icon, duration, kcal, distance, source app/device) · **progression mini-chart** of the most recently logged exercise ("See all" → full progress screen; its recent rows jump the timeline) · **Coming up** (next 3 reminders; tap → that day) · **streak card**.
-- **Streak rule:** consecutive days with ≥1 note, counting back from today, with a grace rule — an unlogged today doesn't zero the streak until the day ends ("Log something today to keep it going").
+- **Widgets:** stat grid (steps, active kcal, sleep with a 7-day sparkline, resting HR + HRV; week scope shows 7-day averages) · workout sessions list (icon, duration, kcal, distance, source app/device) · **progression mini-chart** of the most recently logged exercise ("See all" → full progress screen; its recent rows jump the timeline) · **Coming up** (next 3 reminders, including ones not sent yet; tap → that day) · **streak card**.
+- **Streak rule:** consecutive days with ≥1 note, counting back from today, with a grace rule — an unlogged today doesn't zero the streak until the day ends ("Log something today to keep it going"). If it can't be loaded the card says so rather than showing zero.
 - Health widgets refresh on tab appearance and app foregrounding; journal widgets refetch on appearance. Health and journal loads run concurrently so neither can starve the other.
 
 - **Fetch cadence + manual refresh**: Health is fetched on tab appearance and app foregrounding (no periodic polling — HealthKit reads are on-device). The Health block's footer shows "Apple Health · updated 10:24 AM" with a refresh button, and the whole dashboard supports pull-to-refresh (also refetches journal widgets).
@@ -658,7 +735,8 @@ Photos.app-style. Built into the media editor.
 - **Crop rectangle** floats in canvas coordinates. Initially fills the visible image.
 - **Four corner handles** — white L-shapes, 18×18 visual / 36×36 hit target. Visible glyph is offset 9pt inward from the corner so it stays inside the rect (and inside the canvas) even when the crop equals the image bounds. Drag to resize.
   - **Free** mode: resize freely.
-  - Aspect-locked modes (1:1 / 4:3 / 3:4 / 16:9 / 9:16): resize maintains the locked aspect by anchoring on the corner opposite the dragged handle.
+  - Aspect-locked modes (1:1 / 4:3 / 3:4 / 16:9 / 9:16): resize maintains the locked aspect by anchoring on the corner opposite the dragged handle, also when it reaches the edge of the photo.
+  - Corners are adjustable with VoiceOver.
 - **Pinch (two-finger) on the canvas** — zooms the image in place around its center. Range 1×–5×. Offset re-clamps on every scale change so the displayed image always covers the base `imageRect`.
 - **Drag (single-finger) inside the crop rect** — pans the *image* under the rect (Apple Photos pattern: the rect is fixed, the image moves). Translation is clamped against the current scale so the displayed image always covers the base rect.
 - **Aspect chips row** — Free / 1:1 / 4:3 / 3:4 / 16:9 / 9:16. Selecting one resets zoom + pan and snaps the rect to that ratio centered inside the base image rect (matches Apple Photos: changing aspect is a clean state).
@@ -679,6 +757,8 @@ Full-screen viewer presented as a `RootView` overlay (so the underlying timeline
 ### Open / close zoom (Phase F.1.1b'.zoom)
 
 - Cards publish their image-area frame via `CardFrameKey`; on tap, `RootView` snapshots that frame onto `PresentedMedia` and animates `openProgress` from 0 (content at source-card frame) to 1 (content at fullscreen-fitted frame). The viewer interpolates `.frame` + `.position` between the two each render.
+- **Reduce Motion:** the viewer fades in place instead of zooming.
+- Frames are kept per tab, since the same photo can be in Today and Library.
 - Animation: `.smooth(duration: 0.5)` symmetric on both directions; the close keeps the overlay rendered for 510 ms via a deferred-clear `hidingMedia` slot so the close runs above the TabBar layer.
 - Constant 10pt corner radius matches the source card so the close-handoff has no corner-shape pop.
 - Source-card opacity gates on `MatchedGeometryModifier.visibleID` (covers `presentedMedia ?? hidingMedia`) so the card stays invisible across the entire close.
@@ -687,7 +767,7 @@ Full-screen viewer presented as a `RootView` overlay (so the underlying timeline
 
 `MediaViewerScreen` is a thin shared envelope that handles zoom interpolation, corner clip, drag-dismiss visual effect (`.scaleEffect(dismissScale).offset(dismissOffset)` applied at outer level), and chrome — the kind-specific content lives in `ImageMediaContent` / `VideoMediaContent`. Both write drag-dismiss state into bindings owned by the envelope so the visual effect is identical for image and video.
 
-- Top-trailing close button (X in `.ultraThinMaterial` 36pt circle).
+- Top-trailing close button (X in a 44pt glass circle, inside the safe area). VoiceOver's escape gesture closes too.
 - **Caption** (when present) — bottom gradient overlay (`.clear → .black @ 0.45`), white sans 15pt, 24pt horizontal padding, multiline-centered.
 - **Capture date** (when present) — same gradient zone as the caption, leading-aligned below it, white sans 12pt @ 0.85 opacity, locale-aware format (`Date.formatted(date: .abbreviated, time: .shortened)` — "Apr 27, 2026 at 8:42 PM" in en-US). Sourced from EXIF `DateTimeOriginal` for image library imports, `Date()` for camera captures (UIImage.jpegData strips EXIF), `AVAsset.creationDate` for videos. **Distinct from the note's `occurredAt`** — `occurredAt` is when the user logged the note; `capturedAt` is when the moment happened. Photos taken weeks ago and added to today's timeline still display their true capture date.
 - Bottom gradient is suppressed entirely when neither caption nor capturedAt is present (metadata-less screenshot → clean unobstructed bottom).
@@ -695,7 +775,7 @@ Full-screen viewer presented as a `RootView` overlay (so the underlying timeline
 
 ### Image content (`ImageMediaContent`)
 
-- Pinch to zoom 1×–5×, double-tap to toggle 1×↔2.5×, pan-when-zoomed.
+- Pinch to zoom 1×–5×, double-tap to toggle 1×↔2.5×, pan-when-zoomed. A zoomed photo can't be dragged off the screen.
 - **Drag-down to dismiss** at scale 1: image follows finger (vertical + horizontal), backdrop fades proportionally over 200pt, scales toward 0.7×. Commit threshold: translation > 120pt OR predicted velocity > 600pt. Below threshold, springs back via `.spring(response: 0.35, dampingFraction: 0.85)`.
 - The `DragGesture` uses `.global` coordinate space (not the SwiftUI default `.local`). The gesture's own writes drive `.scaleEffect` + `.offset` on the same view, so a `.local` space would shift under the finger and `value.translation` would oscillate — a positive feedback loop manifesting as violent shake / image splitting. `.global` reports translation in stable window coords. Ports must replicate this — the video equivalent uses `UIPanGestureRecognizer.translation(in:)` which is naturally screen-stable.
 - Thumbnail bytes (~80 KB HEIC) are sync-decoded in `init` so the very first zoom-in frame paints; full-resolution decode runs in `.task` and swaps in when ready.
@@ -703,6 +783,7 @@ Full-screen viewer presented as a `RootView` overlay (so the underlying timeline
 ### Video content (`VideoMediaContent`)
 
 - **Poster handoff during zoom** — `posterData` is sync-decoded in `init` and shown immediately so the open zoom has visible content from frame one (matches what the source card was showing). Crossfades to the live `AVPlayerViewController` once `currentItem.status == .readyToPlay` (polled at ~30 fps).
+- A video that can't load says so, with **Try again**.
 - AVKit chrome: scrubber, play/pause, mute, AirPlay (`showsPlaybackControls = true`, `videoGravity = .resizeAspect`).
 - **AVKit-coexisting drag-dismiss** — `UIPanGestureRecognizer` attached to the player view via `UIViewControllerRepresentable`. Delegate returns `true` from `shouldRecognizeSimultaneouslyWith` (coexists with all of AVKit's gestures) and only returns `true` from `gestureRecognizerShouldBegin` when initial velocity is vertical-dominant downward — so horizontal scrubs and taps fall through to AVKit untouched. Same translation/velocity thresholds as image.
 - **Auto-pause on dismiss** — `isDismissing` flips when the viewer's `performDismiss` runs (X button, drag-commit, or fallback). `.onChange` pauses the player synchronously so audio doesn't bleed through the close animation.
@@ -726,18 +807,23 @@ Full-screen viewer presented as a `RootView` overlay (so the underlying timeline
 
 ### Appearance
 
-- **Primary color** — `NavigationLink` to `PrimaryColorPickerScreen`. Row preview: trio of dots + theme name. Live-updates when changed.
-- **Note Types** — `NavigationLink` to `NoteTypePickerScreen`. Row preview: 7 overlapping circles colored by current per-type colors + summary string ("Default" / "1 customized" / "N customized").
+- **Primary color** — `NavigationLink` to `PrimaryColorPickerScreen`. Row preview: trio of dots + theme name. Live-updates when changed. When the app icon has another color, a row under the chosen color offers the same design in the new one ("Match your app icon?", **Change**). If iOS refuses, the row says so. App icon → **Suggest a matching icon** turns the offer off.
+- **Note types** — `NavigationLink` to `NoteTypePickerScreen`. Row preview: the first 5 types as overlapping circles in their current colors + summary string ("Default" / "1 customized" / "N customized").
   - Detail screen lists all 6 types; tap any to push a `TextColorPickerScreen` to pick from any palette swatch or "Default."
   - "Reset all" action on the parent screen.
-- **App Icon** — `NavigationLink` to `AppIconPickerScreen`. Row preview: tiny tile of the currently-installed icon + name (`UIApplication.shared.alternateIconName`). Picker is an 8-cell grid (Sage default + 7 alternates); tap calls `setAlternateIconName(_:)`.
+- **App icon** — `NavigationLink` to `AppIconPickerScreen`. Row preview: tiny tile of the currently-installed icon + name (`UIApplication.shared.alternateIconName`). Picker is a grid of two designs, plant and quote, in the 8 theme colors; tap calls `setAlternateIconName(_:)`.
+
+### Notifications
+
+- Shows whether reminders can alert. **Turn on** asks for permission the first time, and opens the system's settings if it was declined before.
 
 ### Account
 
 - **Signed in as** row — shows the user's email. Falls back to `Guest · {short-id}` for any leftover anonymous Keychain sessions; falls back to `—` / `Loading…` while `AuthStore` settles.
 - **Error** row — surfaces the latest `AuthStore.lastError` or sign-out error (workout-color text, monospaced small).
 - **Sign Out** button — destructive role. Calls `AuthStore.signOut()` → emits `.signedOut` → RootView swaps to `OnboardingScreen`. Disabled while in flight or when no user.
-- Account-deletion / connected-providers UI not shipped yet — see PROGRESS.md "Critical path → App Store."
+- **Delete account** — opens a screen that asks for the account's email before deleting everything. Notes waiting to be sent are erased from the device too.
+- Connecting a second sign-in provider has no UI yet — see PROGRESS.md "Critical path → App Store."
 
 ### About
 
@@ -776,13 +862,12 @@ Full-screen viewer presented as a `RootView` overlay (so the underlying timeline
 
 | File | Role |
 | --- | --- |
-| `FAB.swift` | 56pt sage floating action button. `FABAppearance` is the pure visual (used as the SwiftUI `Menu` label). |
+| `FilterChip.swift` | Capsule toggle for filters (Library, exercise picker). |
+| `NoticeToast.swift` | Glass toast with one action. See [Saving and syncing](#toasts-noticetoastswift). |
 | `KeepCard.swift` | Google Keep-style card on the Board. Two scaffolds: text (head + content) and full-bleed media (no head). Max height 480pt. |
 | `KeepGrid.swift` + `MasonryLayout.swift` | 2-column masonry — custom `Layout` (shortest-column-first, 12pt gap). Replaces HStack-of-VStacks for tight column packing. |
 | `NoteCard.swift` | Single-column card on the Timeline. Same dual scaffold (text vs full-bleed media). Max height 520pt. Level-1 shadow. |
 | `NoteBackgroundStyle.swift` | UI-layer background enum (`.none / .color / .image`) — the cards' input. |
-| `Segmented.swift` | Reusable pill segmented control (Timeline/Board, primary view picker). The Cards/Stack/Group sub-picker moved into a toolbar Menu in Phase E.5.13. |
-| `TabBar.swift` | Custom 5-column bottom navigation. |
 | `TypeBadge.swift` | 10pt colored dot + 11pt uppercase type label (rendered in `type.color`) + optional time in mono `fg2`. Phase E.5.14 bump from 8pt/10pt-grey for stronger type signal on Timeline cards. |
 | `PinButton.swift` | 13pt `pin` / `pin.fill` SF Symbol in honey-yellow with 32pt hit area. (Phase E.5.15 introduced; E.5.16 made it a status indicator — only shown on pinned cards. Tapping the visible glyph unpins.) The unpinned-state visual is retained for any future read-only contexts. |
 | `InlineMediaBlockView.swift` | Inline photo/video block (Phase E.5.18) used by KeepCard and NoteEditorScreen's attachments strip. Sizes via `MediaBlockSize.widthFraction` (~45% / ~75% / 100%); `isInteractive` toggle controls whether tapping opens fullscreen (cards) or is suppressed for a parent Menu (editor). Video blocks support first-tap muted inline playback (Phase F.1.2.inlinevideo) — tap once to play, tap again to open fullscreen. |
@@ -842,17 +927,19 @@ Full-screen viewer presented as a `RootView` overlay (so the underlying timeline
 
 ## Persistence stores
 
-All `@Observable` singletons. None hit Supabase yet — Phase F follow-up.
+All `@Observable` singletons, except `NoteOutbox`, which `TimelineStore` owns.
 
 | Store | Backed by | Scope | Purpose |
 | --- | --- | --- | --- |
-| `TimelineStore` | in-memory (seeded with `MockNotes.today`) | session | Source of truth for the day's notes. `.add(_:)` is the editor-save path. |
+| `TimelineStore` | Supabase, with unsent changes in `NoteOutbox` | session + unsent | Source of truth for notes by day. Every write goes through it. |
+| `NoteOutbox` | files, per user | persistent until sent | Changes the server hasn't confirmed. |
+| `LibraryStore` | Supabase | session | Every note, for Library. Follows `TimelineStore`'s changes. |
 | `ThemeStore` | UserDefaults | persistent | Selected primary color theme. |
 | `NoteTypeStyleStore` | UserDefaults | persistent | Per-`NoteType` color overrides (Settings → Note Types). |
 | `AppPreferencesStore` | UserDefaults | persistent | Behavioral defaults (e.g., `defaultTodayView`). |
 | `NoteDraftStore` | in-memory | session | Recovers in-progress text-note edits across accidental sheet dismiss. |
 | `CardsViewOrderStore` | in-memory | session | Custom note ordering for the Cards Board layout. |
-| `PinStore` | in-memory | session | Set of pinned note ids (Phase E.5.15). Drives the "Pinned" section at the top of Timeline + every Board sub-mode, plus the visible pin glyph on each card. |
+| `PinStore` | Supabase (`notes.pinned_at`) | session cache | Set of pinned note ids (Phase E.5.15). Drives the "Pinned" section at the top of Timeline + every Board sub-mode, plus the visible pin glyph on each card. |
 | `ExerciseStore` | Supabase (`exercises` + `workout_sets` view) | session | Exercise catalog + last-logged captions for the picker and dashboard. Loaded lazily on first workout surface. |
 | `MonthSummaryStore` | Supabase (`notes` narrow projection) | session | Per-month day→note-type sets for the Calendar grid. Stale-while-revalidate + ±1-month prefetch. |
 | `HealthStore` | HealthKit (device-local) | session | Connection state + last 7 days of Health metrics/workouts for the dashboard. Not reset on sign-out (the phone's Health data isn't account-scoped). |
@@ -869,15 +956,13 @@ Repository services (read-only) for JSON-backed catalogs:
 
 These are deferred. When porting, don't rebuild them on Android either — match the Phase-1 surface so we keep platforms in step.
 
-- Camera capture (UIImagePickerController + `NSCameraUsageDescription`).
 - Inline text formatting toggles (bold / italic / underline / strikethrough).
 - Auto-bullet on `-` and Apple-Notes-style checkboxes inside text notes.
-- Inline image attachments inside text notes (recommend Apple-Notes-style flow when this lands).
-- Real Library tab (still a placeholder; Calendar + Progress shipped 2026-07-22).
+- "Delete forever" and automatic cleanup of Recently Deleted (needs a rule for shared photo files, and a scheduled job).
+- Reading days offline that were never loaded.
 - Dashboard widget customization — reorder/hide (wireframe Screen 8).
 - Direct WHOOP / Oura API integrations (recovery %, readiness score — the fields that never reach Apple Health). Requires vendor OAuth apps; core sleep/workout/HR data already flows through the Health integration.
 - Drag-to-reorder on Stack and Group Board layouts (only Cards layout is reorderable in Phase 1).
-- Backdating a note (the editor stamps `Date.now` only).
 
 ---
 
