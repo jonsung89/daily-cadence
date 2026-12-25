@@ -212,15 +212,13 @@ struct OnboardingChrome<Hero: View, Control: View>: View {
                 onPrimary()
             } label: {
                 Text(primaryLabel)
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Color.DS.fgOnAccent)
+                    .font(.headline)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 50)
-                    .background(Color.DS.sage)
-                    .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+                    .frame(minHeight: 36)
             }
+            .buttonStyle(.glassProminent)
+            .tint(Color.DS.sage)
             .disabled(!isPrimaryEnabled)
-            .opacity(isPrimaryEnabled ? 1.0 : 0.4)
 
             if let secondaryLabel, let onSecondary {
                 Button(secondaryLabel) {

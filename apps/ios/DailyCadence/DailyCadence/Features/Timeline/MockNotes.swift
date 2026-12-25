@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// A stand-in for the real `Note` model (which lands once we wire Supabase).
@@ -14,7 +15,15 @@ import Foundation
 /// user taps chips in the inline `StyleToolbar`. Title is still a `String`
 /// — titles read better with uniform styling, and keeping it plain limits
 /// the scope of the model migration.
-struct MockNote: Identifiable, Hashable {
+///
+/// **Changing a note:** copy it and set the fields you mean to change
+/// (`var edited = note; edited.completedAt = .now`). Don't rebuild one through
+/// `init` — every field you forget silently resets to its default and is then
+/// saved that way.
+///
+/// `Codable` is for the on-device outbox (`NoteOutbox`), not the server; the
+/// wire format lives in `NotesRepository`.
+struct MockNote: Identifiable, Hashable, Codable {
     let id: UUID
 
     /// When this note happened (or is scheduled). Source of truth for both
@@ -27,33 +36,33 @@ struct MockNote: Identifiable, Hashable {
     /// `time: String`) so the editor can stamp arbitrary date+time, the
     /// repository round-trips a real timestamptz, and date-range filtering
     /// for day navigation is simple.
-    let occurredAt: Date?
+    var occurredAt: Date?
 
-    let type: NoteType
-    let content: Content
+    var type: NoteType
+    var content: Content
     /// Optional per-note background. `nil` means "use the default for this
     /// card type" (white surface in NoteCard, type-tinted softColor in KeepCard).
-    let background: Background?
+    var background: Background?
     /// Optional styling override for the note's title text (font + color).
     /// `nil` = use the card's default title styling. See `TextStyle`.
     ///
     /// > Title-only — message styling moved to per-character `AttributedString`
     /// > runs in Phase E.2. Mixed runs within a single message can no longer
     /// > be expressed as a single `TextStyle`.
-    let titleStyle: TextStyle?
+    var titleStyle: TextStyle?
 
     /// Minutes-before-`occurredAt` that the OS notification center should
     /// fire. Empty = the note is not a reminder. Mirrors the
     /// `notes.notification_offsets int[]` column. The reminder editor
     /// lets the user toggle these chips; the time-horizon cascade in
     /// `ReminderOffsetCascade` seeds reasonable defaults.
-    let notificationOffsets: [Int]
+    var notificationOffsets: [Int]
 
     /// Recurrence rule for repeating reminders. `nil` = doesn't repeat
     /// (also implicitly true when this note isn't a reminder at all).
     /// Mirrors the `notes.repeat_rule jsonb` column. Next-occurrence
     /// spawning lands in Chunk 6.
-    let repeatRule: RepeatRule?
+    var repeatRule: RepeatRule?
 
     /// Free-form tags applied to this note. Mirrors the `notes.tags
     /// text[]` column. Stored in canonical form (lowercased,
@@ -61,24 +70,24 @@ struct MockNote: Identifiable, Hashable {
     /// input site. Schema enforces `cardinality(tags) <= 8` via CHECK.
     /// Searching `#dental` two years from now should surface every
     /// note tagged `dental`, regardless of type.
-    let tags: [String]
+    var tags: [String]
 
     /// When the user marked this reminder done. `nil` = still active
     /// (or the note isn't a reminder). Read-only on the iOS side —
     /// dedicated `NotesRepository.markCompleted` PATCH sets it; the
     /// general UPDATE path leaves it untouched.
-    let completedAt: Date?
+    var completedAt: Date?
 
     /// When the user marked this reminder as "didn't happen as
     /// planned." Mutually exclusive with `completedAt` in practice
     /// (the long-press menu surfaces them as separate actions).
-    let cancelledAt: Date?
+    var cancelledAt: Date?
 
     /// For recurring reminders that spawned a next occurrence, the
     /// previous occurrence's id. Walking the chain backward gives the
     /// longitudinal history ("find last dental visit"). `nil` = the
     /// first occurrence in its chain, or not a recurring reminder.
-    let recurredFromId: UUID?
+    var recurredFromId: UUID?
 
     /// Structured exercise log for workout notes (Beyond-MVP block).
     /// Empty for non-workout notes. Rides alongside the `.text` content
@@ -87,25 +96,39 @@ struct MockNote: Identifiable, Hashable {
     /// Kept attached even if the user re-types the note away from
     /// `.workout` — switching back restores the log instead of silently
     /// destroying it.
-    let workoutEntries: [WorkoutEntry]
+    var workoutEntries: [WorkoutEntry]
 
     /// Session length in seconds (start = `occurredAt`, end = start +
     /// duration). Rides the workout envelope in `structured_data` as
     /// `duration_s`. `nil` = not tracked for this session.
-    let workoutDurationSeconds: Int?
+    var workoutDurationSeconds: Int?
 
     /// Non-nil when this note was auto-imported from an Apple Health
     /// workout session — holds the HK session UUID (lowercased) for
     /// dedupe. Rides `structured_data` as `{"kind": "health_import",
     /// "hk_uuid": ...}`. Cards render a provenance chip; deleting the
     /// note leaves a tombstone row so the session never re-imports.
-    let healthImportUUID: String?
+    var healthImportUUID: String?
+
+    /// When the user pinned this note. `nil` = not pinned. Mirrors
+    /// `notes.pinned_at`; `PinStore` is the live source the cards read.
+    var pinnedAt: Date? = nil
+
+    /// Server columns this device couldn't read: a background whose photo
+    /// failed to download, or data written by a newer app version. The note
+    /// shows without them, and saving it must leave them alone rather than
+    /// clear them. See `NotesRepository.NoteRowWrite`.
+    var unreadColumns: Set<UnreadColumn> = []
+
+    enum UnreadColumn: String, Codable, Hashable {
+        case background, structuredData, repeatRule
+    }
 
     /// Typed content variants. Mirrors the `kind` field in the design
     /// system's `Timeline.jsx` keepItems (`title` / `body` / `stat` / `list`
     /// / `quote`). In production these will be driven by per-type editor
     /// fields on the real `Note` model.
-    enum Content: Hashable {
+    enum Content: Hashable, Codable {
         /// Title (plain `String`) + a vertical list of body blocks
         /// (paragraphs of rich text and inline media). Phase E.5.18
         /// migrated this from a single `AttributedString?` message to a
@@ -132,7 +155,7 @@ struct MockNote: Identifiable, Hashable {
     ///   user-chosen opacity. Phase D.2.1 ships PhotosPicker integration with
     ///   auto scale-to-fill rendering. Interactive pan/zoom crop is deferred
     ///   to D.2.2.
-    enum Background: Hashable {
+    enum Background: Hashable, Codable {
         case color(swatchId: String)
         case image(ImageBackground)
     }
@@ -141,12 +164,14 @@ struct MockNote: Identifiable, Hashable {
     /// MVP; Phase F+ will swap this to a Supabase Storage URL once we wire
     /// real persistence (the case shape stays the same — `imageData` becomes
     /// "loaded data" backed by a remote fetch).
-    struct ImageBackground: Hashable {
+    struct ImageBackground: Hashable, Codable {
         /// Raw image bytes — JPEG / PNG / HEIC. iOS decodes via `UIImage(data:)`.
         let imageData: Data
         /// 0.0 ... 1.0. The image is rendered over `bg-2` so high opacity
         /// reads "photo on cream", lower opacity reads "subtle texture."
-        var opacity: Double
+        /// Immutable: `cacheKey` stands for this exact image and opacity, so
+        /// a different opacity is a new `ImageBackground` without one.
+        let opacity: Double
         /// Phase F.1.2.bgcache — stable identifier used as the
         /// `BackgroundImageCache` key. For server-fetched backgrounds
         /// this is the `backgrounds.id.uuidString` (immutable per row).
@@ -162,36 +187,63 @@ struct MockNote: Identifiable, Hashable {
             self.opacity = max(0, min(1, opacity))
             self.cacheKey = cacheKey
         }
+
+        /// The saved `backgrounds` row this image and opacity came from, or
+        /// `nil` when it's new and still has to be uploaded.
+        var savedRowId: UUID? { cacheKey.flatMap(UUID.init(uuidString:)) }
     }
 
     /// Builds the next occurrence of a recurring reminder per the
     /// note's `repeatRule`. Returns `nil` for non-reminder notes,
     /// notes without a `repeatRule`, or notes without an `occurredAt`.
     ///
-    /// Pure — no I/O. The caller (`TimelineStore.markCompleted`)
-    /// persists the returned note via `NotesRepository.insert`.
-    /// Spec §4.4 — content fields copied verbatim, `occurredAt`
-    /// advanced by the rule, resolution fields cleared, fresh `id`,
-    /// `recurredFromId` set to this note's id.
-    func nextOccurrence(calendar: Calendar = .current) -> MockNote? {
+    /// Pure — no I/O. `TimelineStore.markCompleted` persists the result.
+    /// Spec §4.4 — content fields copied, `occurredAt` advanced by the
+    /// rule, resolution fields cleared, `recurredFromId` set to this
+    /// note's id. Two refinements on the original "advance once":
+    ///
+    /// - A reminder finished late advances until it's in the future. A
+    ///   daily reminder due Monday and ticked off Thursday would
+    ///   otherwise spawn Tuesday's — already past, so it never fires and
+    ///   the series quietly ends.
+    /// - The id is derived from this note's id, so done → undo → done
+    ///   lands on the same row instead of creating a second series.
+    ///
+    /// A logged workout isn't copied: those sets were performed once, and
+    /// carrying them forward would count them twice in exercise charts.
+    func nextOccurrence(calendar: Calendar = .current, now: Date = .now) -> MockNote? {
         guard let rule = repeatRule, let occurredAt else { return nil }
-        return MockNote(
-            id: UUID(),
-            occurredAt: rule.nextOccurrence(after: occurredAt, calendar: calendar),
+        var next = MockNote(
+            id: Self.nextOccurrenceId(for: id),
+            occurredAt: rule.nextOccurrence(after: occurredAt, notBefore: now, calendar: calendar),
             type: type,
             content: content,
             background: background,
             titleStyle: titleStyle,
             notificationOffsets: notificationOffsets,
-            repeatRule: repeatRule,
+            repeatRule: rule.carriedForward(from: occurredAt, calendar: calendar),
             tags: tags,
-            completedAt: nil,
-            cancelledAt: nil,
-            recurredFromId: id,
-            workoutEntries: workoutEntries,
-            workoutDurationSeconds: workoutDurationSeconds,
-            healthImportUUID: healthImportUUID
+            recurredFromId: id
         )
+        next.unreadColumns = unreadColumns
+        // Planned exercises carry over; the performed sets don't.
+        next.workoutEntries = workoutEntries.map { entry in
+            var planned = entry
+            planned.sets = []
+            return planned
+        }
+        return next
+    }
+
+    /// Stable id for the occurrence that follows `id`: the same input always
+    /// gives the same output, on every device.
+    static func nextOccurrenceId(for id: UUID) -> UUID {
+        let digest = SHA256.hash(data: Data("next-occurrence:\(id.uuidString.lowercased())".utf8))
+        var b = Array(digest.prefix(16))
+        b[6] = (b[6] & 0x0F) | 0x50  // version 5 (name-based)
+        b[8] = (b[8] & 0x3F) | 0x80  // RFC 4122 variant
+        return UUID(uuid: (b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+                           b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]))
     }
 
     init(

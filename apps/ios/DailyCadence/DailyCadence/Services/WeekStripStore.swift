@@ -38,6 +38,9 @@ final class WeekStripStore {
     private(set) var weekStart: Date?
 
     private(set) var isLoading: Bool = false
+    /// `false` while the week on screen couldn't be fetched, so the next call
+    /// tries again.
+    @ObservationIgnored private var isComplete = false
 
     private let repository: NotesRepository
     private let log = Logger(subsystem: "com.jonsung.DailyCadence", category: "WeekStripStore")
@@ -56,17 +59,21 @@ final class WeekStripStore {
         daysWithNotes = []
         weekStart = nil
         isLoading = false
+        isComplete = false
         log.info("Reset for user change")
     }
 
     /// Fetches the days-with-notes set for the week containing `day`.
     /// Idempotent — same-week calls short-circuit. Cancellation-safe;
     /// failures keep the prior set rather than wiping to empty.
-    func load(userId: UUID, day: Date) async {
+    /// `force` refetches a week that's already loaded.
+    /// `unsentDays` have notes the server doesn't know about yet.
+    func load(userId: UUID, day: Date, force: Bool = false, unsentDays: Set<Date>? = nil) async {
         let cal = Calendar.current
         guard let interval = cal.dateInterval(of: .weekOfYear, for: day) else { return }
         let normalizedStart = cal.startOfDay(for: interval.start)
-        if normalizedStart == weekStart { return }
+        if normalizedStart == weekStart, isComplete, !force { return }
+        let unsentDays = (unsentDays ?? TimelineStore.shared.unsentDays).filter { $0 >= interval.start && $0 < interval.end }
         isLoading = true
         do {
             let days = try await repository.fetchDaysWithNotes(
@@ -74,12 +81,19 @@ final class WeekStripStore {
                 weekContaining: day
             )
             weekStart = normalizedStart
-            daysWithNotes = days
+            daysWithNotes = days.union(unsentDays)
+            isComplete = true
             log.info("Loaded \(days.count) filled days for week starting \(normalizedStart)")
         } catch is CancellationError {
             log.debug("WeekStripStore.load cancelled")
         } catch {
             log.error("WeekStripStore.load failed: \(error.localizedDescription)")
+            if weekStart != normalizedStart {
+                weekStart = normalizedStart
+                let saved = LibraryStore.shared.notes(in: interval).compactMap(\.occurredAt)
+                daysWithNotes = unsentDays.union(saved.map(cal.startOfDay))
+                isComplete = false
+            }
         }
         isLoading = false
     }
@@ -106,22 +120,6 @@ final class WeekStripStore {
         if remainingForDay == 0 {
             daysWithNotes.remove(day)
         }
-    }
-
-    /// Optimistic update — when a note's `occurredAt` changes (user
-    /// edited the time), we may need to add the new day OR remove the
-    /// old day depending on remaining-count for each side.
-    func noteUpdated(
-        oldOccurredAt: Date?,
-        newOccurredAt: Date?,
-        oldDayRemaining: Int
-    ) {
-        // The "add" side is unconditional — adding a note to a day
-        // always fills that day's dot (or is already filled).
-        noteAdded(occurredAt: newOccurredAt)
-        // The "remove" side only fires when the old day's note count
-        // goes to zero (i.e., the moved note was the only one there).
-        noteRemoved(occurredAt: oldOccurredAt, remainingForDay: oldDayRemaining)
     }
 
     /// True if `day` (already normalized to startOfDay) falls within

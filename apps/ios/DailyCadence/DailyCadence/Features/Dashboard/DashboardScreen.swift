@@ -25,7 +25,9 @@ struct DashboardScreen: View {
     }
 
     @State private var scope: Scope = .today
-    @State private var streakDays: Set<Date> = []
+    /// `nil` until it has loaded. Kept through a failed refresh.
+    @State private var streakDays: Set<Date>?
+    @State private var streakLoadFailed = false
     @State private var upcoming: [ReminderCandidate] = []
     /// Most recently logged exercise + its history, for the mini chart.
     @State private var featuredExercise: Exercise? = nil
@@ -37,6 +39,13 @@ struct DashboardScreen: View {
     private var health: HealthStore { .shared }
 
     var body: some View {
+        NavigationStack {
+            widgets
+                .navigationTitle("Progress")
+        }
+    }
+
+    private var widgets: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 scopePicker
@@ -53,7 +62,7 @@ struct DashboardScreen: View {
                     progressionCard
                 }
 
-                if !upcoming.isEmpty {
+                if !comingUp.isEmpty {
                     remindersCard
                 }
 
@@ -87,10 +96,7 @@ struct DashboardScreen: View {
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
-                Task {
-                    await health.refreshConnection()
-                    await health.refresh()
-                }
+                Task { await refreshEverything() }
             }
         }
         .sheet(isPresented: $isProgressSheetPresented) {
@@ -120,9 +126,10 @@ struct DashboardScreen: View {
     /// Full manual refresh: connection re-check + Health pull + journal
     /// widgets. Wired to pull-to-refresh and the footer button.
     private func refreshEverything() async {
+        async let journal: Void = loadJournalWidgets()
         await health.refreshConnection()
         await health.refresh()
-        await loadJournalWidgets()
+        await journal
     }
 
     /// "Apple Health · updated 10:24 AM" + a manual refresh affordance.
@@ -142,12 +149,12 @@ struct DashboardScreen: View {
                     ProgressView()
                         .tint(Color.DS.sageDeep)
                         .scaleEffect(0.7)
-                        .frame(width: 22, height: 22)
+                        .frame(width: 44, height: 44)
                 } else {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Color.DS.sageDeep)
-                        .frame(width: 22, height: 22)
+                        .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
             }
@@ -175,23 +182,33 @@ struct DashboardScreen: View {
         // Streak window: a year back is far beyond any realistic streak
         // we need to display precisely.
         if let since = cal.date(byAdding: .day, value: -366, to: cal.startOfDay(for: .now)) {
-            streakDays = (try? await NotesRepository.shared.fetchActiveDays(userId: userId, since: since)) ?? []
+            do {
+                streakDays = try await NotesRepository.shared.fetchActiveDays(userId: userId, since: since)
+                streakLoadFailed = false
+            } catch {
+                streakLoadFailed = true
+            }
         }
-        upcoming = (try? await NotesRepository.shared.fetchUpcomingReminders(userId: userId, limit: 8))
-            .map { Array($0.prefix(3)) } ?? []
+        if let saved = try? await NotesRepository.shared.fetchUpcomingReminders(userId: userId, limit: 8) {
+            let store = TimelineStore.shared
+            upcoming = (saved.filter { !store.unsentNoteIds.contains($0.noteId) } + store.unsentReminders)
+                .sorted { $0.occurredAt < $1.occurredAt }
+        }
 
         // Featured progression: the most recently logged catalog
         // exercise. Quietly absent until the user logs workouts.
-        if !ExerciseStore.shared.hasLoaded {
+        if ExerciseStore.shared.needsLoad {
             await ExerciseStore.shared.load(userId: userId)
         }
         if let (exerciseId, _) = ExerciseStore.shared.lastLogged.max(by: { $0.value.date < $1.value.date }),
            let exercise = ExerciseStore.shared.exercises.first(where: { $0.id == exerciseId }) {
             featuredExercise = exercise
-            featuredSamples = (try? await ExerciseRepository.shared.fetchHistory(
+            if let samples = try? await ExerciseRepository.shared.fetchHistory(
                 exerciseId: exercise.id,
                 userId: userId
-            )) ?? []
+            ) {
+                featuredSamples = samples
+            }
         } else {
             featuredExercise = nil
             featuredSamples = []
@@ -201,13 +218,11 @@ struct DashboardScreen: View {
     // MARK: - Scope
 
     private var scopePicker: some View {
-        Segmented(
-            options: [
-                SegmentedOption(id: Scope.today, title: "Today"),
-                SegmentedOption(id: Scope.week, title: "This Week"),
-            ],
-            selection: $scope
-        )
+        Picker("Period", selection: $scope) {
+            Text("Today").tag(Scope.today)
+            Text("This Week").tag(Scope.week)
+        }
+        .pickerStyle(.segmented)
     }
 
     // MARK: - Health gate
@@ -240,7 +255,7 @@ struct DashboardScreen: View {
                     .font(.DS.sans(size: 17, weight: .semibold))
                     .foregroundStyle(Color.DS.ink)
             }
-            Text("See your steps, sleep, heart data, and workouts here — next to what you journal. WHOOP, Oura, and Apple Watch all flow in automatically once they sync to Health.")
+            Text("See your steps, sleep, heart data, and workouts here, next to what you journal. WHOOP, Oura, and Apple Watch all flow in automatically once they sync to Health.")
                 .font(.DS.sans(size: 13, weight: .regular))
                 .foregroundStyle(Color.DS.ink.opacity(0.7))
                 .lineSpacing(3)
@@ -251,13 +266,10 @@ struct DashboardScreen: View {
                     .font(.DS.sans(size: 15, weight: .semibold))
                     .foregroundStyle(Color.DS.bg1)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 11)
-                    .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color.DS.sageDeep)
-                    )
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.borderedProminent)
+            .tint(Color.DS.sageDeep)
+            .controlSize(.large)
             .accessibilityIdentifier("connectHealthButton")
         }
         .padding(16)
@@ -451,7 +463,7 @@ struct DashboardScreen: View {
             }
             if sessions.isEmpty {
                 Text(scope == .today
-                     ? "Nothing yet — sessions from Watch, WHOOP, or Oura show up here."
+                     ? "Nothing yet. Sessions from Watch, WHOOP, or Oura show up here."
                      : "No sessions recorded this week.")
                     .font(.DS.sans(size: 13, weight: .regular))
                     .foregroundStyle(Color.DS.ink.opacity(0.55))
@@ -517,9 +529,10 @@ struct DashboardScreen: View {
     @ViewBuilder
     private var progressionCard: some View {
         if let exercise = featuredExercise {
+            let metric = ExerciseProgressModel.availableMetrics(featuredSamples).first ?? .topSet
             let points = ExerciseProgressModel.dayPoints(
                 ExerciseProgressModel.filter(featuredSamples, range: .threeMonths),
-                metric: .topSet
+                metric: metric
             )
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
@@ -532,16 +545,22 @@ struct DashboardScreen: View {
                 }
                 if points.count >= 2 {
                     let unit = AppPreferencesStore.shared.weightUnit
+                    let usesMiles = Locale.current.measurementSystem == .us
                     Chart(points) { point in
                         LineMark(
                             x: .value("Day", point.day, unit: .day),
-                            y: .value("Weight", unit.displayValue(fromKg: point.value))
+                            y: .value(metric.title, metric.displayValue(
+                                point.value, weightUnit: unit, usesMiles: usesMiles
+                            ))
                         )
                         .foregroundStyle(Color.DS.sage)
                         .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round))
                         .interpolationMethod(.monotone)
                     }
                     .chartXAxis(.hidden)
+                    // From the data's own floor. Starting at zero squashes a
+                    // 200 to 225 lb climb into a flat line.
+                    .chartYScale(domain: .automatic(includesZero: false))
                     .chartYAxis {
                         AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { value in
                             AxisValueLabel {
@@ -567,11 +586,17 @@ struct DashboardScreen: View {
 
     // MARK: - Upcoming reminders
 
+    /// The next three. Filtered here too, since some may have passed since
+    /// they were fetched.
+    private var comingUp: [ReminderCandidate] {
+        Array(upcoming.filter { $0.occurredAt > .now }.prefix(3))
+    }
+
     private var remindersCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionLabel("Coming up")
             VStack(spacing: 0) {
-                ForEach(Array(upcoming.enumerated()), id: \.element.noteId) { index, reminder in
+                ForEach(Array(comingUp.enumerated()), id: \.element.noteId) { index, reminder in
                     Button {
                         onOpenDay(Calendar.current.startOfDay(for: reminder.occurredAt))
                     } label: {
@@ -594,7 +619,7 @@ struct DashboardScreen: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    if index < upcoming.count - 1 {
+                    if index < comingUp.count - 1 {
                         Divider().background(Color.DS.border1.opacity(0.6))
                     }
                 }
@@ -607,8 +632,16 @@ struct DashboardScreen: View {
     // MARK: - Streak
 
     private var streakCard: some View {
-        let streak = StreakMath.currentStreak(activeDays: streakDays, today: .now)
-        let pending = StreakMath.todayPending(activeDays: streakDays, today: .now)
+        let days = streakDays ?? []
+        let streak = StreakMath.currentStreak(activeDays: days, today: .now)
+        let pending = StreakMath.todayPending(activeDays: days, today: .now)
+        let (title, caption) = if streakDays != nil {
+            (streak == 0 ? "Start a streak" : "\(streak)-day streak", streakCaption(streak: streak, pending: pending))
+        } else if streakLoadFailed {
+            ("Couldn't load your streak", "Pull down to try again.")
+        } else {
+            ("Your streak", "Counting your days…")
+        }
         return HStack(spacing: 12) {
             Image(systemName: "flame")
                 .font(.system(size: 18, weight: .semibold))
@@ -616,10 +649,10 @@ struct DashboardScreen: View {
                 .frame(width: 38, height: 38)
                 .background(Circle().fill(Color.DS.workout.opacity(0.14)))
             VStack(alignment: .leading, spacing: 2) {
-                Text(streak == 0 ? "Start a streak" : "\(streak)-day streak")
+                Text(title)
                     .font(.DS.sans(size: 17, weight: .semibold))
                     .foregroundStyle(Color.DS.ink)
-                Text(streakCaption(streak: streak, pending: pending))
+                Text(caption)
                     .font(.DS.sans(size: 12, weight: .regular))
                     .foregroundStyle(Color.DS.fg2)
             }
@@ -632,7 +665,7 @@ struct DashboardScreen: View {
     private func streakCaption(streak: Int, pending: Bool) -> String {
         if streak == 0 { return "Log anything today and it counts." }
         if pending { return "Log something today to keep it going." }
-        return "Today's logged — see you tomorrow."
+        return "Today's logged. See you tomorrow."
     }
 
     // MARK: - Shared surface

@@ -81,10 +81,7 @@ enum HealthAutoImporter {
             }
             if inserted > 0 {
                 log.info("Auto-imported \(inserted) Health session(s)")
-                // Invalidate day caches so timelines pick the new cards
-                // up on next look; refresh the visible day immediately.
-                TimelineStore.shared.clearDayCache()
-                TimelineStore.shared.refreshCurrentDay()
+                await TimelineStore.shared.reload(userId: userId)
             }
         } catch {
             log.error("Import pass failed: \(error.localizedDescription)")

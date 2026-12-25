@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Observation
 import OSLog
 import SwiftUI
@@ -10,15 +11,17 @@ import UIKit
 /// finishes its bootstrap, `load(userId:)` fetches the user's persisted
 /// notes from Supabase and populates the list.
 ///
-/// **Mutations stay synchronous to callers.** `add(_:)` and `delete(noteId:)`
-/// update the in-memory list immediately and spawn an internal `Task` to
-/// persist in the background — the editor's Save button dismisses the
-/// sheet without waiting on the network. On insert success the optimistic
-/// row's UUID gets swapped for the server-canonical one so subsequent
-/// edits/deletes target the right row. On insert failure the optimistic
-/// row is reverted and `lastError` is set; on delete failure we don't
-/// revert (user already saw the note disappear) but `lastError` surfaces
-/// for diagnostics.
+/// **Mutations stay synchronous to callers.** `add`, `update`, `delete` and
+/// the status changes update the in-memory days at once, record the change in
+/// `NoteOutbox` (on disk, so it survives the app being closed), and send it
+/// from there. Nothing the user wrote is dropped when a save fails: the note
+/// stays on screen, `unsavedNoteIds` lists it, and the change is retried when
+/// the app returns to the foreground, the network comes back, or the user
+/// asks.
+///
+/// **One save at a time per note.** `sync(_:)` sends a note's changes in
+/// order and picks up edits made while it was busy, so an edit during a video
+/// upload can't overtake the insert it depends on.
 ///
 /// **Seed behavior:** at runtime, `notes` starts empty and is populated by
 /// `load(userId:)`. Showing fake mock notes for the brief window before
@@ -64,9 +67,9 @@ final class TimelineStore {
     /// - `RootView` calls `refreshCurrentDay()` on `scenePhase == .active`
     ///   to belt-and-suspender the suspended-across-midnight case.
     ///
-    /// `selectedDate` is **not** auto-advanced when this changes. The
-    /// user explicitly chose what day to view; midnight shouldn't yank
-    /// them. The Today pill becomes their way back.
+    /// `selectedDate` moves along only when it was on today. Someone who left
+    /// the app on Today overnight expects this morning's note to land on this
+    /// morning; someone reading last Tuesday stays there.
     private(set) var currentDay: Date = Calendar.current.startOfDay(for: .now)
 
     /// `true` once a load has completed for the **current** `selectedDate`.
@@ -74,8 +77,29 @@ final class TimelineStore {
     /// briefly on day-switches (matches the cold-launch loading UX).
     private(set) var hasLoaded = false
 
-    /// Last failure surface for `load` / `add` / `delete`. UI can read this
-    /// to render a toast or banner; cleared on the next successful op.
+    /// `true` when the last fetch for the current day failed, so the screen
+    /// can say so instead of claiming the day is empty.
+    private(set) var loadFailed = false
+    /// Goes up when a day loads after it had failed. What else couldn't load
+    /// at the time (week strip, day marks, nearby days) follows this to try
+    /// again.
+    private(set) var recoveries = 0
+
+    /// Notes with a change that couldn't be sent. Safe on this device; the
+    /// timeline shows a banner with a retry while this isn't empty.
+    private(set) var unsavedNoteIds: Set<UUID> = []
+
+    /// Something the user should know about their last action, with a way to
+    /// act on it. Shown as a brief toast.
+    var notice: Notice?
+
+    enum Notice: Equatable {
+        /// The note belongs to a different day than the one on screen.
+        case savedToOtherDay(Date)
+        case deleted(MockNote)
+    }
+
+    /// Technical detail of the last failure, for diagnostics.
     private(set) var lastError: String?
 
     /// Phase F.1.2.daycache — in-memory cache of previously-loaded days
@@ -103,47 +127,41 @@ final class TimelineStore {
     /// reads `notesByDay[itsDay]` re-renders when that key mutates.
     private(set) var notesByDay: [Date: [MockNote]] = [:]
 
-    /// Note IDs whose optimistic insert is in flight to the server.
-    /// Two consumers respect this set:
-    ///
-    /// 1. `mergeFetched` — does NOT drop pending notes from `notes`,
-    ///    even if they're absent from the server response. Otherwise
-    ///    a refetch that lands while the insert is still uploading
-    ///    (common for video notes with HEVC re-encode + Storage upload)
-    ///    removes the optimistic row mid-flight.
-    /// 2. `persistAdd`'s race guard — only treats a missing-from-`notes`
-    ///    note as a user delete if the ID is no longer pending. A
-    ///    pending ID dropped by `mergeFetched` would otherwise
-    ///    trigger a phantom soft-delete the moment the insert
-    ///    completes, killing the just-uploaded video. Bug observed
-    ///    when adding gallery videos: note flashed in then vanished
-    ///    forever, even across relaunches.
-    ///
-    /// IDs are inserted in `add(_:)` and removed in `persistAdd`'s
-    /// `defer`. Set is never persisted; lifecycle is per-app-session.
-    private var pendingInsertIds: Set<UUID> = []
+    /// Days the server has answered for since launch. A day in `notesByDay`
+    /// may hold only what was added here.
+    @ObservationIgnored private var fetchedDays: Set<Date> = []
 
-    /// Note IDs the user explicitly deleted via `delete(noteId:)`
-    /// while their initial insert was still in flight. The
-    /// `persistAdd` race guard reads this set: if a note's insert
-    /// completes and the ID is here, the row exists on the server
-    /// but the user already deleted it locally, so we follow up with
-    /// a soft-delete to keep server state consistent. Without this
-    /// signal, we couldn't distinguish user-deleted-during-upload
-    /// from merge-dropped-during-upload (which we want to leave
-    /// alone). Cleared immediately when the soft-delete fires.
-    private var userDeletedDuringInsertIds: Set<UUID> = []
+    /// Notes `sync(_:)` is working on right now.
+    @ObservationIgnored private var syncingIds: Set<UUID> = []
 
+    /// Changes the server confirmed recently, and when. A fetch that started
+    /// before then may still return the old version, so it gets the same
+    /// treatment as an unsent change.
+    @ObservationIgnored private var settled: [UUID: (at: Date, change: PendingNoteChange)] = [:]
+
+    private let outbox: NoteOutbox
+    private let currentUserId: () -> UUID?
     private let repository: NotesRepository
+    private let library: LibraryStore
     private let log = Logger(subsystem: "com.jonsung.DailyCadence", category: "TimelineStore")
+    @ObservationIgnored private var network: NWPathMonitor?
 
-    init(initialNotes: [MockNote]? = nil, repository: NotesRepository = .shared) {
+    init(
+        initialNotes: [MockNote]? = nil,
+        repository: NotesRepository = .shared,
+        outbox: NoteOutbox? = nil,
+        library: LibraryStore = .shared,
+        currentUserId: @escaping () -> UUID? = { AuthStore.shared.currentUserId }
+    ) {
         // Production launches start empty so a fresh anon user doesn't see
         // mock-seed flash. Previews seed `MockNotes.today` so the canvas
         // renders content for layout work.
         let isPreview = ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
         self.notes = initialNotes ?? (isPreview ? MockNotes.today : [])
         self.repository = repository
+        self.library = library
+        self.outbox = outbox ?? NoteOutbox(root: isPreview ? nil : NoteOutbox.defaultRoot)
+        self.currentUserId = currentUserId
 
         // Phase F.1.2.midnight — system-driven day rollover. Singleton
         // lives forever, so we never need to remove this observer (no
@@ -159,6 +177,32 @@ final class TimelineStore {
             // bucket for an upcoming reminder; refresh the OS pending set.
             Task { await LocalReminderScheduler.shared.refreshAll() }
         }
+
+        if !isPreview, !DevFlags.isUnitTesting { startWatchingNetwork() }
+    }
+
+    /// Sends what's waiting, and reloads a day that failed, as soon as the
+    /// network is back.
+    private func startWatchingNetwork() {
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            guard path.status == .satisfied else { return }
+            Task { @MainActor in self?.retry() }
+        }
+        monitor.start(queue: .global(qos: .utility))
+        network = monitor
+    }
+
+    /// Sends anything unsent and reloads the day if its last load failed.
+    /// Runs when the network returns, when the app comes to the foreground,
+    /// and from "Try again".
+    func retry() {
+        guard let userId = currentUserId() else { return }
+        if loadFailed {
+            Task { await load(userId: userId) }
+        } else {
+            retryUnsaved()
+        }
     }
 
     /// Idempotent — compares the stored `currentDay` to the system's
@@ -172,8 +216,10 @@ final class TimelineStore {
         let actualDay = Calendar.current.startOfDay(for: .now)
         guard actualDay != currentDay else { return }
         log.info("currentDay rollover: \(self.currentDay) → \(actualDay)")
+        let wasOnToday = selectedDate == currentDay
         withAnimation(.smooth(duration: 0.5)) {
             currentDay = actualDay
+            if wasOnToday { selectDate(actualDay) }
         }
     }
 
@@ -199,6 +245,7 @@ final class TimelineStore {
             notes = []
         }
         hasLoaded = false
+        loadFailed = false
         lastError = nil
     }
 
@@ -220,11 +267,22 @@ final class TimelineStore {
     func resetForUserChange() {
         notes = []
         notesByDay.removeAll()
-        pendingInsertIds.removeAll()
-        userDeletedDuringInsertIds.removeAll()
+        fetchedDays.removeAll()
+        outbox.close()
+        settled.removeAll()
+        unsavedNoteIds.removeAll()
+        notice = nil
         hasLoaded = false
+        loadFailed = false
         lastError = nil
         log.info("Reset for user change")
+    }
+
+    /// Deletes a user's unsent notes from this device, for good. Account
+    /// deletion only.
+    func eraseUnsent(userId: UUID) {
+        outbox.erase(userId: userId)
+        unsavedNoteIds.removeAll()
     }
 
     /// Convenience: jumps to today. Used by the "Today" pill that appears
@@ -263,12 +321,13 @@ final class TimelineStore {
     /// router to find the day to switch to. Future v1.x: fall back
     /// to a server fetch when the note isn't in cache.
     func findLoadedNote(by noteId: UUID) -> MockNote? {
+        if let match = notes.first(where: { $0.id == noteId }) { return match }
         for (_, dayNotes) in notesByDay {
             if let match = dayNotes.first(where: { $0.id == noteId }) {
                 return match
             }
         }
-        return nil
+        return library.note(noteId)
     }
 
     /// Phase F.1.2.pageflip — read accessor for any day's notes,
@@ -295,8 +354,14 @@ final class TimelineStore {
         let key = Calendar.current.startOfDay(for: day)
         guard notesByDay[key] == nil else { return }
         do {
+            outbox.open(for: userId)
+            let started = Date.now
             let fetched = try await repository.fetchForDay(userId: userId, day: key)
-            notesByDay[key] = fetched
+            // Loaded or edited by something else in the meantime.
+            guard notesByDay[key] == nil, currentUserId() == userId else { return }
+            notesByDay[key] = withLocalChanges(fetched, day: key, fetchedAt: started)
+            fetchedDays.insert(key)
+            PinStore.shared.adopt(notesByDay[key] ?? [])
             log.debug("Prefetched \(fetched.count) notes for day=\(key)")
         } catch is CancellationError {
             log.debug("prefetch cancelled day=\(key)")
@@ -307,494 +372,483 @@ final class TimelineStore {
 
     // MARK: - Live load
 
-    /// Fetches the signed-in user's notes from Supabase and replaces the
-    /// in-memory list. Idempotent — safe to call repeatedly (e.g., on
-    /// pull-to-refresh later).
+    func openOutbox(for userId: UUID) { outbox.open(for: userId) }
+
+    /// Fetches the current day and merges it with any changes that haven't
+    /// been sent yet. Safe to call repeatedly.
     func load(userId: UUID) async {
+        openOutbox(for: userId)
+        retryUnsaved()
+        let day = selectedDate
+        let started = Date.now
+        // Notes that only exist on this device don't need the network.
+        mergeFetched(withLocalChanges(notes, day: day, fetchedAt: started))
         do {
-            let day = selectedDate
             let fetched = try await repository.fetchForDay(userId: userId, day: day)
-            // Race guard: the user could have switched days while the
-            // fetch was in flight. Apply only when the request matches
-            // the still-selected day; the cache update is keyed by `day`
-            // either way so a stale fetch still warms the cache for the
-            // day it was about (no harm, no UI thrash).
-            notesByDay[day] = fetched
+            guard currentUserId() == userId else { return }
+            let merged = withLocalChanges(fetched, day: day, fetchedAt: started)
+            PinStore.shared.adopt(merged)
+            // The user could have switched days while the fetch was in
+            // flight; then this only warms the cache for `day`.
             if day == selectedDate {
-                // Phase F.1.2.daycache — surgical merge against the
-                // currently-rendered notes (which may have come from
-                // the cache hydration in selectDate). Updates affected
-                // notes in place, removes ones that no longer exist on
-                // the server, inserts new ones. Avoids a full-array
-                // replace so SwiftUI's diffing has minimal work and
-                // the UI doesn't churn when the fetch returns a
-                // mostly-unchanged set.
-                mergeFetched(fetched)
+                mergeFetched(merged)
                 hasLoaded = true
+                if loadFailed { recoveries += 1 }
+                loadFailed = false
                 lastError = nil
             }
+            notesByDay[day] = merged
+            fetchedDays.insert(day)
             log.info("Loaded \(fetched.count) notes for user \(userId) day=\(day)")
-        } catch is CancellationError {
-            // SwiftUI's `.task(id:)` cancels the prior task when the id
-            // transitions (e.g., AuthStore's currentUserId settles
-            // nil → uuid). The next cycle retries successfully. Don't
-            // surface as an error; don't set `lastError`.
-            log.debug("load cancelled (auth state re-emit; will retry on next .task cycle)")
+        } catch where Self.isCancellation(error) {
+            // SwiftUI's `.task(id:)` cancels the prior task when its id
+            // changes; the next cycle retries.
+            log.debug("load cancelled")
         } catch {
-            // Keep the existing in-memory notes on failure rather than
-            // wiping to an empty list — better cold-start UX when the
-            // user opens the app offline.
+            guard currentUserId() == userId, day == selectedDate else { return }
+            // What's on screen stays, including anything waiting to be sent.
+            // A day not seen since launch comes from the copy on disk.
+            library.openOfflineCopy(userId: userId, timeline: self)
+            if !fetchedDays.contains(day), let end = Calendar.current.date(byAdding: .day, value: 1, to: day) {
+                let shown = Set(notes.map(\.id))
+                let saved = library.notes(in: DateInterval(start: day, end: end))
+                    .filter { !shown.contains($0.id) }
+                PinStore.shared.adopt(saved)
+                mergeFetched(Self.sorted(notes + saved))
+            }
+            loadFailed = true
             lastError = error.localizedDescription
             log.error("load failed: \(error.localizedDescription)")
         }
     }
 
+    /// Drops cached days and fetches the current one again. For pull to
+    /// refresh, and for changes made behind the store's back (Health import).
+    func reload(userId: UUID) async {
+        notesByDay = notesByDay.filter { $0.key == selectedDate }
+        await load(userId: userId)
+        await WeekStripStore.shared.load(userId: userId, day: selectedDate, force: true)
+    }
+
     // MARK: - Mutations (sync surface, async persist)
 
-    /// Inserts a note locally — sorted into chronological position by
-    /// `occurredAt` ascending — and persists in the background. The sort
-    /// matches the server's `order("occurred_at", ascending: true)` so
-    /// the next refresh produces the same layout. Without the in-memory
-    /// sort, a past-event note (user picks an earlier time) lands at
-    /// the bottom until refresh.
+    /// Shows a new note on its day and saves it in the background.
     func add(_ note: MockNote) {
-        notes.append(note)
-        // Mark in-flight so `mergeFetched` and the persistAdd race
-        // guard don't treat an incidental refetch (which won't have
-        // this note yet) as a user-deleted-it signal.
-        pendingInsertIds.insert(note.id)
-        sortByOccurredAtAscending()
-        notesByDay[selectedDate] = notes  // Phase F.1.2.daycache — keep cache in lock-step
-        // Cross-day add (rare — editor defaults to selectedDate, but the
-        // user can change the picker): invalidate the destination day's
-        // cache so when they navigate there it refetches and includes
-        // this note. Without this, stale cache would hide the new note.
-        let noteDay = note.occurredAt.map { Calendar.current.startOfDay(for: $0) }
-        if let noteDay, noteDay != selectedDate {
-            notesByDay.removeValue(forKey: noteDay)
+        show(note)
+        log.info("Added note locally: type=\(note.type.rawValue)")
+        record(note.id) {
+            $0.note = note
+            $0.needsInsert = true
         }
-        log.info("Added note locally: type=\(note.type.rawValue) title=\(note.timelineTitle)")
-        // Phase F.1.2.weekstrip — keep the week-strip indicator in
-        // sync with the in-memory mutation. Same-week adds fill the
-        // dot immediately; cross-week adds are no-ops here and pick
-        // up via the next week-change refetch.
-        WeekStripStore.shared.noteAdded(occurredAt: note.occurredAt)
-        Task { await self.persistAdd(note) }
+        announceIfElsewhere(note)
     }
 
-    /// Replaces the note with the given id with `updated`. Optimistic —
-    /// the in-memory swap happens immediately; the repository call runs
-    /// in the background. On failure, reverts to the previous version
-    /// and surfaces `lastError`. No-op if the id isn't present.
-    ///
-    /// Re-sorts after the swap because the user may have changed
-    /// `occurredAt` during edit, which would land the note in a new
-    /// chronological position.
-    ///
-    /// Phase F.1.0 — invoked from `NoteEditorScreen` Save when the screen
-    /// was opened in edit mode (`editing: MockNote?` non-nil).
-    func update(_ updated: MockNote) {
-        guard let index = notes.firstIndex(where: { $0.id == updated.id }) else { return }
-        let previous = notes[index]
-        notes[index] = updated
-        sortByOccurredAtAscending()
-        notesByDay[selectedDate] = notes  // Phase F.1.2.daycache — keep cache in lock-step
-        // Cross-day update (user changed `occurredAt` to a different
-        // day): invalidate the destination day's cache so the moved
-        // note will appear when the user navigates there.
-        let oldDay = previous.occurredAt.map { Calendar.current.startOfDay(for: $0) }
-        let newDay = updated.occurredAt.map { Calendar.current.startOfDay(for: $0) }
-        if oldDay != newDay, let newDay {
-            notesByDay.removeValue(forKey: newDay)
+    /// Replaces a note with `updated`, moving it to another day if its date
+    /// changed. Works for any note, whichever day is on screen.
+    /// `original` is what it was before, for a note that may not be loaded.
+    func update(_ updated: MockNote, replacing original: MockNote? = nil) {
+        guard !outbox.isClosed else {
+            // An editor saving as a forced sign-out closes it. Keep the text
+            // for its owner, but show it to nobody.
+            return outbox.update(updated.id) { $0.note = updated }
         }
+        let previous = original ?? findLoadedNote(by: updated.id)
+        show(updated)
         log.info("Updated note locally: id=\(updated.id) type=\(updated.type.rawValue)")
-        // Phase F.1.2.weekstrip — if the user changed `occurredAt`
-        // during edit, the strip's dot positions may need to shift.
-        // Compute the OLD day's remaining count (excluding this note,
-        // since we already swapped it) so the store knows whether to
-        // empty that day's dot. (`oldDay` declared above for the
-        // cache-invalidation path; reused here.)
-        let oldDayRemaining = oldDay.map { day in
-            notes.filter {
-                $0.id != updated.id &&
-                $0.occurredAt.map(Calendar.current.startOfDay(for:)) == day
-            }.count
-        } ?? 0
-        WeekStripStore.shared.noteUpdated(
-            oldOccurredAt: previous.occurredAt,
-            newOccurredAt: updated.occurredAt,
-            oldDayRemaining: oldDayRemaining
-        )
-        Task { await self.persistUpdate(updated, fallback: previous) }
-    }
-
-    /// Sorts `notes` by `occurredAt` ascending. Mirrors
-    /// `repository.fetchForDay`'s server-side ORDER BY so an in-memory
-    /// add/update produces the same layout as the next refresh. Notes
-    /// with no `occurredAt` (evergreen — currently unreachable in
-    /// Phase 1, but the model permits nil) sort to the end via
-    /// `.distantFuture`, matching Postgres's NULLS LAST default for ASC.
-    /// Swift's `sort(by:)` is stable, so notes that share a timestamp
-    /// keep their relative insertion order.
-    private func sortByOccurredAtAscending() {
-        notes.sort {
-            ($0.occurredAt ?? .distantFuture) < ($1.occurredAt ?? .distantFuture)
-        }
-    }
-
-    /// Phase F.1.2.daycache — surgical reconciliation of the server's
-    /// fetched set against the currently-rendered `notes`. Replaces
-    /// the historical `notes = fetched` full-array swap with a
-    /// per-id diff that:
-    ///
-    /// - **Removes** notes whose ids no longer exist on the server
-    ///   (deleted from another device, etc.)
-    /// - **Updates in place** notes whose ids match — overwrites with
-    ///   the server's version so any field changes propagate. SwiftUI's
-    ///   ForEach keeps view identity by id, so unchanged-rendered-output
-    ///   updates are graceful (no scroll jump, no insertion / removal
-    ///   animations).
-    /// - **Appends** notes that exist on the server but not yet locally,
-    ///   then re-sorts to land them in the right chronological slot.
-    ///
-    /// On a cold load (notes was empty), this collapses to "append
-    /// everything and sort" — same effective output as the prior
-    /// `notes = fetched` for the empty-start case, just routed through
-    /// the same code path.
-    private func mergeFetched(_ fetched: [MockNote]) {
-        let fetchedById = Dictionary(uniqueKeysWithValues: fetched.map { ($0.id, $0) })
-
-        // Drop notes the server no longer has — EXCEPT pending optimistic
-        // inserts. The server response won't include them yet (insert
-        // hasn't completed), and dropping them here would also cause the
-        // post-insert race guard to soft-delete them as "user-deleted
-        // during upload." Bug previously observed with gallery video
-        // notes, where the upload+insert path is slow enough to overlap
-        // with most refetches.
-        notes.removeAll { fetchedById[$0.id] == nil && !pendingInsertIds.contains($0.id) }
-
-        // Overwrite existing notes with the server's version, **only
-        // when content actually differs**. The equality check matters
-        // because @Observable fires for every array write, even when
-        // the assigned element is value-equal to the existing one. A
-        // blind `notes[i] = fresh` triggers re-render of every card
-        // body — and for image-background notes that means re-decoding
-        // the freshly-downloaded `Data` into a new `UIImage`, which
-        // visibly flickers the background even though the image bytes
-        // are identical. Equality short-circuits avoid this churn for
-        // the common refetch case (no real change).
-        var presentIds: Set<UUID> = []
-        for i in notes.indices {
-            if let fresh = fetchedById[notes[i].id] {
-                if notes[i] != fresh {
-                    notes[i] = fresh
-                }
-                presentIds.insert(fresh.id)
+        record(updated.id) { change in
+            change.note = updated
+            change.insertOnlyIfMissing = false
+            // The status columns are written separately from content, so a
+            // resolution the editor cleared has to be sent as its own change.
+            if previous?.completedAt != updated.completedAt {
+                change.status.completedAt = NoteStatusChange.Value(updated.completedAt)
+            }
+            if previous?.cancelledAt != updated.cancelledAt {
+                change.status.cancelledAt = NoteStatusChange.Value(updated.cancelledAt)
             }
         }
-
-        // Insert anything new.
-        for note in fetched where !presentIds.contains(note.id) {
-            notes.append(note)
-        }
-
-        // Guard the sort too — only resort when the array's actual
-        // ordering has shifted (insertions or per-note `occurredAt`
-        // changes), so a no-op refetch doesn't trigger a write.
-        if !isAlreadySortedAscending() {
-            sortByOccurredAtAscending()
-        }
+        if previous.flatMap(day(of:)) != day(of: updated) { announceIfElsewhere(updated) }
     }
 
-    /// Cheap pre-check for `mergeFetched` so a no-op refetch (cache
-    /// already matches server) doesn't trigger an array write through
-    /// `sort(by:)`. Walks once, O(n); short-circuits at the first
-    /// out-of-order pair.
-    private func isAlreadySortedAscending() -> Bool {
-        var previous: Date = .distantPast
-        for note in notes {
-            let stamp = note.occurredAt ?? .distantFuture
-            if stamp < previous { return false }
-            previous = stamp
-        }
-        return true
+    /// Saves the caption and time of a photo or video note.
+    func updateMediaDetails(noteId: UUID, caption: String?, occurredAt: Date) {
+        guard var note = findLoadedNote(by: noteId), let media = note.mediaPayload else { return }
+        note.occurredAt = occurredAt
+        note.content = .media(MediaPayload(
+            kind: media.kind,
+            data: media.data,
+            posterData: media.posterData,
+            thumbnailData: media.thumbnailData,
+            aspectRatio: media.aspectRatio,
+            caption: caption,
+            capturedAt: media.capturedAt,
+            ref: media.ref,
+            posterRef: media.posterRef,
+            thumbnailRef: media.thumbnailRef
+        ))
+        update(note)
     }
 
-    /// Removes the note locally (and forgets its pin state) and soft-deletes
-    /// on the server in the background. No-op if the id isn't present.
-    /// Phase E.5.15 — invoked from the per-card `.contextMenu` Delete action
-    /// after the user confirms via `.confirmationDialog`.
+    /// The note with the parts Library leaves out. Offline it comes back as
+    /// it is; saving it then leaves those parts alone on the server.
+    func completeNote(_ note: MockNote) async -> MockNote {
+        let latest = findLoadedNote(by: note.id) ?? note
+        guard latest.unreadColumns.contains(.background), outbox.changes[note.id] == nil else { return latest }
+        return (try? await repository.fetchNote(id: note.id)) ?? latest
+    }
+
+    /// Takes the note off the timeline and moves it to Recently Deleted.
+    /// `notice` offers an undo.
     func delete(noteId: UUID) {
-        guard let index = notes.firstIndex(where: { $0.id == noteId }) else { return }
-        let removed = notes.remove(at: index)
-        // If this note's initial insert is still in flight, mark it
-        // for the persistAdd race guard so the server row gets
-        // soft-deleted right after it lands. Without this flag the
-        // guard can't tell a real user-delete apart from a merge drop.
-        if pendingInsertIds.contains(noteId) {
-            userDeletedDuringInsertIds.insert(noteId)
-        }
-        notesByDay[selectedDate] = notes  // Phase F.1.2.daycache — keep cache in lock-step
-        // Defensive: if the deleted note was on a different day (rare —
-        // pre-existing edge case where a note can be in `notes` despite
-        // having a different `occurredAt`), invalidate that day's cache
-        // too so the deletion takes effect on next navigation.
-        let removedDay = removed.occurredAt.map { Calendar.current.startOfDay(for: $0) }
-        if let removedDay, removedDay != selectedDate {
-            notesByDay.removeValue(forKey: removedDay)
-        }
+        guard let removed = findLoadedNote(by: noteId) else { return }
+        hide(noteId)
         PinStore.shared.forget(noteId)
-        log.info("Deleted note locally: type=\(removed.type.rawValue) title=\(removed.timelineTitle)")
-        // Phase F.1.2.weekstrip — if this was the last note on its
-        // day, drop the day from the filled set so the strip's dot
-        // empties. Day count is computed AFTER the local removal.
-        // (`removedDay` declared above for the cache-invalidation path;
-        // reused here.)
-        let dayRemaining = removedDay.map { day in
-            notes.filter {
-                $0.occurredAt.map(Calendar.current.startOfDay(for:)) == day
-            }.count
-        } ?? 0
-        WeekStripStore.shared.noteRemoved(
-            occurredAt: removed.occurredAt,
-            remainingForDay: dayRemaining
-        )
-        Task { await self.persistDelete(noteId) }
+        log.info("Deleted note locally: type=\(removed.type.rawValue)")
+        // While it's being sent, an insert is on its way even if it hasn't
+        // been marked as attempted: the upload before it can take a while.
+        if let change = outbox.changes[noteId], change.needsInsert, !change.insertAttempted,
+           !syncingIds.contains(noteId) {
+            // Never left this device; there's nothing to delete elsewhere.
+            outbox.remove(noteId)
+            unsavedNoteIds.remove(noteId)
+            library.remove(noteId)
+        } else {
+            record(noteId) { $0.status.merge(.deleted(true)) }
+        }
+        Task { await LocalReminderScheduler.shared.cancel(noteId: noteId) }
+        notice = .deleted(removed)
     }
 
-    // MARK: - Persistence helpers
-
-    private func persistAdd(_ note: MockNote) async {
-        guard let userId = AuthStore.shared.currentUserId else {
-            log.warning("Skipping persist for added note: auth not ready (note stays in-memory only)")
-            pendingInsertIds.remove(note.id)
-            userDeletedDuringInsertIds.remove(note.id)
-            return
+    /// Brings a deleted note back, from the undo toast or Recently Deleted.
+    func restore(_ note: MockNote) {
+        notice = nil
+        show(note)
+        PinStore.shared.adopt([note])
+        record(note.id) { change in
+            // Sent whole: a note deleted before its first save has no row to
+            // restore. `insert` updates the row when there is one.
+            change.note = note
+            change.needsInsert = true
+            change.insertOnlyIfMissing = false
+            change.status.merge(.deleted(false))
         }
-        // Always clear pending on the way out, regardless of outcome —
-        // `mergeFetched` reads it and a leaked entry would pin a
-        // phantom note in `notes`.
-        defer { pendingInsertIds.remove(note.id) }
-        // Reminders v1 — every successful or failed insert may toggle a
-        // reminder's pending state on the OS. Debounced so a burst of
-        // inserts (bulk-import, future) collapses into one reschedule.
-        defer { LocalReminderScheduler.shared.scheduleDebouncedRefresh() }
-        do {
-            // No UUID swap — `note.id` is the client-supplied id used by
-            // both client and server (NoteRowInsert.id = note.id). Same
-            // UUID throughout the lifecycle eliminates a class of races
-            // between this background upload+insert and concurrent user
-            // actions (delete / edit while the upload is in flight).
-            _ = try await repository.insert(note, userId: userId)
-
-            // Race guard: did the user explicitly delete this note
-            // while it was uploading? `delete(noteId:)` records that
-            // intent in `userDeletedDuringInsertIds` if the ID was
-            // still pending. We trust that signal — `notes.contains`
-            // alone produced false positives because `mergeFetched`
-            // also drops optimistic notes mid-upload, which would
-            // then trigger an unwanted soft-delete (the gallery-video
-            // disappearance bug).
-            if userDeletedDuringInsertIds.remove(note.id) != nil {
-                log.info("Note \(note.id) deleted during upload — soft-deleting server-side")
-                try? await repository.delete(id: note.id)
-            }
-            lastError = nil
-        } catch {
-            // Revert the optimistic insert so the timeline doesn't carry
-            // a phantom row that will never persist. Also drop any
-            // user-delete-during-insert intent — the row never made it
-            // to the server, so there's nothing to soft-delete.
-            if let idx = notes.firstIndex(where: { $0.id == note.id }) {
-                notes.remove(at: idx)
-            }
-            userDeletedDuringInsertIds.remove(note.id)
-            lastError = error.localizedDescription
-            log.error("add failed, reverted: \(error.localizedDescription)")
-        }
+        announceIfElsewhere(note)
     }
 
-    private func persistUpdate(_ updated: MockNote, fallback previous: MockNote) async {
-        guard let userId = AuthStore.shared.currentUserId else {
-            log.warning("Skipping persist for updated note: auth not ready (in-memory edit only)")
-            return
-        }
-        // Reminders v1 — every update may toggle a reminder.
-        defer { LocalReminderScheduler.shared.scheduleDebouncedRefresh() }
-        do {
-            try await repository.update(updated, userId: userId)
-            lastError = nil
-        } catch {
-            // Revert to the previous version so the timeline stays
-            // consistent with what's actually persisted server-side.
-            if let idx = notes.firstIndex(where: { $0.id == updated.id }) {
-                notes[idx] = previous
-            }
-            lastError = error.localizedDescription
-            log.error("update failed, reverted: \(error.localizedDescription)")
-        }
+    /// Deletes notes in Recently Deleted for good, with their photos and
+    /// videos. Throws if the server can't be reached; what it had already
+    /// deleted by then stays deleted.
+    func deleteForever(_ noteIds: [UUID], userId: UUID) async throws {
+        // A note restored on this device may not have reached the server yet.
+        let ids = noteIds.filter { outbox.changes[$0]?.isDeletion ?? true }
+        let unsent = unsentNotes
+        // Its own task, so leaving the screen or changing day can't stop it
+        // between a note and its photos.
+        try await Task { [repository] in
+            try await repository.deleteForever(ids, userId: userId, keepingFilesOf: unsent)
+        }.value
     }
 
-    // MARK: - Reminder state mutations (Chunk 6b)
-
-    /// Optimistically marks a reminder note as completed in-memory
-    /// + persists the PATCH server-side. Reversed by
-    /// `clearReminderResolution(noteId:)`. Also drops the note's
-    /// pending OS notifications (a completed reminder shouldn't
-    /// fire). On persist failure, surfaces `lastError` but doesn't
-    /// revert — the user already saw the card flip to completed and
-    /// re-flipping is jarring; they can long-press again to retry.
+    /// Empties out what was deleted more than 30 days ago, once a day.
     ///
-    /// **Recurrence next-occurrence spawning** (Reminders v1, §4.4) —
-    /// if the just-completed note is recurring (`repeatRule != nil`),
-    /// also spawns the next occurrence as a new row pointing back to
-    /// this one via `recurred_from_id`. The user's annual anniversary
-    /// completed → next year's row exists immediately, ready to fire
-    /// its own notifications when the time comes. This is what makes
-    /// "find last dental visit" work: every occurrence is its own
-    /// row with its own attached photos / notes / tags, chained
-    /// backward through history via the audit field.
+    /// The count starts at the first run of a version that does this. Until
+    /// then nothing said deleted notes would go away, so older ones get their
+    /// 30 days from that moment.
+    func emptyOldDeletedNotes(userId: UUID, defaults: UserDefaults = .standard, now: Date = .now) async {
+        let startKey = "deletedNotes.countingSince", lastKey = "deletedNotes.lastEmptied.\(userId.uuidString)"
+        let period: TimeInterval = Double(Self.daysDeletedNotesAreKept) * 86_400
+        guard let start = defaults.object(forKey: startKey) as? Date else {
+            return defaults.set(now, forKey: startKey)
+        }
+        guard now >= start + period else { return }
+        if let last = defaults.object(forKey: lastKey) as? Date, now < last + 86_400 { return }
+        do {
+            // The iPhone's own date can be set wrong. The server's can't.
+            let today = min(now, try await repository.serverDate())
+            let ids = try await repository.fetchDeletedIds(userId: userId, before: today - period)
+            if !ids.isEmpty { try await deleteForever(ids, userId: userId) }
+            defaults.set(now, forKey: lastKey)
+        } catch {
+            log.error("Couldn't empty old deleted notes: \(error.localizedDescription)")
+        }
+    }
+
+    static let daysDeletedNotesAreKept = 30
+
+    /// Notes the server doesn't have yet. They may use a photo that also
+    /// belongs to a deleted one: repeats of a reminder share theirs.
+    private var unsentNotes: [MockNote] { outbox.changes.values.compactMap(\.note) }
+
+    func togglePin(_ noteId: UUID) {
+        let isPinned = PinStore.shared.togglePin(noteId)
+        changeStatus(noteId, .pinned(isPinned))
+    }
+
+    // MARK: Reminder resolution
+
+    /// Marks a reminder done. A repeating one also gets its next occurrence:
+    /// a new note, linked back through `recurredFromId`, so each visit or
+    /// anniversary keeps its own photos and text.
     func markCompleted(noteId: UUID) {
-        guard let index = notes.firstIndex(where: { $0.id == noteId }) else { return }
-        let original = notes[index]
-        notes[index] = applyResolution(.completed, to: original)
-        notesByDay[selectedDate] = notes
-        log.info("Marked completed locally: id=\(noteId)")
+        guard let original = findLoadedNote(by: noteId) else { return }
+        changeStatus(noteId, .completed())
         Task { await LocalReminderScheduler.shared.cancel(noteId: noteId) }
-        Task { await self.persistMarkCompleted(noteId: noteId) }
-        if original.repeatRule != nil {
-            Task { await self.spawnNextOccurrence(from: original) }
-        }
-    }
 
-    /// Optimistically marks a reminder note as cancelled in-memory
-    /// + persists. Mirrors `markCompleted`. Same drop-pending-fires
-    /// behavior since a cancelled reminder shouldn't fire either.
-    func markCancelled(noteId: UUID) {
-        guard let index = notes.firstIndex(where: { $0.id == noteId }) else { return }
-        notes[index] = applyResolution(.cancelled, to: notes[index])
-        notesByDay[selectedDate] = notes
-        log.info("Marked cancelled locally: id=\(noteId)")
-        Task { await LocalReminderScheduler.shared.cancel(noteId: noteId) }
-        Task { await self.persistMarkCancelled(noteId: noteId) }
-    }
-
-    /// Clears completion / cancellation. Card returns to scheduled
-    /// or overdue depending on `occurredAt`. Triggers a scheduler
-    /// refresh so any future-dated reminder re-registers its
-    /// pending OS notifications.
-    func clearReminderResolution(noteId: UUID) {
-        guard let index = notes.firstIndex(where: { $0.id == noteId }) else { return }
-        notes[index] = applyResolution(nil, to: notes[index])
-        notesByDay[selectedDate] = notes
-        log.info("Cleared reminder resolution locally: id=\(noteId)")
-        LocalReminderScheduler.shared.scheduleDebouncedRefresh()
-        Task { await self.persistClearReminderResolution(noteId: noteId) }
-    }
-
-    /// In-memory mutation helper — rebuilds a `MockNote` with the
-    /// resolution fields set to the requested state. Mutex semantics
-    /// (completed and cancelled can't both be non-nil).
-    private enum Resolution { case completed, cancelled }
-    private func applyResolution(_ resolution: Resolution?, to note: MockNote) -> MockNote {
-        let completedAt: Date? = (resolution == .completed) ? .now : nil
-        let cancelledAt: Date? = (resolution == .cancelled) ? .now : nil
-        return MockNote(
-            id: note.id,
-            occurredAt: note.occurredAt,
-            type: note.type,
-            content: note.content,
-            background: note.background,
-            titleStyle: note.titleStyle,
-            notificationOffsets: note.notificationOffsets,
-            repeatRule: note.repeatRule,
-            tags: note.tags,
-            completedAt: completedAt,
-            cancelledAt: cancelledAt,
-            recurredFromId: note.recurredFromId
-        )
-    }
-
-    private func persistMarkCompleted(noteId: UUID) async {
-        do {
-            try await repository.markCompleted(noteId: noteId)
-            lastError = nil
-        } catch {
-            lastError = error.localizedDescription
-            log.error("markCompleted persist failed: \(error.localizedDescription)")
-        }
-    }
-
-    private func persistMarkCancelled(noteId: UUID) async {
-        do {
-            try await repository.markCancelled(noteId: noteId)
-            lastError = nil
-        } catch {
-            lastError = error.localizedDescription
-            log.error("markCancelled persist failed: \(error.localizedDescription)")
-        }
-    }
-
-    private func persistClearReminderResolution(noteId: UUID) async {
-        do {
-            try await repository.clearReminderResolution(noteId: noteId)
-            lastError = nil
-        } catch {
-            lastError = error.localizedDescription
-            log.error("clearReminderResolution persist failed: \(error.localizedDescription)")
-        }
-    }
-
-    /// Persists the next occurrence of a recurring reminder.
-    ///
-    /// Bypasses `add(_:)` because that path appends to the currently-
-    /// displayed day's `notes` array, and a next-year occurrence
-    /// shouldn't briefly flicker into today's timeline. Instead we
-    /// insert directly via the repository, then invalidate the
-    /// destination day's cache so a future navigation refetches and
-    /// surfaces it cleanly. The scheduler refresh ensures the new
-    /// note's offsets register with the OS notification center.
-    ///
-    /// On error, surfaces `lastError` but doesn't surface UI feedback
-    /// — the worst case is a recurring note that didn't spawn its
-    /// next occurrence and the user manually creates one next time.
-    /// A v1.x midnight sweep will pick up un-spawned recurrences.
-    private func spawnNextOccurrence(from original: MockNote) async {
-        guard let next = original.nextOccurrence() else { return }
-        guard let userId = AuthStore.shared.currentUserId else {
-            log.warning("Skipping spawn: auth not ready")
-            return
-        }
-        do {
-            _ = try await repository.insert(next, userId: userId)
-            // Invalidate the day where the new occurrence lives so
-            // navigating there refetches and surfaces it.
-            if let nextDay = next.occurredAt.map({ Calendar.current.startOfDay(for: $0) }) {
-                notesByDay.removeValue(forKey: nextDay)
+        // `nextOccurrence` always gives the same id for the same note, so
+        // done → undo → done finds the first one instead of adding another.
+        guard let next = original.nextOccurrence(),
+              findLoadedNote(by: next.id) == nil,
+              outbox.changes[next.id]?.isDeletion ?? true
+        else { return }
+        show(next)
+        record(next.id) {
+            if $0.note == nil {
+                $0.note = next
+                $0.needsInsert = true
+                $0.insertOnlyIfMissing = true
             }
-            LocalReminderScheduler.shared.scheduleDebouncedRefresh()
-            log.info("Spawned next occurrence: original=\(original.id) → next=\(next.id) at \(String(describing: next.occurredAt))")
-        } catch {
-            lastError = error.localizedDescription
-            log.error("spawnNextOccurrence failed: \(error.localizedDescription)")
+            // Deleted after an undo, that row still has this id. Bring it
+            // back, or the series would end here without a word.
+            $0.status.merge(.deleted(false))
         }
     }
 
-    // MARK: -
-
-    private func persistDelete(_ noteId: UUID) async {
-        // Reminders v1 — drop any pending OS notifications for this note
-        // up front (cheaper + more correct than waiting for refreshAll
-        // to re-evaluate; the row is gone server-side now).
+    /// Marks a reminder as "didn't happen". It won't fire.
+    func markCancelled(noteId: UUID) {
+        changeStatus(noteId, .cancelled())
         Task { await LocalReminderScheduler.shared.cancel(noteId: noteId) }
-        do {
-            try await repository.delete(id: noteId)
-            lastError = nil
-        } catch {
-            // Local removal already happened; user sees the note gone.
-            // Surface the error for diagnostics; don't try to re-insert.
-            lastError = error.localizedDescription
-            log.error("delete persist failed: \(error.localizedDescription)")
+    }
+
+    /// Puts a done or cancelled reminder back. The scheduler re-registers its
+    /// notifications once the server has the change.
+    func clearReminderResolution(noteId: UUID) {
+        changeStatus(noteId, .unresolved)
+    }
+
+    private func changeStatus(_ noteId: UUID, _ status: NoteStatusChange) {
+        if var note = findLoadedNote(by: noteId) {
+            status.apply(to: &note)
+            show(note)
         }
+        record(noteId) { $0.status.merge(status) }
+    }
+
+    // MARK: - Day bookkeeping
+
+    /// The local day a note belongs to, or `nil` for an undated one.
+    private func day(of note: MockNote) -> Date? {
+        note.occurredAt.map { Calendar.current.startOfDay(for: $0) }
+    }
+
+    /// The loaded notes for `day`, or `nil` if that day hasn't been fetched.
+    private func loadedNotes(for day: Date) -> [MockNote]? {
+        day == selectedDate ? notes : notesByDay[day]
+    }
+
+    private func setNotes(_ list: [MockNote], for day: Date) {
+        if day == selectedDate, notes != list { notes = list }
+        if notesByDay[day] != list { notesByDay[day] = list }
+    }
+
+    /// Puts `note` on its day and takes it off any other. A day that hasn't
+    /// been loaded is left alone: its fetch will bring the note in.
+    private func show(_ note: MockNote) {
+        let target = day(of: note) ?? selectedDate
+        hide(note.id, except: target)
+        if var list = loadedNotes(for: target) {
+            if let index = list.firstIndex(where: { $0.id == note.id }) {
+                list[index] = note
+            } else {
+                list.append(note)
+            }
+            setNotes(Self.sorted(list), for: target)
+        }
+        WeekStripStore.shared.noteAdded(occurredAt: note.occurredAt)
+    }
+
+    /// Takes a note off every loaded day except `keep`, and clears the week
+    /// strip's dot for a day that has nothing left.
+    private func hide(_ noteId: UUID, except keep: Date? = nil) {
+        for day in Set(notesByDay.keys).union([selectedDate]) where day != keep {
+            guard var list = loadedNotes(for: day),
+                  list.contains(where: { $0.id == noteId }) else { continue }
+            list.removeAll { $0.id == noteId }
+            setNotes(list, for: day)
+            WeekStripStore.shared.noteRemoved(occurredAt: day, remainingForDay: list.count)
+        }
+    }
+
+    private func announceIfElsewhere(_ note: MockNote) {
+        guard let day = day(of: note), day != selectedDate else { return }
+        notice = .savedToOtherDay(day)
+    }
+
+    /// Oldest first, matching the server's order. Undated notes go last, as
+    /// Postgres puts nulls. The sort is stable, so ties keep their order.
+    private static func sorted(_ notes: [MockNote]) -> [MockNote] {
+        notes.sorted { ($0.occurredAt ?? .distantFuture) < ($1.occurredAt ?? .distantFuture) }
+    }
+
+    /// `fetched` as the user should see it: with their unsent changes on top,
+    /// and those the server confirmed after the fetch began.
+    /// `nil` for `day` means the notes of any day.
+    func withLocalChanges(_ fetched: [MockNote], day: Date? = nil, fetchedAt: Date) -> [MockNote] {
+        var changes = settled.filter { $0.value.at >= fetchedAt }.mapValues(\.change)
+        changes.merge(outbox.changes) { confirmed, unsent in unsent.following(confirmed) }
+        guard !changes.isEmpty else { return fetched }
+
+        var result: [MockNote] = fetched.compactMap { note in
+            guard let change = changes[note.id] else { return note }
+            guard let local = change.applied(to: note), day == nil || self.day(of: local) == day else { return nil }
+            return local
+        }
+        let present = Set(result.map(\.id))
+        for (id, change) in changes where !present.contains(id) {
+            if let local = change.applied(to: nil), day == nil || self.day(of: local) == day { result.append(local) }
+        }
+        return Self.sorted(result)
+    }
+
+    /// Updates `notes` to match `fetched`, touching only what differs. An
+    /// observed array re-renders on every write, even of an equal value, and
+    /// for image backgrounds that means a visible flicker.
+    private func mergeFetched(_ fetched: [MockNote]) {
+        guard notes != fetched else { return }
+        notes = fetched
+    }
+
+    // MARK: - Sending changes
+
+    /// Stores a change to a note and starts sending it.
+    private func record(_ noteId: UUID, _ edit: (inout PendingNoteChange) -> Void) {
+        outbox.update(noteId, edit)
+        if let change = outbox.changes[noteId] { library.apply(change, to: noteId) }
+        Task { await self.sync(noteId) }
+    }
+
+    /// Tries again to send everything that's waiting.
+    func retryUnsaved() {
+        for id in outbox.changes.keys { Task { await self.sync(id) } }
+    }
+
+    /// Days with a note that hasn't been sent yet.
+    var unsentDays: Set<Date> {
+        Set(outbox.changes.values.compactMap { change in
+            change.isDeletion ? nil : change.note.flatMap(day(of:))
+        })
+    }
+
+    /// Reminders among the unsent notes. The scheduler reads reminders from
+    /// the server, which doesn't know about these yet.
+    var unsentReminders: [ReminderCandidate] {
+        outbox.changes.compactMap { id, change in
+            guard let note = change.applied(to: findLoadedNote(by: id)),
+                  let occurredAt = note.occurredAt, occurredAt > .now,
+                  note.completedAt == nil, note.cancelledAt == nil,
+                  !note.notificationOffsets.isEmpty
+            else { return nil }
+            return ReminderCandidate(
+                noteId: id,
+                title: note.timelineTitle,
+                occurredAt: occurredAt,
+                notificationOffsets: note.notificationOffsets
+            )
+        }
+    }
+
+    /// Unsent changes that couldn't be stored on this device either.
+    var unstoredCount: Int { outbox.unstoredIds.count }
+
+    /// Unsent notes that mustn't fire a reminder from the server's older copy.
+    var unsentNoteIds: Set<UUID> { Set(outbox.changes.keys) }
+
+    /// Sends a note's pending change, then whatever was changed meanwhile,
+    /// until the server is up to date. On failure the change stays put.
+    func sync(_ noteId: UUID) async {
+        guard !syncingIds.contains(noteId), let userId = currentUserId() else { return }
+        outbox.open(for: userId)
+        syncingIds.insert(noteId)
+        defer { syncingIds.remove(noteId) }
+
+        // Lets an upload finish if the user leaves the app right after saving.
+        let background = UIApplication.shared.beginBackgroundTask(withName: "Save note")
+        defer { UIApplication.shared.endBackgroundTask(background) }
+
+        while let change = outbox.changes[noteId] {
+            do {
+                try await send(change, noteId: noteId, userId: userId)
+            } catch {
+                // A different user may have signed in while this was waiting.
+                guard outbox.userId == userId else { return }
+                unsavedNoteIds.insert(noteId)
+                lastError = error.localizedDescription
+                log.error("Couldn't save note \(noteId), kept for retry: \(error.localizedDescription)")
+                LocalReminderScheduler.shared.scheduleDebouncedRefresh()
+                return
+            }
+            guard outbox.userId == userId else { return }
+            if change.isDeletion || change.note?.workoutEntries.isEmpty == false {
+                ExerciseStore.shared.markStale()
+            }
+            settled = settled.filter { $0.value.at > .now - 60 }
+            settled[noteId] = (.now, change.following(settled[noteId]?.change))
+            if outbox.changes[noteId]?.revision == change.revision {
+                outbox.remove(noteId)
+            } else {
+                outbox.amend(noteId) { $0.needsInsert = false }
+            }
+        }
+        unsavedNoteIds.remove(noteId)
+        lastError = nil
+        // Finished after the app was left, so the offline copy was written
+        // without it.
+        if UIApplication.shared.applicationState == .background { library.saveOfflineCopy(userId: userId) }
+        LocalReminderScheduler.shared.scheduleDebouncedRefresh()
+    }
+
+    private func send(_ change: PendingNoteChange, noteId: UUID, userId: UUID) async throws {
+        if let note = change.note, !change.isDeletion {
+            var complete = note
+            // Library doesn't load background photos, so an occurrence made
+            // from there still needs the one its predecessor has.
+            if change.needsInsert, note.unreadColumns.contains(.background), let source = note.recurredFromId,
+               let predecessor = try await repository.fetchNote(id: source) {
+                complete.background = predecessor.background
+                complete.unreadColumns = predecessor.unreadColumns
+            }
+            let uploaded = try await repository.uploadAttachments(of: complete, userId: userId)
+            if uploaded != note { adopt(uploaded, replacing: note) }
+            if change.needsInsert {
+                outbox.amend(noteId) { $0.insertAttempted = true }
+                try await repository.insert(
+                    uploaded, userId: userId, onlyIfMissing: change.insertOnlyIfMissing
+                )
+            } else if try await !repository.update(uploaded, userId: userId) {
+                try await repository.insert(uploaded, userId: userId)
+            }
+        }
+        try await repository.updateStatus(noteId: noteId, change.status)
+    }
+
+    /// Keeps the references to files that just finished uploading, so a retry
+    /// or a later edit doesn't upload them again.
+    private func adopt(_ uploaded: MockNote, replacing original: MockNote) {
+        if outbox.changes[original.id]?.note == original {
+            outbox.amend(original.id) { $0.note = uploaded }
+            if let change = outbox.changes[original.id] { library.apply(change, to: original.id) }
+        }
+        guard var shown = findLoadedNote(by: original.id),
+              shown.content == original.content, shown.background == original.background
+        else { return }
+        shown.content = uploaded.content
+        shown.background = uploaded.background
+        shown.unreadColumns = uploaded.unreadColumns
+        show(shown)
+    }
+
+    /// A cancelled request surfaces as either of these, depending on how far
+    /// it got.
+    private static func isCancellation(_ error: Error) -> Bool {
+        error is CancellationError || (error as? URLError)?.code == .cancelled
     }
 }

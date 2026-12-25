@@ -147,6 +147,11 @@ struct TimelineStoreTests {
                 "Default seed at runtime must be empty so first-launch users don't see fake notes flash")
     }
 
+    /// 9, 10 and 11 AM on the day the store is showing.
+    private func hour(_ hour: Int, on day: Date) -> Date {
+        Calendar.current.date(bySettingHour: hour, minute: 0, second: 0, of: day)!
+    }
+
     @Test func addInsertsByOccurredAtAscending() {
         // Phase F.1.2.bug-fix — past-event notes (user picks an earlier
         // time when creating) used to append to the end and only land in
@@ -154,41 +159,137 @@ struct TimelineStoreTests {
         // sorts on add to match the server's `order("occurred_at",
         // ascending: true)`.
         let store = TimelineStore(initialNotes: [])
-        let nine = Date(timeIntervalSince1970: 9 * 3600)
-        let ten = Date(timeIntervalSince1970: 10 * 3600)
-        let eleven = Date(timeIntervalSince1970: 11 * 3600)
+        let today = store.selectedDate
+        store.add(MockNote(occurredAt: hour(10, on: today), type: .general, content: .text(title: "Ten AM")))
+        store.add(MockNote(occurredAt: hour(11, on: today), type: .general, content: .text(title: "Eleven AM")))
+        store.add(MockNote(occurredAt: hour(9, on: today),  type: .general, content: .text(title: "Nine AM (past)")))
 
-        store.add(MockNote(occurredAt: ten,    type: .general, content: .text(title: "Ten AM")))
-        store.add(MockNote(occurredAt: eleven, type: .general, content: .text(title: "Eleven AM")))
-        store.add(MockNote(occurredAt: nine,   type: .general, content: .text(title: "Nine AM (past)")))
-
-        #expect(store.notes.count == 3)
-        #expect(store.notes[0].timelineTitle == "Nine AM (past)",
+        #expect(store.notes.map(\.timelineTitle) == ["Nine AM (past)", "Ten AM", "Eleven AM"],
                 "A past-event note added last must sort into its chronological slot")
-        #expect(store.notes[1].timelineTitle == "Ten AM")
-        #expect(store.notes[2].timelineTitle == "Eleven AM")
     }
 
     @Test func updateRepositionsWhenOccurredAtChanges() {
         // Editing the time of an existing note should move it to the
         // matching chronological slot — same invariant as `add`.
-        let nine = Date(timeIntervalSince1970: 9 * 3600)
-        let ten = Date(timeIntervalSince1970: 10 * 3600)
-        let eleven = Date(timeIntervalSince1970: 11 * 3600)
-        let id = UUID()
-        let seed: [MockNote] = [
-            MockNote(id: id,        occurredAt: ten,    type: .general, content: .text(title: "Original at 10")),
-            MockNote(occurredAt: eleven, type: .general, content: .text(title: "Eleven AM")),
-        ]
-        let store = TimelineStore(initialNotes: seed)
-        // Move the 10 AM note back to 9 AM.
-        let moved = MockNote(id: id, occurredAt: nine, type: .general, content: .text(title: "Moved to 9"))
-        store.update(moved)
+        let today = Calendar.current.startOfDay(for: .now)
+        var note = MockNote(occurredAt: hour(12, on: today), type: .general, content: .text(title: "Noon"))
+        let store = TimelineStore(initialNotes: [
+            MockNote(occurredAt: hour(11, on: today), type: .general, content: .text(title: "Eleven AM")),
+            note,
+        ])
+        note.occurredAt = hour(9, on: today)
+        note.content = .text(title: "Moved to 9")
+        store.update(note)
 
-        #expect(store.notes.count == 2)
-        #expect(store.notes[0].id == id, "The repositioned note must sort to the front")
-        #expect(store.notes[0].timelineTitle == "Moved to 9")
-        #expect(store.notes[1].timelineTitle == "Eleven AM")
+        #expect(store.notes.map(\.timelineTitle) == ["Moved to 9", "Eleven AM"])
+    }
+
+    // MARK: - Notes for other days
+
+    @Test func aNoteForTomorrowStaysOffToday() {
+        // The + menu's Reminder defaults to tomorrow at 9.
+        let store = TimelineStore(initialNotes: [])
+        let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: store.selectedDate)!
+        store.add(MockNote(occurredAt: hour(9, on: tomorrow), type: .appointment, content: .text(title: "Dentist")))
+
+        #expect(store.notes.isEmpty, "Tomorrow's reminder must not appear in today's list")
+        #expect(store.notice == .savedToOtherDay(tomorrow), "The user is told where the note went")
+    }
+
+    @Test func movingANoteToAnotherDayTakesItOffThisOne() {
+        let store = TimelineStore(initialNotes: [])
+        let today = store.selectedDate
+        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: today)!
+        // Visit both days so both are loaded.
+        store.selectDate(yesterday)
+        store.add(MockNote(occurredAt: hour(8, on: yesterday), type: .meal, content: .text(title: "Eggs")))
+        store.selectDate(today)
+        var note = MockNote(occurredAt: hour(9, on: today), type: .mood, content: .text(title: "Moved"))
+        store.add(note)
+        #expect(store.notice == nil, "Saving to the day on screen needs no announcement")
+
+        note.occurredAt = hour(9, on: yesterday)
+        store.update(note)
+
+        #expect(store.notes.isEmpty)
+        #expect(store.notes(for: yesterday).map(\.timelineTitle) == ["Eggs", "Moved"])
+    }
+
+    @Test func editingANoteWhileAnotherDayIsShownStillSaves() {
+        // Tapping a reminder banner mid-edit switches the day underneath
+        // the open editor.
+        let store = TimelineStore(initialNotes: [])
+        let today = store.selectedDate
+        var note = MockNote(occurredAt: hour(9, on: today), type: .general, content: .text(title: "Draft"))
+        store.add(note)
+        store.selectDate(Calendar.current.date(byAdding: .day, value: 3, to: today)!)
+
+        note.content = .text(title: "Finished")
+        store.update(note)
+
+        #expect(store.notes(for: today).map(\.timelineTitle) == ["Finished"])
+    }
+
+    // MARK: - Status changes keep the rest of the note
+
+    @Test func resolvingAReminderKeepsEveryOtherField() {
+        let store = TimelineStore(initialNotes: [])
+        var note = MockNote(
+            occurredAt: hour(9, on: store.selectedDate),
+            type: .workout,
+            content: .text(title: "Leg day"),
+            notificationOffsets: [60],
+            tags: ["gym"],
+            workoutEntries: [WorkoutEntry(exerciseId: UUID(), name: "Squat", sets: [WorkoutSet(reps: 5, weightKg: 100)])],
+            workoutDurationSeconds: 3600,
+            healthImportUUID: "abc"
+        )
+        note.pinnedAt = .now
+        store.add(note)
+
+        store.markCompleted(noteId: note.id)
+        var done = store.notes[0]
+        #expect(done.completedAt != nil)
+        done.completedAt = nil
+        #expect(done == note, "Only completedAt may change")
+
+        store.markCancelled(noteId: note.id)
+        #expect(store.notes[0].completedAt == nil && store.notes[0].cancelledAt != nil)
+        store.clearReminderResolution(noteId: note.id)
+        #expect(store.notes[0] == note)
+    }
+
+    @Test func doneUndoDoneKeepsOneNextOccurrence() {
+        let store = TimelineStore(initialNotes: [])
+        let today = store.selectedDate
+        let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: today)!
+        store.selectDate(tomorrow)  // loaded, so the next occurrence shows up there
+        store.add(MockNote(occurredAt: hour(8, on: tomorrow), type: .meal, content: .text(title: "Eggs")))
+        store.selectDate(today)
+        let note = MockNote(
+            occurredAt: today, type: .appointment, content: .text(title: "Vitamins"),
+            notificationOffsets: [0], repeatRule: RepeatRule(kind: .daily)
+        )
+        store.add(note)
+
+        store.markCompleted(noteId: note.id)
+        store.clearReminderResolution(noteId: note.id)
+        store.markCompleted(noteId: note.id)
+
+        #expect(store.notes(for: tomorrow).filter { $0.timelineTitle == "Vitamins" }.count == 1)
+    }
+
+    @Test func deletingOffersAnUndoThatBringsTheNoteBack() {
+        let store = TimelineStore(initialNotes: [])
+        let note = MockNote(occurredAt: hour(9, on: store.selectedDate), type: .mood, content: .text(title: "Oops"))
+        store.add(note)
+        store.delete(noteId: note.id)
+        #expect(store.notes.isEmpty)
+        #expect(store.notice == .deleted(note))
+
+        store.restore(note)
+        #expect(store.notes == [note])
+        #expect(store.notice == nil)
     }
 
     @Test func attributedMessagePreservesPerRunAttributes() {

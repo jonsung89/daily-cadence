@@ -40,6 +40,7 @@ struct VideoMediaContent: View {
     @State private var player: AVPlayer?
     @State private var playerReady: Bool = false
     @State private var videoURL: URL?
+    @State private var failed = false
 
     init(
         media: MediaPayload,
@@ -93,6 +94,25 @@ struct VideoMediaContent: View {
                 )
                 .opacity(playerReady ? 1 : 0)
             }
+
+            if failed {
+                VStack(spacing: 12) {
+                    Text("Couldn't play this video. Check your connection and try again.")
+                        .font(.DS.sans(size: 15, weight: .medium))
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                    Button("Try again") {
+                        teardown()
+                        player = nil
+                        failed = false
+                        Task { await prepare() }
+                    }
+                    .buttonStyle(.glass)
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(.black.opacity(0.5))
+            }
         }
         .task { await prepare() }
         .onChange(of: isDismissing) { _, newValue in
@@ -107,7 +127,10 @@ struct VideoMediaContent: View {
         if player == nil {
             await buildPlayer()
         }
-        guard let player else { return }
+        guard let player else {
+            failed = !Task.isCancelled
+            return
+        }
         // 2. Wait for the first frame to be decodable, then crossfade.
         //    Polling beats KVO here — the wait is typically 100–300 ms
         //    and the loop exits cleanly when the view goes away.
@@ -115,6 +138,10 @@ struct VideoMediaContent: View {
             if player.currentItem?.status == .readyToPlay {
                 playerReady = true
                 player.play()
+                return
+            }
+            if player.currentItem?.status == .failed {
+                failed = true
                 return
             }
             try? await Task.sleep(for: .milliseconds(33))

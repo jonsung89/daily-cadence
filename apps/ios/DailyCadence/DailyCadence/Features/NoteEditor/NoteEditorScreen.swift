@@ -24,7 +24,8 @@ import AVFoundation
 /// `NoteDraftStore.shared` rather than on this view. An accidental sheet
 /// dismissal (swipe-down / tap outside) leaves the draft intact, so the
 /// next FAB tap restores the user's in-progress note. Save and Cancel both
-/// `clear()` the store explicitly.
+/// `clear()` the store explicitly. Whatever is open when the app leaves the
+/// foreground, edits included, also goes to disk: see `DraftStorage`.
 ///
 /// Saved notes go to `TimelineStore.shared`; the timeline re-renders
 /// automatically via Observation. The current wall-clock time is used as
@@ -35,6 +36,7 @@ struct NoteEditorScreen: View {
     /// the live preview background so the editor matches KeepCard's
     /// dark-mode treatment.
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
 
     /// When non-nil, the editor is opened in **edit mode** — pre-populated
     /// with this note's data on appear, and Save calls `TimelineStore.update`
@@ -51,6 +53,9 @@ struct NoteEditorScreen: View {
     /// the discoverability of the entry path.
     let preset: NoteDraftPreset?
 
+    /// A new workout or reminder that was open when iOS closed the app.
+    let resuming: SavedDraft?
+
     /// Source of truth for every editable field. **Create mode** uses the
     /// shared singleton so drafts survive accidental dismissals across
     /// sessions. **Edit mode** uses a per-instance store populated from
@@ -63,11 +68,25 @@ struct NoteEditorScreen: View {
     /// goes away, we infer drag-to-dismiss and apply per-mode semantics
     /// (edit → autosave; create → keep draft).
     @State private var didCommit = false
+
+    /// The draft as it was when the editor opened. See `isDirty`.
+    @State private var initialSnapshot: NoteDraftStore.Snapshot
+    /// Decided once on open, so the title doesn't change as you type.
+    @State private var isResumingDraft: Bool
+    /// `true` while a photo or video is being prepared. Saving then would
+    /// leave it out.
+    @State private var isImporting = false
     @State private var didDiscard = false
 
-    init(editing: MockNote? = nil, preset: NoteDraftPreset? = nil) {
+    /// This editor's file in `DraftStorage`, and whose it is. The user is
+    /// fixed on open: a sign-out can close the editor.
+    @State private var draftId: UUID
+    @State private var ownerId: UUID?
+
+    init(editing: MockNote? = nil, preset: NoteDraftPreset? = nil, resuming: SavedDraft? = nil) {
         self.editing = editing
         self.preset = preset
+        self.resuming = resuming
         let initialDraft: NoteDraftStore
         if let editing {
             let store = NoteDraftStore()
@@ -82,10 +101,19 @@ struct NoteEditorScreen: View {
             let store = NoteDraftStore()
             store.applyPreset(preset)
             initialDraft = store
+        } else if let resuming {
+            let store = NoteDraftStore()
+            store.restore(resuming)
+            initialDraft = store
         } else {
             initialDraft = .shared
         }
         self._draft = State(wrappedValue: initialDraft)
+        self._initialSnapshot = State(wrappedValue: initialDraft.snapshot)
+        self._isResumingDraft = State(wrappedValue: !initialDraft.isEmpty)
+        self._draftId = State(wrappedValue: initialDraft === NoteDraftStore.shared
+            ? DraftStorage.sharedDraftId : editing?.id ?? resuming?.id ?? UUID())
+        self._ownerId = State(wrappedValue: AuthStore.shared.currentUserId)
     }
 
     @State private var isBackgroundPickerPresented = false
@@ -244,9 +272,7 @@ struct NoteEditorScreen: View {
                     editing == nil ? "Discard Draft" : "Discard Changes",
                     role: .destructive
                 ) {
-                    draft.clear()
-                    didDiscard = true
-                    dismiss()
+                    discard()
                 }
                 Button("Keep Editing", role: .cancel) {}
             } message: {
@@ -256,7 +282,18 @@ struct NoteEditorScreen: View {
             }
         }
         .presentationDragIndicator(.visible)
-        .onAppear { focusedField = .title }
+        // A plain new note survives a swipe as a draft, and an edit is
+        // saved. A new reminder or workout isn't kept anywhere, so swiping
+        // it away has to go through Cancel once there's something in it.
+        .interactiveDismissDisabled(isImporting || (preset != nil && isDirty) || resuming != nil)
+        .onAppear {
+            focusedField = .title
+            DraftStorage.shared.markOpened(draftId)
+        }
+        // iOS can close an app in the background without warning.
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { storeDraft() }
+        }
         .onChange(of: focusedField) { _, newValue in
             if let newValue { lastEditedField = newValue }
         }
@@ -264,9 +301,12 @@ struct NoteEditorScreen: View {
         // autosaves (Apple Notes pattern); create mode keeps the draft
         // for cross-session recovery (the existing behavior).
         .onDisappear {
-            if editing != nil, !didCommit, !didDiscard {
-                save()
-            }
+            guard !didCommit, !didDiscard else { return }
+            guard editing != nil else { return storeDraft() }
+            save()
+            // Everything was cleared out, so nothing was saved. The file from
+            // an earlier trip to the background mustn't bring it back.
+            if !didCommit { removeStoredDraft() }
         }
         // Phase F.1.0 — Delete confirmation when fired from the edit
         // toolbar's actions menu. Same Apple-pattern alignment as the
@@ -279,13 +319,11 @@ struct NoteEditorScreen: View {
         ) { id in
             Button("Delete", role: .destructive) {
                 TimelineStore.shared.delete(noteId: id)
-                draft.clear()
-                didDiscard = true
-                dismiss()
+                discard()
             }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("This can't be undone.")
+            Text("You can bring it back from Recently Deleted in Library.")
         }
     }
 
@@ -454,8 +492,10 @@ struct NoteEditorScreen: View {
             // Reminders v1 — slots are only meaningful when the note's
             // `occurredAt` is in the future. Non-reminder notes (past
             // dates / no schedule) keep their existing layout untouched.
-            if let occurredAt = draft.occurredAt, occurredAt > .now {
-                reminderSlots(occurredAt: occurredAt)
+            // `occurredAtForSave`, not the picker's value: a note started
+            // while viewing next Friday is upcoming before its time is set.
+            if occurredAtForSave > .now {
+                reminderSlots(occurredAt: occurredAtForSave)
             }
 
             // Reminders v1 — auto-suggested tags from the title text.
@@ -530,6 +570,15 @@ struct NoteEditorScreen: View {
             }
             .transition(.opacity)
         }
+        if isImporting {
+            HStack(spacing: 8) {
+                ProgressView()
+                Text("Adding to your note…")
+                    .font(.DS.small)
+                    .foregroundStyle(Color.DS.ink.opacity(0.65))
+            }
+            .accessibilityElement(children: .combine)
+        }
         if let attachmentImportError {
             Text(attachmentImportError)
                 .font(.DS.small)
@@ -601,6 +650,8 @@ struct NoteEditorScreen: View {
     /// strip without an alert.
     private func importAttachment(_ item: PhotosPickerItem) async {
         attachmentImportError = nil
+        isImporting = true
+        defer { isImporting = false }
         do {
             let result = try await MediaImporter.makePayload(from: item)
             await MainActor.run {
@@ -640,7 +691,10 @@ struct NoteEditorScreen: View {
 
     private func confirmTrim(source: MediaImporter.VideoTrimSource, range: CMTimeRange) {
         trimSource = nil
+        attachmentImportError = nil
+        isImporting = true
         Task {
+            defer { isImporting = false }
             do {
                 let payload = try await MediaImporter.makeTrimmedVideoPayload(
                     source: source,
@@ -669,13 +723,8 @@ struct NoteEditorScreen: View {
             cancelCrop()
             return
         }
-        let croppedPayload = MediaPayload(
-            kind: .image,
-            data: result.data,
-            posterData: nil,
-            aspectRatio: result.aspectRatio,
-            caption: pending.caption,
-            capturedAt: pending.capturedAt
+        let croppedPayload = MediaImporter.croppedPayload(
+            result.data, aspectRatio: result.aspectRatio, from: pending
         )
         withAnimation(.easeOut(duration: 0.2)) {
             _ = draft.insertMedia(croppedPayload, size: .medium)
@@ -807,7 +856,7 @@ struct NoteEditorScreen: View {
         let isPinned = editing.map { PinStore.shared.isPinned($0.id) } ?? false
         Menu {
             Button {
-                if let id = editing?.id { PinStore.shared.togglePin(id) }
+                if let id = editing?.id { TimelineStore.shared.togglePin(id) }
             } label: {
                 Label(
                     isPinned ? "Unpin" : "Pin",
@@ -835,47 +884,45 @@ struct NoteEditorScreen: View {
     /// mode it preserves the draft for accidental cases; in edit mode it
     /// autosaves (Apple Notes pattern) — see `.onDisappear`.
     private func handleCancelTap() {
-        let isClean = (editing == nil && draft.isEmpty)
-            || (editing != nil && !isDirtyVsEditing)
+        // A resumed draft is unchanged but still holds something to lose.
+        let isClean = !isDirty && (editing != nil || preset != nil || draft.isEmpty)
         if isClean {
-            draft.clear()
-            didDiscard = true
-            dismiss()
+            discard()
         } else {
             isCancelConfirmationPresented = true
         }
     }
 
-    /// Has the user changed any field versus the note we opened? Used
-    /// to skip the confirmation dialog when Cancel is tapped on an
-    /// untouched edit session. Compares the editable surface only —
-    /// title text, body blocks, type, background, titleStyle,
-    /// occurredAt. Pin state lives in `PinStore` and isn't part of
-    /// the dirty check (toggling pin auto-persists separately).
-    private var isDirtyVsEditing: Bool {
-        guard let editing else { return false }
-        if draft.selectedType != editing.type { return true }
-        if draft.background != editing.background { return true }
-        if draft.titleStyle != editing.titleStyle { return true }
-        if draft.occurredAt != editing.occurredAt { return true }
-        // Reminders v1 — offsets / repeat rule are part of the editable
-        // surface; changing them must enable Save.
-        if draft.notificationOffsets != editing.notificationOffsets { return true }
-        if draft.repeatRule != editing.repeatRule { return true }
-        // Tags — order-sensitive comparison (the user could reorder
-        // semantically, though the UI currently appends; either way a
-        // diff in the array enables Save).
-        if draft.tags != editing.tags { return true }
-        // Workout log — any entry/set/duration change counts.
-        if draft.workoutEntries != editing.workoutEntries { return true }
-        if draft.workoutDurationSeconds != editing.workoutDurationSeconds { return true }
-        if case .text(let t, let blocks) = editing.content {
-            if draft.title != t { return true }
-            if draft.body != blocks { return true }
-            return false
+    private func discard() {
+        draft.clear()
+        didDiscard = true
+        removeStoredDraft()
+        dismiss()
+    }
+
+    // MARK: - Keeping the draft
+
+    /// Puts what's here on disk, or removes the file if it was all undone.
+    private func storeDraft() {
+        guard !didCommit, !didDiscard, let ownerId else { return }
+        let hasSomething = editing != nil || preset != nil ? isDirty : !draft.isEmpty
+        guard hasSomething else {
+            // A sign-out empties the shared draft. That isn't the user
+            // changing their mind, so the file stays.
+            if AuthStore.shared.currentUserId == ownerId { removeStoredDraft() }
+            return
         }
-        // Non-.text variants: any change to title/body counts as dirty.
-        return draft.title != editing.timelineTitle || !draft.bodyIsEmpty
+        DraftStorage.shared.save(
+            SavedDraft(
+                id: draftId, contents: draft.contents, original: editing,
+                navTitle: preset?.navTitle ?? resuming?.navTitle, defaultDate: defaultOccurredAt
+            ),
+            userId: ownerId
+        )
+    }
+
+    private func removeStoredDraft() {
+        if let ownerId { DraftStorage.shared.remove(draftId, userId: ownerId) }
     }
 
     // MARK: - StyleToolbar plumbing
@@ -987,85 +1034,27 @@ struct NoteEditorScreen: View {
         }
     }
 
-    // MARK: - State
-
-    private var isSaveEnabled: Bool {
-        !draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
     // MARK: - Save
 
-    private func save() {
-        let trimmedTitle = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedTitle.isEmpty else { return }
+    private var isSaveEnabled: Bool { draft.canSave && !isImporting }
 
-        // Phase E.5.18 — serialize the draft's block list straight into
-        // `.text(title:body:)`. Each paragraph block gets its leading/
-        // trailing whitespace trimmed (preserving per-run attrs on the
-        // kept characters); empty paragraph blocks are dropped from the
-        // saved body so a note doesn't carry phantom blank rows. Media
-        // blocks pass through untouched.
-        let savedBlocks: [TextBlock] = draft.body.compactMap { block in
-            switch block.kind {
-            case .paragraph(let text):
-                let trimmed = text.trimmingTrailingAndLeadingWhitespace()
-                if trimmed.characters.isEmpty { return nil }
-                return TextBlock(id: block.id, kind: .paragraph(trimmed))
-            case .media:
-                return block
+    /// Whether anything changed since the editor opened. Pinning isn't part
+    /// of this: it saves on its own.
+    private var isDirty: Bool { draft.snapshot != initialSnapshot }
+
+    private func save() {
+        // An untouched note has nothing to write.
+        if editing == nil || isDirty {
+            guard let note = draft.makeNote(from: editing, defaultDate: defaultOccurredAt) else { return }
+            if editing == nil {
+                TimelineStore.shared.add(note)
+            } else {
+                TimelineStore.shared.update(note)
             }
         }
-
-        // Beyond-MVP — clean the workout log for persistence: drop sets
-        // with no values (blank starter rows), keep zero-set entries
-        // (a planned exercise the user didn't fill in is still data).
-        let savedEntries: [WorkoutEntry] = draft.workoutEntries.map { entry in
-            var cleaned = entry
-            cleaned.sets = entry.sets.filter { !$0.isEmpty }
-            return cleaned
-        }
-
-        let content: MockNote.Content = .text(title: trimmedTitle, body: savedBlocks)
-        if let editing {
-            // Edit mode — preserve the original UUID so the server-side
-            // UPDATE targets the right row. Background / titleStyle /
-            // type / occurredAt / content all come from the (possibly
-            // modified) draft; pin state lives separately in PinStore
-            // and isn't part of the MockNote shape.
-            let updated = MockNote(
-                id: editing.id,
-                occurredAt: occurredAtForSave,
-                type: draft.selectedType,
-                content: content,
-                background: draft.background,
-                titleStyle: draft.titleStyle,
-                notificationOffsets: draft.notificationOffsets,
-                repeatRule: draft.repeatRule,
-                tags: draft.tags,
-                workoutEntries: savedEntries,
-                workoutDurationSeconds: draft.workoutDurationSeconds
-            )
-            TimelineStore.shared.update(updated)
-            draft.clear()
-            didCommit = true
-            dismiss()
-            return
-        }
-        let note = MockNote(
-            occurredAt: occurredAtForSave,
-            type: draft.selectedType,
-            content: content,
-            background: draft.background,
-            titleStyle: draft.titleStyle,
-            notificationOffsets: draft.notificationOffsets,
-            repeatRule: draft.repeatRule,
-            tags: draft.tags,
-            workoutEntries: savedEntries,
-            workoutDurationSeconds: draft.workoutDurationSeconds
-        )
-        TimelineStore.shared.add(note)
         draft.clear()
         didCommit = true
+        removeStoredDraft()
         dismiss()
     }
 
@@ -1082,7 +1071,8 @@ struct NoteEditorScreen: View {
         if let preset {
             return preset.navTitle
         }
-        return draft.isEmpty ? "New note" : "Resume draft"
+        if let title = resuming?.navTitle { return title }
+        return isResumingDraft ? "Resume draft" : "New note"
     }
 
     /// The timestamp stamped on `MockNote.occurredAt` when the user saves.
@@ -1265,27 +1255,6 @@ struct NoteEditorScreen: View {
         .sheet(isPresented: $isRepeatPickerSheetPresented) {
             RepeatPickerSheet(rule: $draft.repeatRule)
         }
-    }
-}
-
-// MARK: - AttributedString helpers
-
-private extension AttributedString {
-    /// Drops leading and trailing whitespace+newline characters, preserving
-    /// per-run attributes on surviving characters. Used at save time so the
-    /// message stored on the note doesn't carry stray whitespace from the
-    /// `TextEditor` (matches how the prior `String?`-based flow trimmed).
-    func trimmingTrailingAndLeadingWhitespace() -> AttributedString {
-        var copy = self
-        while let first = copy.characters.first,
-              first.isWhitespace || first.isNewline {
-            copy.characters.removeFirst()
-        }
-        while let last = copy.characters.last,
-              last.isWhitespace || last.isNewline {
-            copy.characters.removeLast()
-        }
-        return copy
     }
 }
 

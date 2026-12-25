@@ -291,7 +291,7 @@ struct NoteCard: View {
         .overlay(alignment: .topTrailing) {
             if let noteId, isPinned {
                 PinButton(isPinned: true) {
-                    PinStore.shared.togglePin(noteId)
+                    TimelineStore.shared.togglePin(noteId)
                 }
                 .background(
                     Circle()
@@ -315,7 +315,7 @@ struct NoteCard: View {
         .contextMenu {
             if let noteId {
                 Button {
-                    PinStore.shared.togglePin(noteId)
+                    TimelineStore.shared.togglePin(noteId)
                 } label: {
                     Label(isPinned ? "Unpin" : "Pin", systemImage: isPinned ? "pin.slash" : "pin")
                 }

@@ -15,7 +15,7 @@ import CoreGraphics
 ///
 /// **Aspect ratio.** Stored explicitly (width / height) so the card layout
 /// can size the media area without decoding the asset on every render.
-struct MediaPayload: Hashable {
+struct MediaPayload: Hashable, Codable {
     enum Kind: String, Hashable, Codable {
         case image
         case video

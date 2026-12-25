@@ -43,19 +43,13 @@ final class WorkoutFlowUITests: XCTestCase {
         // Editor: nav title "New workout", seeded time-of-day title,
         // Exercises section with the add button.
         //
-        // Env quirk: SwiftUI Menu popups report AX frames offset from
-        // their visual rows on some simulator configs, so this tap can
-        // land on a neighboring item (opens "New note"). That's a
-        // simulator/AX artifact, not app behavior — human taps aim at
-        // what they see. Skip (don't fail) in that case; the editor
-        // flow itself is fully covered by testCreateExerciseLogSetsAndSave
-        // via the deterministic -devPresentWorkoutEditor entry.
-        if !app.navigationBars["New workout"].waitForExistence(timeout: 5) {
-            if app.navigationBars["New note"].exists {
-                throw XCTSkip("Menu AX-frame offset mis-tapped a neighboring item on this simulator")
-            }
-            XCTFail("Workout editor did not present")
-        }
+        // This is the first use of the menu after launch on purpose: that
+        // is when the editor used to open as a plain note, because the
+        // sheet was built before it could see the preset.
+        XCTAssertTrue(
+            app.navigationBars["New workout"].waitForExistence(timeout: 5),
+            "The first Workout after launch should open the workout editor"
+        )
         let addExercise = app.buttons["Add exercise"].firstMatch
         XCTAssertTrue(addExercise.waitForExistence(timeout: 5), "Exercises section should render for workout type")
 
@@ -66,7 +60,7 @@ final class WorkoutFlowUITests: XCTestCase {
         let pickerTitle = app.navigationBars["Add exercise"].firstMatch
         XCTAssertTrue(pickerTitle.waitForExistence(timeout: 5), "Exercise picker should present")
 
-        let searchField = app.textFields["Search exercises"].firstMatch
+        let searchField = app.searchFields["Search exercises"].firstMatch
         XCTAssertTrue(searchField.waitForExistence(timeout: 5), "Picker search field should render")
 
         // Close picker + editor without saving (Cancel path) so the run
@@ -88,11 +82,8 @@ final class WorkoutFlowUITests: XCTestCase {
     /// if `exercises` doesn't exist yet.
     @MainActor
     func testCreateExerciseLogSetsAndSave() throws {
-        // Enter the workout editor via the dev flag rather than tapping
-        // through the FAB menu — SwiftUI Menu popups report AX frames
-        // offset from their visual rows on some simulator configs, so
-        // menu-item taps land on the wrong action. The menu path itself
-        // is covered by testWorkoutEditorRendersFromFAB.
+        // Enter the workout editor via the dev flag. The menu path is
+        // covered by testWorkoutEditorRendersFromFAB.
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestBypassOnboarding", "-devPresentWorkoutEditor"]
         app.launch()
@@ -107,7 +98,7 @@ final class WorkoutFlowUITests: XCTestCase {
         addExercise.tap()
 
         // Search for a (probably missing) exercise, create it inline.
-        let searchField = app.textFields["Search exercises"].firstMatch
+        let searchField = app.searchFields["Search exercises"].firstMatch
         XCTAssertTrue(searchField.waitForExistence(timeout: 5))
         searchField.tap()
         let name = "UITest Squat"

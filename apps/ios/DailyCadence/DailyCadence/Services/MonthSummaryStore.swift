@@ -20,6 +20,10 @@ final class MonthSummaryStore {
     /// `[monthStart: [dayStart: types-present]]`
     private(set) var byMonth: [Date: [Date: Set<NoteType>]] = [:]
 
+    /// The same, worked out from the offline copy for months that couldn't be
+    /// fetched. Kept apart so those are still tried again.
+    private var offline: [Date: [Date: Set<NoteType>]] = [:]
+
     /// Months with a fetch currently in flight (dedupes concurrent
     /// loads; also drives the calendar's thin loading bar).
     private(set) var loadingMonths: Set<Date> = []
@@ -38,6 +42,7 @@ final class MonthSummaryStore {
 
     func resetForUserChange() {
         byMonth = [:]
+        offline = [:]
         loadingMonths = []
         lastError = nil
         log.info("Reset for user change")
@@ -46,7 +51,7 @@ final class MonthSummaryStore {
     func types(for day: Date) -> Set<NoteType> {
         let cal = Calendar.current
         let month = MonthGridModel.monthStart(containing: day, calendar: cal)
-        return byMonth[month]?[cal.startOfDay(for: day)] ?? []
+        return (byMonth[month] ?? offline[month])?[cal.startOfDay(for: day)] ?? []
     }
 
     func isLoading(month: Date) -> Bool {
@@ -69,6 +74,12 @@ final class MonthSummaryStore {
         } catch {
             lastError = error.localizedDescription
             log.error("Month load failed for \(key): \(error.localizedDescription)")
+            if let month = Calendar.current.dateInterval(of: .month, for: key) {
+                offline[key] = LibraryStore.shared.notes(in: month).reduce(into: [:]) { days, note in
+                    guard let date = note.occurredAt else { return }
+                    days[Calendar.current.startOfDay(for: date), default: []].insert(note.type)
+                }
+            }
         }
     }
 

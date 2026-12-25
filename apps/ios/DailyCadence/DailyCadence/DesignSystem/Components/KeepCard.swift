@@ -54,6 +54,8 @@ struct KeepCard: View {
     /// When false, suppresses the pin overlay and the card-owned
     /// `.contextMenu`. Used by previews and other surfaces that want a
     /// purely presentational card.
+    /// Adds "Go to day" to the menu, for screens that mix days.
+    var onOpenDay: ((MockNote) -> Void)? = nil
     var showsActions: Bool = true
 
     /// Maximum rendered height for any card in the Board grid. Tuned so a
@@ -160,7 +162,7 @@ struct KeepCard: View {
         .overlay(alignment: .topTrailing) {
             if showsActions && isPinned {
                 PinButton(isPinned: true) {
-                    PinStore.shared.togglePin(note.id)
+                    TimelineStore.shared.togglePin(note.id)
                 }
                 // For media cards the photo can render under the icon;
                 // a thin material backdrop keeps the glyph readable
@@ -178,6 +180,7 @@ struct KeepCard: View {
         }
         .animation(.easeOut(duration: 0.18), value: isPinned)
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(onTap != nil || note.isMediaNote ? .isButton : [])
         // Fallback presentation for surfaces that don't pass a
         // `mediaTapHandler` (previews, non-Timeline). When the handler
         // is set, the parent owns presentation + native zoom transition
@@ -190,10 +193,15 @@ struct KeepCard: View {
         .contextMenu {
             if showsActions {
                 Button {
-                    PinStore.shared.togglePin(note.id)
+                    TimelineStore.shared.togglePin(note.id)
                     Self.donateContextMenuUse()
                 } label: {
                     Label(isPinned ? "Unpin" : "Pin", systemImage: isPinned ? "pin.slash" : "pin")
+                }
+                if let onOpenDay, note.occurredAt != nil {
+                    Button { onOpenDay(note) } label: {
+                        Label("Go to day", systemImage: "calendar")
+                    }
                 }
                 if note.isMediaNote, let onRequestEditMediaDetails {
                     Button {

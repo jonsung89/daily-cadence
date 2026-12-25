@@ -273,16 +273,23 @@ struct EmojiPickerSheet: View {
     }
 
     var body: some View {
+        NavigationStack {
+            emojis
+                .navigationTitle(title)
+                .navigationSubtitle(subtitle ?? "")
+                .navigationBarTitleDisplayMode(.inline)
+                .searchable(
+                    text: $searchQuery,
+                    placement: .navigationBarDrawer(displayMode: .always),
+                    prompt: "Search emojis"
+                )
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+        }
+    }
+
+    private var emojis: some View {
         VStack(spacing: 0) {
-            header
-                .padding(.horizontal, 20)
-                .padding(.top, 16)
-                .padding(.bottom, 12)
-
-            searchField
-                .padding(.horizontal, 20)
-                .padding(.bottom, 12)
-
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 20) {
                     if isSearching {
@@ -310,50 +317,6 @@ struct EmojiPickerSheet: View {
     }
 
     // MARK: - Subviews
-
-    private var header: some View {
-        VStack(alignment: .center, spacing: 4) {
-            if let subtitle {
-                Text(subtitle)
-                    .font(.DS.caption)
-                    .foregroundStyle(Color.DS.fg2)
-            }
-            Text(title)
-                .font(.DS.body)
-                .fontWeight(.semibold)
-                .foregroundStyle(Color.DS.ink)
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    private var searchField: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 14, weight: .regular))
-                .foregroundStyle(Color.DS.fg2)
-            TextField("Search emojis", text: $searchQuery)
-                .font(.DS.body)
-                .textFieldStyle(.plain)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-            if !searchQuery.isEmpty {
-                Button {
-                    searchQuery = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 16))
-                        .foregroundStyle(Color.DS.fg2)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.DS.bg2)
-        )
-    }
 
     @ViewBuilder
     private var searchResultsSection: some View {

@@ -73,10 +73,10 @@ struct ImageMediaContent: View {
                         .frame(width: geo.size.width, height: geo.size.height)
                         .scaleEffect(scale)
                         .offset(offset)
-                        .gesture(magnificationGesture)
+                        .gesture(magnificationGesture(in: geo.size))
                         // `.highPriorityGesture` so a vertical drag wins
                         // over any system interactive-dismiss gesture.
-                        .highPriorityGesture(panOrDismissGesture)
+                        .highPriorityGesture(panOrDismissGesture(in: geo.size))
                         .onTapGesture(count: 2) { handleDoubleTap() }
                 } else {
                     Color.clear
@@ -96,18 +96,15 @@ struct ImageMediaContent: View {
         }
     }
 
-    private var magnificationGesture: some Gesture {
+    private func magnificationGesture(in size: CGSize) -> some Gesture {
         MagnifyGesture()
             .onChanged { value in
                 scale = clampedScale(lastScale * value.magnification)
             }
             .onEnded { _ in
-                if scale < minScale {
-                    withAnimation(.easeOut(duration: 0.2)) {
-                        scale = minScale
-                        offset = .zero
-                        lastOffset = .zero
-                    }
+                withAnimation(.easeOut(duration: 0.2)) {
+                    scale = max(scale, minScale)
+                    settle(in: size)
                 }
                 lastScale = scale
             }
@@ -117,7 +114,7 @@ struct ImageMediaContent: View {
     /// - **scale > 1**: pan within the image (writes to local `offset`).
     /// - **scale == 1**: downward drag enters dismiss mode (writes to
     ///   the lifted `dismiss*` bindings).
-    private var panOrDismissGesture: some Gesture {
+    private func panOrDismissGesture(in size: CGSize) -> some Gesture {
         // `.global` coord space — translation tracks absolute finger
         // movement in window coords, immune to the outer .scaleEffect /
         // .offset that this gesture's own writes drive. With the
@@ -157,7 +154,7 @@ struct ImageMediaContent: View {
             }
             .onEnded { value in
                 if scale > 1 {
-                    lastOffset = offset
+                    withAnimation(.easeOut(duration: 0.2)) { settle(in: size) }
                 } else if dismissProgress > 0 {
                     let dy = value.translation.height
                     let predicted = value.predictedEndTranslation.height
@@ -195,6 +192,22 @@ struct ImageMediaContent: View {
                 lastScale = doubleTapScale
             }
         }
+    }
+
+    private func settle(in size: CGSize) {
+        offset = Self.clampedOffset(offset, scale: scale, in: size)
+        lastOffset = offset
+    }
+
+    /// Keeps the edges of a zoomed photo from being dragged inside the frame,
+    /// where the photo could be lost off screen.
+    static func clampedOffset(_ offset: CGSize, scale: CGFloat, in size: CGSize) -> CGSize {
+        let maxX = max(0, (scale - 1) * size.width / 2)
+        let maxY = max(0, (scale - 1) * size.height / 2)
+        return CGSize(
+            width: min(max(offset.width, -maxX), maxX),
+            height: min(max(offset.height, -maxY), maxY)
+        )
     }
 
     private func clampedScale(_ raw: CGFloat) -> CGFloat {

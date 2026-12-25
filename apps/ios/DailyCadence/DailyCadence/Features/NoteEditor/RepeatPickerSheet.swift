@@ -26,7 +26,7 @@ struct RepeatPickerSheet: View {
                 }
                 Section {
                     ForEach(RepeatRule.pickerCadences, id: \.self) { cadence in
-                        row(label: cadence.displayLabel, isSelected: rule == cadence) {
+                        row(label: cadence.displayLabel, isSelected: rule?.hasSameCadence(as: cadence) == true) {
                             rule = cadence
                             dismiss()
                         }
@@ -36,7 +36,7 @@ struct RepeatPickerSheet: View {
             .navigationTitle("Repeat")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
+                ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
             }
@@ -60,6 +60,7 @@ struct RepeatPickerSheet: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

@@ -6,14 +6,12 @@ import TipKit
 ///
 /// Matches wireframe Screen 2 + the Timeline.jsx prototype in the design
 /// system's mobile UI kit:
-/// - Top bar: day-name caption + big serif date, settings icon on the right
+/// - Navigation bar: which day this is, Today, board layout, Settings
+/// - Big serif date with arrows, the week strip
 /// - Segmented view switcher (Timeline | Board)
 /// - Timeline view: vertical rail of `NoteCard`s connected by a sage-dotted line
 /// - Board view: 2-column Keep-style masonry of `KeepCard`s
-/// - FAB floating at bottom-right to open the note editor
-///
-/// Currently backed by `MockNotes.today`. Swap to real Supabase-backed data
-/// once the `notes` table + Swift SDK are wired (see `docs/PROGRESS.md`).
+/// - Glass add button floating at bottom-right to open the note editor
 struct TimelineScreen: View {
     /// Optional closure invoked when the top-bar gear is tapped.
     /// `RootView` wires this to switch the active `RootTab` to
@@ -23,13 +21,17 @@ struct TimelineScreen: View {
 
     @State private var viewMode: TimelineViewMode = AppPreferencesStore.shared.defaultTodayView
     @State private var boardLayout: BoardLayoutMode = .cards
-    @State private var isEditorPresented = false
+    @State private var newNote: NewNoteRequest?
 
-    /// Reminders v1, Chunk 5 — when the FAB Reminder action fires, this
-    /// holds the preset that pre-configures the editor (`appointment`
-    /// type + tomorrow 9 AM + cascade offsets). Cleared on sheet
-    /// dismiss so the next plain Note tap doesn't carry a stale preset.
-    @State private var editorPreset: NoteDraftPreset?
+    /// What the add menu asked for. The preset travels with the request, and
+    /// the sheet is presented from it: as two separate values, the first
+    /// Workout or Reminder after launch opened a plain note, because the
+    /// sheet was built before it could see the preset.
+    private struct NewNoteRequest: Identifiable {
+        let id = UUID()
+        var preset: NoteDraftPreset?
+        var resuming: SavedDraft?
+    }
 
     /// One-shot guard for the `-devPresentWorkoutEditor` auto-present
     /// (DEBUG/UI-test only; DevFlags hard-returns false in Release).
@@ -85,8 +87,7 @@ struct TimelineScreen: View {
     @State private var isDatePickerPresented = false
 
     /// Phase F.1.1b'.zoom — media viewer state lives at `RootView` so
-    /// the viewer overlay can render above the TabBar (which is
-    /// mounted via `safeAreaInset` at RootView level). The handler
+    /// the viewer overlay can render above the tab bar. The handler
     /// is injected through environment; cards read it directly.
     @Environment(\.mediaTapHandler) private var mediaTapHandler
 
@@ -97,7 +98,11 @@ struct TimelineScreen: View {
 
     /// `true` while the initial / day-switch fetch is in flight. Drives
     /// the thin `LoadingBar` overlay at the top of the timeline.
-    private var isLoadingNotes: Bool { !TimelineStore.shared.hasLoaded }
+    private var isLoadingNotes: Bool {
+        !TimelineStore.shared.hasLoaded && !TimelineStore.shared.loadFailed
+    }
+
+    @State private var isHeaderScrolledAway = false
 
     /// Notes the user has pinned (Phase E.5.15). Reading
     /// `PinStore.shared.pinnedIds` inside `body` registers this view as
@@ -148,37 +153,6 @@ struct TimelineScreen: View {
         editingMediaDetailsNoteId = noteId
     }
 
-    /// Reconstructs the media note with the user's edited caption and
-    /// timestamp and forwards to `TimelineStore.update`. No-op if the
-    /// note vanished between menu open and save (deleted in another
-    /// tab, etc.).
-    private func saveMediaDetails(noteId: UUID, newCaption: String?, newOccurredAt: Date) {
-        guard let note = TimelineStore.shared.notes.first(where: { $0.id == noteId }),
-              let payload = note.mediaPayload
-        else { return }
-        let updatedPayload = MediaPayload(
-            kind: payload.kind,
-            data: payload.data,
-            posterData: payload.posterData,
-            thumbnailData: payload.thumbnailData,
-            aspectRatio: payload.aspectRatio,
-            caption: newCaption,
-            capturedAt: payload.capturedAt,
-            ref: payload.ref,
-            posterRef: payload.posterRef,
-            thumbnailRef: payload.thumbnailRef
-        )
-        let updated = MockNote(
-            id: note.id,
-            occurredAt: newOccurredAt,
-            type: note.type,
-            content: .media(updatedPayload),
-            background: note.background,
-            titleStyle: note.titleStyle
-        )
-        TimelineStore.shared.update(updated)
-    }
-
     /// Phase F.1.0 — closure passed to text cards' `onTap:` parameter.
     /// Looks up the tapped note by id and arms the editor sheet for
     /// edit mode. Filters to `.text` content only — `.stat` / `.list` /
@@ -186,10 +160,11 @@ struct TimelineScreen: View {
     /// open `MediaViewerScreen` separately when wired (today, media-card
     /// taps still go through `NoteCard`'s internal viewer presenter).
     private func requestEdit(_ noteId: UUID) {
-        guard let note = TimelineStore.shared.notes.first(where: { $0.id == noteId }) else { return }
-        if case .text = note.content {
-            editingNote = note
-        }
+        guard let note = TimelineStore.shared.notes.first(where: { $0.id == noteId }),
+              case .text = note.content else { return }
+        // Only a note missing its background photo has anything to wait for.
+        guard note.unreadColumns.contains(.background) else { return editingNote = note }
+        Task { editingNote = await TimelineStore.shared.completeNote(note) }
     }
 
     /// Convenience: only fire `requestEdit` for text-shaped notes. Cards
@@ -224,6 +199,7 @@ struct TimelineScreen: View {
                     // of the layout and auto-disappears when its rules
                     // invalidate (after the user pins/deletes once).
                     TipView(cardActionsTip)
+                        .tipBackground(Color.DS.bg2)
                         .padding(.horizontal, 20)
                         .padding(.bottom, 12)
 
@@ -284,7 +260,14 @@ struct TimelineScreen: View {
             // hide-on-scroll trick is more Material Design than UIKit.
             .contentMargins(.bottom, 120, for: .scrollContent)
             .background(Color.DS.bg1)
-            .toolbar(.hidden, for: .navigationBar)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { toolbar }
+            // The big date is about this tall.
+            .onScrollGeometryChange(for: Bool.self) {
+                $0.contentOffset.y + $0.contentInsets.top > 44
+            } action: { _, isPast in
+                isHeaderScrolledAway = isPast
+            }
             // Phase F.0.3 — thin animated indeterminate progress bar at
             // the very top of the timeline while the day fetch is in
             // flight. Replaces the prior redacted-skeleton approach,
@@ -330,10 +313,12 @@ struct TimelineScreen: View {
                 // the anchor for thumb travel). Frequency-first:
                 // camera at the bottom of source = bottom of popup;
                 // Text Note at top of popup = primary action.
-                Button {
-                    isCameraPresented = true
-                } label: {
-                    Label("Camera", systemImage: "camera")
+                if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                    Button {
+                        isCameraPresented = true
+                    } label: {
+                        Label("Camera", systemImage: "camera")
+                    }
                 }
                 Button {
                     isMediaPickerPresented = true
@@ -344,8 +329,7 @@ struct TimelineScreen: View {
                 // type + a time-of-day title so the first act in the
                 // editor is "Add exercise."
                 Button {
-                    editorPreset = .workout()
-                    isEditorPresented = true
+                    newNote = NewNoteRequest(preset: .workout())
                 } label: {
                     Label("Workout", systemImage: "dumbbell")
                 }
@@ -354,32 +338,37 @@ struct TimelineScreen: View {
                 // *just below* Note in the popup (popup is built from
                 // the bottom up, so source-last = popup-top).
                 Button {
-                    editorPreset = .reminder
-                    isEditorPresented = true
+                    newNote = NewNoteRequest(preset: .reminder)
                 } label: {
                     Label("Reminder", systemImage: "bell")
                 }
                 Button {
-                    editorPreset = nil
-                    isEditorPresented = true
+                    newNote = NewNoteRequest()
                 } label: {
                     Label("Note", systemImage: "note.text")
                 }
             } label: {
-                FABAppearance()
+                Image(systemName: "plus")
+                    .font(.system(size: 22, weight: .semibold))
+                    // Light on sage, dark on the lighter sage of dark mode.
+                    .foregroundStyle(Color.DS.bg1)
+                    .frame(width: 42, height: 42)
             }
+            .menuStyle(.button)
+            .buttonStyle(.glassProminent)
+            .buttonBorderShape(.circle)
+            .tint(Color.DS.sage)
             .accessibilityLabel("Add a note")
             .padding(.trailing, 20)
             .padding(.bottom, 16)
         }
+        .noticeToast(onView: { TimelineStore.shared.selectDate($0) })
         // Dev/UI-test entry: present the Workout editor directly (see
-        // DevFlags.presentWorkoutEditor for why the E2E test can't
-        // reliably tap through the FAB menu on every simulator).
+        // DevFlags.presentWorkoutEditor).
         .task {
             if DevFlags.presentWorkoutEditor, !didAutoPresentWorkoutEditor {
                 didAutoPresentWorkoutEditor = true
-                editorPreset = .workout()
-                isEditorPresented = true
+                newNote = NewNoteRequest(preset: .workout())
             }
         }
         .photosPicker(
@@ -416,20 +405,8 @@ struct TimelineScreen: View {
             }
             .ignoresSafeArea()
         }
-        .sheet(
-            isPresented: $isEditorPresented,
-            onDismiss: { editorPreset = nil }
-        ) {
-            NoteEditorScreen(preset: editorPreset)
-                // Key the editor's identity to the preset. SwiftUI can
-                // evaluate this content closure eagerly (before the
-                // button/task's `editorPreset =` write is visible), and
-                // `@State` keeps the FIRST construction's storage for a
-                // given identity — so without this, the editor could
-                // present with the preset's nav title but the plain
-                // shared draft (General type, no seeds). Changing `.id`
-                // rebuilds the view + state once the real preset lands.
-                .id(editorPreset)
+        .sheet(item: $newNote) { request in
+            NoteEditorScreen(preset: request.preset, resuming: request.resuming)
         }
         // Phase F.1.0 — edit-mode editor, presented when the user taps a
         // text card. Uses `.sheet(item:)` so the binding clears when the
@@ -461,10 +438,8 @@ struct TimelineScreen: View {
                     initialOccurredAt: note.occurredAt,
                     initialCapturedAt: note.mediaPayload?.capturedAt,
                     onSave: { newCaption, newOccurredAt in
-                        saveMediaDetails(
-                            noteId: id,
-                            newCaption: newCaption,
-                            newOccurredAt: newOccurredAt
+                        TimelineStore.shared.updateMediaDetails(
+                            noteId: id, caption: newCaption, occurredAt: newOccurredAt
                         )
                     }
                 )
@@ -506,57 +481,18 @@ struct TimelineScreen: View {
                 pendingDeleteId = nil
             }
         } message: { _ in
-            Text("This can't be undone.")
+            Text("You can bring it back from Recently Deleted in Library.")
         }
     }
 
     // MARK: - Header
 
-    /// Phase F.0.3 — date navigator header. Layered affordances:
-    /// 1. Chevron buttons flanking the date title = previous / next day.
-    /// 2. Tap the date title = open a graphical `DatePicker` sheet.
-    /// 3. "Today" pill below the row when not on today = jump back.
-    /// 4. Swipe gesture on the content area (wired separately) = prev/next.
-    ///
-    /// Layout: a small `TODAY` / weekday caption sits in its own top row
-    /// alongside the right-side controls (Board sub-mode + gear). The
-    /// chevrons flank only the big serif date title in the row below, so
-    /// the 44pt-tall chevron tap targets center cleanly against the 28pt
-    /// title (rather than floating mid-column when the caption was
-    /// stacked above the title inside the same chevron HStack).
+    /// The day being shown: arrows for the days beside it, a tap on the date
+    /// for any other day, and the week below. The controls for the screen as
+    /// a whole are in the navigation bar.
     private var header: some View {
-        // Spacing 0 + a 40pt chevron tap target (down from 44pt) tightens
-        // the caption-to-title gap to ~6pt — close to the 4pt the prior
-        // single-VStack-button layout had, while keeping a comfortable
-        // tap area for previous/next-day navigation.
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 8) {
-                Text(dayOfWeek)
-                    .font(.DS.sans(size: 11, weight: .bold))
-                    .tracking(0.88)
-                    .textCase(.uppercase)
-                    .foregroundStyle(Color.DS.fg2)
-                    // Phase F.1.2.pageflip — same opt-out as the
-                    // big date title below; the caption snaps with
-                    // it so they read as a single coherent label.
-                    .contentTransition(.identity)
-                Spacer(minLength: 8)
-                if viewMode == .board {
-                    boardSubModeMenu
-                        .transition(.opacity.combined(with: .scale(scale: 0.85)))
-                }
-                Button(action: openSettings) {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 20, weight: .regular))
-                        .foregroundStyle(Color.DS.ink)
-                        .frame(width: 40, height: 40)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Settings")
-            }
-
-            HStack(alignment: .center, spacing: 4) {
+            HStack(alignment: .center, spacing: 0) {
                 chevronButton(.left)
 
                 Button {
@@ -566,50 +502,62 @@ struct TimelineScreen: View {
                         .font(.DS.serif(size: 28, weight: .bold))
                         .tracking(-0.56)  // -0.02em at 28pt
                         .foregroundStyle(Color.DS.ink)
-                        // Phase F.1.2.pageflip — opt the date title
-                        // out of the header's selectedDate-keyed
-                        // animation. Other header pieces (Today pill,
-                        // Board sub-mode menu, week strip) still
-                        // animate; the title swaps instantly so day-
-                        // switches feel snappy rather than fade-in.
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        // The date snaps to the new day. Animating it would
+                        // drag the arrow beside it along.
                         .contentTransition(.identity)
+                        .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Pick a date")
+                .accessibilityLabel(TimelineStore.shared.selectedDate.formatted(date: .complete, time: .omitted))
+                .accessibilityHint("Opens a calendar to pick another day.")
+                .accessibilityAddTraits(.isHeader)
 
                 chevronButton(.right)
-
-                Spacer(minLength: 8)
-
-                // Phase F.1.2.weekstrip — Today pill moved inline next
-                // to the chevrons so it doesn't add a dedicated row of
-                // vertical space when the user is on a non-today date.
-                // The chevron row's 40pt height comfortably hosts the
-                // ~30pt pill on the trailing edge.
-                if !TimelineStore.shared.isViewingToday {
-                    todayPill
-                        .transition(.opacity.combined(with: .scale(scale: 0.85)))
-                }
             }
-            // Scoped driver for the Today pill's in/out transition —
-            // keyed to the boolean (not the date) so day-to-day
-            // navigation between two non-today days animates nothing.
-            .animation(.easeOut(duration: 0.18), value: TimelineStore.shared.isViewingToday)
+            // The arrow's glyph lines up with the content below, not its
+            // larger touch area.
+            .padding(.leading, -16)
 
-            // Phase F.1.2.weekstrip — minimal motivational indicator.
-            // Sits between the date row and the view toggle so the user
-            // sees their week-at-a-glance every time they open Today.
             weekStrip
                 .padding(.top, 6)
         }
-        // Deliberately NO animation keyed to `selectedDate` here (and
-        // none inherited — see the content-scoped crossfade below): the
-        // serif date's width changes per day, and animating that layout
-        // made the trailing chevron GLIDE like a pressed button on
-        // every day/week navigation (Jon, 2026-07-22). The title is
-        // designed to snap (contentTransition .identity); now its row
-        // snaps with it.
+    }
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            // Which day this is, and the date once the big one has
+            // scrolled away.
+            Text(isHeaderScrolledAway ? shortDate : dayOfWeek)
+                .font(.DS.sans(size: isHeaderScrolledAway ? 15 : 11, weight: .bold))
+                .tracking(isHeaderScrolledAway ? 0 : 0.88)
+                .textCase(isHeaderScrolledAway ? nil : .uppercase)
+                .foregroundStyle(isHeaderScrolledAway ? Color.DS.ink : Color.DS.fg2)
+                .fixedSize()
+                .accessibilityHidden(true)
+        }
+        .sharedBackgroundVisibility(.hidden)
+
+        if !TimelineStore.shared.isViewingToday {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Today") { TimelineStore.shared.goToToday() }
+                    .accessibilityLabel("Jump to today")
+            }
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+        }
+        if viewMode == .board {
+            ToolbarItem(placement: .topBarTrailing) { boardSubModeMenu }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button("Settings", systemImage: "gearshape", action: openSettings)
+        }
+    }
+
+    private var shortDate: String {
+        TimelineStore.shared.selectedDate.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
     }
 
     /// Wraps `WeekStripView` with bindings to the live stores.
@@ -642,35 +590,11 @@ struct TimelineScreen: View {
             Image(systemName: direction == .left ? "chevron.left" : "chevron.right")
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(Color.DS.fg2)
-                .frame(width: 32, height: 40)
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(direction == .left ? "Previous day" : "Next day")
-    }
-
-    /// "Today" pill — reset-to-today affordance shown only when viewing a
-    /// non-today date. Compact, sage-tinted, hugs the leading edge.
-    private var todayPill: some View {
-        Button {
-            TimelineStore.shared.goToToday()
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "arrow.uturn.backward")
-                    .font(.system(size: 11, weight: .semibold))
-                Text("Today")
-                    .font(.DS.sans(size: 13, weight: .semibold))
-            }
-            .foregroundStyle(Color.DS.sageDeep)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(
-                Capsule()
-                    .fill(Color.DS.sageSoft)
-            )
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Jump to today")
     }
 
     /// Top-right Menu picker for the Board sub-mode (Cards / Stack /
@@ -686,12 +610,9 @@ struct TimelineScreen: View {
             }
         } label: {
             Image(systemName: boardLayout.systemImage)
-                .font(.system(size: 18, weight: .regular))
-                .foregroundStyle(Color.DS.ink)
-                .frame(width: 40, height: 40)
-                .contentShape(Rectangle())
         }
-        .accessibilityLabel("Board layout — \(boardLayout.title)")
+        .accessibilityLabel("Board layout")
+        .accessibilityValue(boardLayout.title)
     }
 
     private var dayOfWeek: String {
@@ -721,12 +642,10 @@ struct TimelineScreen: View {
     // MARK: - Segmented toggles
 
     private var segmentedToggle: some View {
-        Segmented(
-            options: orderedViewModes.map { mode in
-                SegmentedOption(id: mode, title: mode.title, systemImage: mode.systemImage)
-            },
-            selection: $viewMode
-        )
+        Picker("View", selection: $viewMode) {
+            ForEach(orderedViewModes) { Text($0.title).tag($0) }
+        }
+        .pickerStyle(.segmented)
     }
 
     /// Order the Timeline / Board segments so the user's chosen default
@@ -743,19 +662,85 @@ struct TimelineScreen: View {
 
     @ViewBuilder
     private var content: some View {
-        // Empty state shows when there are zero notes — same UI whether
-        // we're still loading (in which case `LoadingBar` overlays it
-        // from the top) or actually empty for the day. Less jarring
-        // than swapping the layout in/out around the brief load.
-        if notes.isEmpty {
-            emptyState
-        } else {
-            switch viewMode {
-            case .timeline:
-                timelineContent
-            case .board:
-                boardContent
+        let store = TimelineStore.shared
+        VStack(alignment: .leading, spacing: 16) {
+            if let status = syncStatus {
+                banner(status, icon: "icloud.slash", action: "Try again") { TimelineStore.shared.retry() }
+                    .padding(.horizontal, viewMode == .timeline ? 12 : 8)
             }
+            if let draft = DraftStorage.shared.unfinished.first {
+                banner(unfinishedMessage(draft), icon: "square.and.pencil", action: "Continue") { resume(draft) }
+                    .padding(.horizontal, viewMode == .timeline ? 12 : 8)
+            }
+            if !notes.isEmpty {
+                switch viewMode {
+                case .timeline: timelineContent
+                case .board:    boardContent
+                }
+            } else if store.loadFailed {
+                loadFailedState
+            } else if store.hasLoaded || store.notesByDay[store.selectedDate] != nil {
+                emptyState
+            } else {
+                // Still loading. "Nothing yet" would be a guess, and the bar
+                // at the top says what's happening.
+                Color.clear.frame(height: 1)
+            }
+        }
+    }
+
+    /// What the user should know about notes that haven't reached the server
+    /// or a day that couldn't be refreshed. The empty day has its own message.
+    private var syncStatus: String? {
+        let store = TimelineStore.shared
+        if store.unstoredCount > 0 {
+            return "Some changes couldn't be stored on this iPhone. Keep the app open until they sync, or free up some space."
+        }
+        switch store.unsavedNoteIds.count {
+        case 1... where store.loadFailed:
+            return "Couldn't load this whole day. Your changes are safe on this iPhone."
+        case 0: return store.loadFailed && !notes.isEmpty ? "Couldn't refresh this day." : nil
+        case 1: return "1 change hasn't synced yet. It's safe on this iPhone."
+        case let count: return "\(count) changes haven't synced yet. They're safe on this iPhone."
+        }
+    }
+
+    /// A note that was still open when iOS closed the app.
+    private func unfinishedMessage(_ draft: SavedDraft) -> String {
+        let title = draft.contents.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.isEmpty ? "You have an unfinished note." : "You didn't finish \u{201C}\(title)\u{201D}."
+    }
+
+    private func resume(_ draft: SavedDraft) {
+        // The plain note is already back in the shared draft.
+        newNote = draft.id == DraftStorage.sharedDraftId
+            ? NewNoteRequest() : NewNoteRequest(resuming: draft)
+    }
+
+    private func banner(
+        _ message: String, icon: String, action: String, perform: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .foregroundStyle(Color.DS.fg2)
+                .accessibilityHidden(true)
+            Text(message)
+                .font(.DS.small)
+                .foregroundStyle(Color.DS.ink)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action, action: perform)
+                .font(.DS.sans(size: 14, weight: .semibold))
+                .foregroundStyle(Color.DS.sageDeep)
+                .buttonStyle(.plain)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 2)
+        .background(Color.DS.bg2, in: .rect(cornerRadius: 12, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.DS.border1, lineWidth: 0.5)
         }
     }
 
@@ -1135,20 +1120,36 @@ struct TimelineScreen: View {
     // MARK: - Empty state
 
     private var emptyState: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "sun.horizon")
-                .font(.system(size: 36, weight: .light))
-                .foregroundStyle(Color.DS.fg2)
-            Text("Nothing yet")
-                .font(.DS.h3)
-                .foregroundStyle(Color.DS.ink)
-            Text("Tap + to add the first note of your day.")
+        ContentUnavailableView {
+            Label {
+                Text("Nothing yet").font(.DS.h3)
+            } icon: {
+                Image(systemName: "sun.horizon").fontWeight(.light)
+            }
+        } description: {
+            Text(TimelineStore.shared.isViewingToday
+                 ? "Tap + to add the first note of your day."
+                 : "Tap + to add a note to this day.")
                 .font(.DS.small)
-                .foregroundStyle(Color.DS.fg2)
-                .multilineTextAlignment(.center)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 80)
+        .padding(.top, 24)
+    }
+
+    private var loadFailedState: some View {
+        ContentUnavailableView {
+            Label {
+                Text("Couldn't load this day").font(.DS.h3)
+            } icon: {
+                Image(systemName: "icloud.slash").fontWeight(.light)
+            }
+        } description: {
+            Text("Check your connection. You can still add notes. They'll sync when you're back online.")
+                .font(.DS.small)
+        } actions: {
+            Button("Try again") { TimelineStore.shared.retry() }
+                .buttonStyle(.bordered)
+        }
+        .padding(.top, 24)
     }
 
     // MARK: - Actions

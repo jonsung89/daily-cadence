@@ -13,6 +13,18 @@ import UserNotifications
 struct DailyCadenceApp: App {
     init() {
         FontLoader.registerAll()
+        // The brand's serif for large titles. Only the text attributes: a full
+        // `UINavigationBarAppearance` would replace the bar's glass.
+        if let serif = UIFont(name: "PlayfairDisplay-Regular", size: 32) {
+            // A variable font: its weight is the "wght" axis, not a trait.
+            let weightAxis = 0x7767_6874
+            let bold = serif.fontDescriptor.addingAttributes([
+                UIFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String): [weightAxis: 700],
+            ])
+            UINavigationBar.appearance().largeTitleTextAttributes = [
+                .font: UIFontMetrics(forTextStyle: .largeTitle).scaledFont(for: UIFont(descriptor: bold, size: 32)),
+            ]
+        }
         // TipKit needs to be configured once, as early as possible.
         // `.immediate` means tips show as soon as their rules pass —
         // we already gate `CardActionsTip` on a "user has used the
