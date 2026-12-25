@@ -24,7 +24,7 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-const BUCKETS = ["note-media", "note-backgrounds"] as const;
+const BUCKETS = ["note-media", "note-backgrounds", "profile-images"] as const;
 
 Deno.serve(async (req) => {
   if (req.method !== "POST") {
