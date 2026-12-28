@@ -115,9 +115,20 @@ final class NoteDraftStore {
     /// `MockNote.workoutEntries`.
     var workoutEntries: [WorkoutEntry] = []
 
-    /// Session length in seconds (workout notes). Bound to the workout
-    /// section's Duration row.
+    /// Session length in seconds (workout notes), from the start and end
+    /// times.
     var workoutDurationSeconds: Int? = nil
+
+    /// The class or activity, like "Hot yoga". See `WorkoutActivity`.
+    var workoutActivity: String? = nil
+    var workoutEffort: WorkoutEffort? = nil
+
+    /// Whether the editor shows the workout page. A note that was logged as a
+    /// workout and moved to another type still does, or what's in it would be
+    /// saved but invisible.
+    var isWorkout: Bool {
+        selectedType == .workout || !workoutEntries.isEmpty || workoutActivity != nil
+    }
 
     init() {}
 
@@ -140,6 +151,8 @@ final class NoteDraftStore {
         var tags: [String]
         var workoutEntries: [WorkoutEntry]
         var workoutDurationSeconds: Int?
+        var workoutActivity: String?
+        var workoutEffort: WorkoutEffort?
     }
 
     var snapshot: Snapshot {
@@ -154,7 +167,9 @@ final class NoteDraftStore {
             repeatRule: repeatRule,
             tags: tags,
             workoutEntries: savedWorkoutEntries,
-            workoutDurationSeconds: workoutDurationSeconds
+            workoutDurationSeconds: savedDuration,
+            workoutActivity: workoutActivity,
+            workoutEffort: workoutEffort
         )
     }
 
@@ -173,6 +188,8 @@ final class NoteDraftStore {
         var tags: [String]
         var workoutEntries: [WorkoutEntry]
         var workoutDurationSeconds: Int?
+        var workoutActivity: String?
+        var workoutEffort: WorkoutEffort?
     }
 
     var contents: Contents {
@@ -182,7 +199,8 @@ final class NoteDraftStore {
                 background: background, occurredAt: occurredAt,
                 notificationOffsets: notificationOffsets, userEditedOffsets: userEditedOffsets,
                 repeatRule: repeatRule, tags: tags, workoutEntries: workoutEntries,
-                workoutDurationSeconds: workoutDurationSeconds
+                workoutDurationSeconds: workoutDurationSeconds,
+                workoutActivity: workoutActivity, workoutEffort: workoutEffort
             )
         }
         set {
@@ -199,6 +217,8 @@ final class NoteDraftStore {
             tags = newValue.tags
             workoutEntries = newValue.workoutEntries
             workoutDurationSeconds = newValue.workoutDurationSeconds
+            workoutActivity = newValue.workoutActivity
+            workoutEffort = newValue.workoutEffort
         }
     }
 
@@ -220,6 +240,7 @@ final class NoteDraftStore {
         !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !bodyIsEmpty
             || !savedWorkoutEntries.isEmpty
+            || workoutActivity != nil
     }
 
     /// The note this draft saves as, or `nil` when there's nothing in it.
@@ -241,7 +262,9 @@ final class NoteDraftStore {
         note.repeatRule = repeatRule
         note.tags = tags
         note.workoutEntries = savedWorkoutEntries
-        note.workoutDurationSeconds = workoutDurationSeconds
+        note.workoutDurationSeconds = savedDuration
+        note.workoutActivity = workoutActivity
+        note.workoutEffort = workoutEffort
 
         let isUpcoming = note.occurredAt.map { $0 > now } ?? false
         if original == nil, !isUpcoming, !userEditedOffsets {
@@ -264,6 +287,11 @@ final class NoteDraftStore {
             let trimmed = text.trimmingTrailingAndLeadingWhitespace()
             return trimmed.characters.isEmpty ? nil : TextBlock(id: block.id, kind: .paragraph(trimmed))
         }
+    }
+
+    /// An end time equal to the start means there's no length to keep.
+    private var savedDuration: Int? {
+        workoutDurationSeconds.flatMap { $0 > 0 ? $0 : nil }
     }
 
     /// The log without blank sets. An exercise with no sets stays: it's
@@ -320,7 +348,7 @@ final class NoteDraftStore {
         if let kind = blocks.lazy.compactMap(\.mediaKind).first {
             return kind == .video ? "Video" : "Photo"
         }
-        return savedWorkoutEntries.map(\.name).joined(separator: ", ")
+        return workoutActivity ?? savedWorkoutEntries.map(\.name).joined(separator: ", ")
     }
 
     /// True when every block in `body` is an empty paragraph (no media,
@@ -352,6 +380,8 @@ final class NoteDraftStore {
         dismissedSuggestedTags = []
         workoutEntries = []
         workoutDurationSeconds = nil
+        workoutActivity = nil
+        workoutEffort = nil
     }
 
     /// Phase F.1.0 — pre-populates the draft from an existing note for
@@ -401,6 +431,8 @@ final class NoteDraftStore {
         repeatRule = note.repeatRule
         workoutEntries = note.workoutEntries
         workoutDurationSeconds = note.workoutDurationSeconds
+        workoutActivity = note.workoutActivity
+        workoutEffort = note.workoutEffort
         // Whatever an upcoming note has is the user's choice, including no
         // alerts at all. Only a note without a schedule leaves the cascade
         // free to suggest.
@@ -474,6 +506,13 @@ final class NoteDraftStore {
         }
     }
 
+    /// Adds a copy of one set right below it.
+    func duplicateSet(entryId: UUID, setId: UUID) {
+        guard let i = workoutEntries.firstIndex(where: { $0.id == entryId }),
+              let j = workoutEntries[i].sets.firstIndex(where: { $0.id == setId }) else { return }
+        workoutEntries[i].sets.insert(workoutEntries[i].sets[j].copy, at: j + 1)
+    }
+
     func removeSet(entryId: UUID, setId: UUID) {
         guard let i = workoutEntries.firstIndex(where: { $0.id == entryId }) else { return }
         workoutEntries[i].sets.removeAll { $0.id == setId }
@@ -485,6 +524,38 @@ final class NoteDraftStore {
               let j = workoutEntries[i].sets.firstIndex(where: { $0.id == setId })
         else { return }
         mutate(&workoutEntries[i].sets[j])
+    }
+
+    /// Adds the exercises of a past workout with the same number of sets, all
+    /// blank. The old numbers show as a hint instead of being filled in, so a
+    /// workout that's cut short doesn't log sets that never happened.
+    func repeatWorkout(_ note: MockNote) {
+        workoutEntries += note.workoutEntries.map { entry in
+            WorkoutEntry(
+                exerciseId: entry.exerciseId, name: entry.name,
+                sets: entry.sets.isEmpty ? [WorkoutSet()] : entry.sets.map { _ in WorkoutSet() }
+            )
+        }
+        if let activity = note.workoutActivity { setActivity(activity) }
+        let name = note.timelineTitle
+        if NoteDraftPreset.isWorkoutTitleSeed(title), !NoteDraftPreset.isWorkoutTitleSeed(name) { title = name }
+    }
+
+    /// Picks a class, or takes it off with `nil`. The title follows along
+    /// until the user writes their own.
+    func setActivity(_ name: String?) {
+        let current = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if NoteDraftPreset.isWorkoutTitleSeed(current) || current == workoutActivity {
+            title = name ?? NoteDraftPreset.workout(now: occurredAt ?? .now).titleSeed ?? ""
+        }
+        workoutActivity = name
+        if name == nil { workoutEffort = nil }
+    }
+
+    /// Fills in a whole exercise with last time's sets.
+    func useSets(_ sets: [WorkoutSet], entryId: UUID) {
+        guard let i = workoutEntries.firstIndex(where: { $0.id == entryId }) else { return }
+        workoutEntries[i].sets = sets.map(\.copy)
     }
 
     func setEntryNote(entryId: UUID, note: String?) {

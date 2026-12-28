@@ -19,6 +19,9 @@ struct WorkoutSummaryView: View {
     var foreground: CardForeground = .standard
     /// Session length, appended to the aggregate line when tracked.
     var durationSeconds: Int? = nil
+    /// The class, unless the card's title already says it.
+    var activity: String? = nil
+    var effort: WorkoutEffort? = nil
 
     var body: some View {
         let unit = AppPreferencesStore.shared.weightUnit
@@ -32,21 +35,25 @@ struct WorkoutSummaryView: View {
                     .foregroundStyle(foreground.tertiary)
                     .padding(.leading, 10)
             }
-            Text(aggregateLine)
-                .font(.DS.sans(size: 13, weight: .regular))
-                .foregroundStyle(foreground.tertiary)
-                .padding(.top, 2)
+            if !aggregateLine.isEmpty {
+                Text(aggregateLine)
+                    .font(.DS.sans(size: 13, weight: .regular))
+                    .foregroundStyle(foreground.tertiary)
+                    .padding(.top, 2)
+            }
         }
     }
 
-    /// "7 exercises · 22 sets · 1h 8m" — duration appended when the
-    /// session tracked one.
+    /// "7 exercises · 22 sets · 1h 8m", or "Hot yoga · 1h · Medium effort".
     private var aggregateLine: String {
-        var line = entries.summaryLine
+        var parts: [String] = []
+        if let activity { parts.append(activity) }
+        if !entries.isEmpty { parts.append(entries.summaryLine) }
         if let durationSeconds, durationSeconds > 0 {
-            line += " · " + WorkoutDuration.formatted(seconds: durationSeconds)
+            parts.append(WorkoutDuration.formatted(seconds: durationSeconds))
         }
-        return line
+        if let effort { parts.append("\(effort.title) effort") }
+        return parts.joined(separator: " · ")
     }
 
     /// One exercise line. `ViewThatFits` keeps name + numbers on a

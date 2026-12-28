@@ -100,6 +100,11 @@ struct NoteEditorScreen: View {
             // shouldn't bleed in.
             let store = NoteDraftStore()
             store.applyPreset(preset)
+            // A workout starts when it's opened. Left empty, the time would
+            // follow the clock and end up being when it was saved.
+            if preset.noteType == .workout, store.occurredAt == nil {
+                store.occurredAt = Self.combine(day: TimelineStore.shared.selectedDate, timeOfDay: .now)
+            }
             initialDraft = store
         } else if let resuming {
             let store = NoteDraftStore()
@@ -117,6 +122,8 @@ struct NoteEditorScreen: View {
     }
 
     @State private var isBackgroundPickerPresented = false
+    /// On a workout, tags are in the bottom bar.
+    @State private var isTagPickerPresented = false
     /// Which of the toolbar's three styling panels is currently expanded
     /// (font/color/size) — `nil` when collapsed. The size slider on the
     /// canvas right edge is gated on `expandedPanel == .size`.
@@ -167,6 +174,9 @@ struct NoteEditorScreen: View {
     /// `repeatRow` (only visible when the note has a future `occurredAt`).
     @State private var isRepeatPickerSheetPresented = false
 
+    /// A weight, rep, time or distance field has the keyboard.
+    @State private var isEnteringNumbers = false
+
     var body: some View {
         @Bindable var draft = draft
         NavigationStack {
@@ -209,20 +219,29 @@ struct NoteEditorScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbarContent }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                StyleToolbar(
-                    activeField: lastEditedField,
-                    currentFontId: currentFontId,
-                    currentColorId: currentColorId,
-                    onSelectFont: handleSelectFont,
-                    onSelectColor: handleSelectColor,
-                    expandedPanel: $expandedPanel,
-                    backgroundPreview: AnyView(backgroundIconPreview),
-                    onTapBackground: { isBackgroundPickerPresented = true },
-                    onTapInsertImage: { isImagePickerPresented = true }
-                )
+                // Text styles don't apply to a workout's numbers, and the number
+                // pad needs the room.
+                if !isEnteringNumbers {
+                    StyleToolbar(
+                        activeField: lastEditedField,
+                        currentFontId: currentFontId,
+                        currentColorId: currentColorId,
+                        onSelectFont: handleSelectFont,
+                        onSelectColor: handleSelectColor,
+                        expandedPanel: $expandedPanel,
+                        backgroundPreview: AnyView(backgroundIconPreview),
+                        onTapBackground: { isBackgroundPickerPresented = true },
+                        onTapInsertImage: { isImagePickerPresented = true },
+                        onTapTags: draft.isWorkout ? { isTagPickerPresented = true } : nil,
+                        hasTags: !draft.tags.isEmpty
+                    )
+                }
             }
             .sheet(isPresented: $isBackgroundPickerPresented) {
                 BackgroundPickerView(selection: $draft.background)
+            }
+            .sheet(isPresented: $isTagPickerPresented) {
+                TagPickerSheet(currentTags: $draft.tags, noteType: draft.selectedType)
             }
             // Phase F.1.2.picker — searchable note-type picker. Tapping
             // the type chip near the title presents this; cancel keeps
@@ -287,7 +306,9 @@ struct NoteEditorScreen: View {
         // it away has to go through Cancel once there's something in it.
         .interactiveDismissDisabled(isImporting || (preset != nil && isDirty) || resuming != nil)
         .onAppear {
-            focusedField = .title
+            // The keyboard would cover what's in a workout, new or saved. Its
+            // title is already filled in.
+            if !draft.isWorkout { focusedField = .title }
             DraftStorage.shared.markOpened(draftId)
         }
         // iOS can close an app in the background without warning.
@@ -467,6 +488,15 @@ struct NoteEditorScreen: View {
                 .focused($focusedField, equals: .title)
                 .submitLabel(.next)
 
+            // A workout is about what was done, so that comes first and the
+            // writing goes below it.
+            if draft.isWorkout {
+                WorkoutTimeChip(start: occurredAtBinding, seconds: $draft.workoutDurationSeconds)
+                    .padding(.top, -8)
+                WorkoutLogSection(draft: draft, date: occurredAtForSave, noteId: editing?.id, isEnteringNumbers: $isEnteringNumbers)
+                    .padding(.top, -4)
+            }
+
             messageEditor
 
             attachmentsStrip
@@ -479,15 +509,7 @@ struct NoteEditorScreen: View {
                 trailerEditor
             }
 
-            // Beyond-MVP — structured exercise log for workout notes.
-            // Mounted whenever the type is workout OR entries already
-            // exist (so re-typing a logged note to another category
-            // never makes the data invisible-but-saved).
-            if draft.selectedType == .workout || !draft.workoutEntries.isEmpty {
-                WorkoutLogSection(draft: draft)
-            }
-
-            occurredAtRow
+            if !draft.isWorkout { occurredAtRow }
 
             // Reminders v1 — slots are only meaningful when the note's
             // `occurredAt` is in the future. Non-reminder notes (past
@@ -509,7 +531,11 @@ struct NoteEditorScreen: View {
             // Tags — always present, not reminder-specific. Sits at the
             // bottom so it stays the last metadata row regardless of
             // whether the reminder slots are mounted.
-            TagInput(tags: $draft.tags, noteType: draft.selectedType)
+            // On a workout they're added from the bottom bar, and only take
+            // up room here once there are some.
+            if !draft.isWorkout || !draft.tags.isEmpty {
+                TagInput(tags: $draft.tags, noteType: draft.selectedType)
+            }
         }
         .padding(.horizontal, 20)
         .padding(.top, 20)
@@ -797,7 +823,7 @@ struct NoteEditorScreen: View {
             if draft.message.characters.isEmpty {
                 // TextEditor has no built-in placeholder API, so we overlay
                 // one that hides as soon as the user types anything.
-                Text("What's on your mind?")
+                Text(draft.isWorkout ? "Add a note" : "What's on your mind?")
                     .font(.DS.sans(size: 16, weight: .regular))
                     // `ink @ 0.4` reads as a ghost across light/dark
                     // schemes AND cuts through saturated type tints
@@ -1104,6 +1130,10 @@ struct NoteEditorScreen: View {
         ) ?? day
     }
 
+    private var occurredAtBinding: Binding<Date> {
+        Binding(get: { occurredAtForSave }, set: { draft.occurredAt = $0 })
+    }
+
     /// Phase F.0.3 — date + time picker row at the bottom of the form.
     /// Bound to `draft.occurredAt` via a computed binding that falls back
     /// to `defaultOccurredAt`. SwiftUI's `.compact` style renders as a
@@ -1121,10 +1151,7 @@ struct NoteEditorScreen: View {
             Spacer(minLength: 8)
             DatePicker(
                 "Time",
-                selection: Binding(
-                    get: { draft.occurredAt ?? defaultOccurredAt },
-                    set: { draft.occurredAt = $0 }
-                ),
+                selection: occurredAtBinding,
                 displayedComponents: [.date, .hourAndMinute]
             )
             .datePickerStyle(.compact)

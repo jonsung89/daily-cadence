@@ -69,6 +69,7 @@ struct LibraryFilter: Equatable {
             if case .media(let payload, _) = block.kind { return payload.caption }
             return nil
         }
+        if let activity = note.workoutActivity { parts.append(activity) }
         for entry in note.workoutEntries {
             parts.append(entry.name)
             if let text = entry.note { parts.append(text) }

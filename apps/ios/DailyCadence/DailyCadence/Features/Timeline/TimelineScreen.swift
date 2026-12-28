@@ -1107,6 +1107,8 @@ struct TimelineScreen: View {
                         cancelledAt: note.cancelledAt,
                         workoutEntries: note.workoutEntries,
                         workoutDurationSeconds: note.workoutDurationSeconds,
+                        workoutActivity: note.workoutActivity,
+                        workoutEffort: note.workoutEffort,
                         isHealthImport: note.healthImportUUID != nil,
                         inlinePhotoCount: note.textBodyBlocks.filter { $0.mediaKind == .image }.count,
                         inlineVideoCount: note.textBodyBlocks.filter { $0.mediaKind == .video }.count

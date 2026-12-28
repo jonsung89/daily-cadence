@@ -41,6 +41,7 @@ enum TestDataJanitor {
             struct SDPeek: Decodable {
                 let kind: String?
                 let entries: [FlexibleJSON]?
+                let activity: String?
             }
             struct FlexibleJSON: Decodable {}
             struct ShellRow: Decodable {
@@ -62,9 +63,9 @@ enum TestDataJanitor {
             // test residue like the plain-text ones.
             let shellIds = candidates
                 .filter { row in
-                    // Keeper: workout SD with actual entries…
+                    // Keeper: workout SD with actual entries or a class…
                     if row.structured_data?.kind == "workout",
-                       !(row.structured_data?.entries?.isEmpty ?? true) {
+                       !(row.structured_data?.entries?.isEmpty ?? true) || row.structured_data?.activity != nil {
                         return false
                     }
                     // …or any media content.

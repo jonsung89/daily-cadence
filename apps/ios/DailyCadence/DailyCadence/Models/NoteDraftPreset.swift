@@ -82,4 +82,11 @@ struct NoteDraftPreset: Hashable, Sendable {
             navTitle: "New workout"
         )
     }
+
+    /// Whether a workout still has the title it was given, not one the user
+    /// chose.
+    static func isWorkoutTitleSeed(_ title: String) -> Bool {
+        ["", "Morning workout", "Afternoon workout", "Evening workout", "Night workout"]
+            .contains(title.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
 }

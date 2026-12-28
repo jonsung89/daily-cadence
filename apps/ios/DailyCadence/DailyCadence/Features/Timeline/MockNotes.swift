@@ -103,6 +103,16 @@ struct MockNote: Identifiable, Hashable, Codable {
     /// `duration_s`. `nil` = not tracked for this session.
     var workoutDurationSeconds: Int?
 
+    /// The class or activity, like "Hot yoga", and how hard it felt. Saved
+    /// with the workout as `activity` and `effort`.
+    var workoutActivity: String?
+    var workoutEffort: WorkoutEffort?
+
+    /// Whether there's anything about a workout to show on a card.
+    var hasWorkoutDetails: Bool {
+        !workoutEntries.isEmpty || workoutActivity != nil || workoutDurationSeconds != nil
+    }
+
     /// Non-nil when this note was auto-imported from an Apple Health
     /// workout session — holds the HK session UUID (lowercased) for
     /// dedupe. Rides `structured_data` as `{"kind": "health_import",
@@ -232,6 +242,8 @@ struct MockNote: Identifiable, Hashable, Codable {
             planned.sets = []
             return planned
         }
+        // Same class next time, but how hard it felt isn't known yet.
+        next.workoutActivity = workoutActivity
         return next
     }
 
@@ -261,6 +273,8 @@ struct MockNote: Identifiable, Hashable, Codable {
         recurredFromId: UUID? = nil,
         workoutEntries: [WorkoutEntry] = [],
         workoutDurationSeconds: Int? = nil,
+        workoutActivity: String? = nil,
+        workoutEffort: WorkoutEffort? = nil,
         healthImportUUID: String? = nil
     ) {
         self.id = id
@@ -279,6 +293,8 @@ struct MockNote: Identifiable, Hashable, Codable {
         self.recurredFromId = recurredFromId
         self.workoutEntries = workoutEntries
         self.workoutDurationSeconds = workoutDurationSeconds
+        self.workoutActivity = workoutActivity
+        self.workoutEffort = workoutEffort
         self.healthImportUUID = healthImportUUID
     }
 

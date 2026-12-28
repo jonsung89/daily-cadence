@@ -97,6 +97,8 @@ struct NoteCard: View {
     let workoutEntries: [WorkoutEntry]
     /// Session length for the summary's aggregate line.
     let workoutDurationSeconds: Int?
+    let workoutActivity: String?
+    let workoutEffort: WorkoutEffort?
     /// Auto-imported from Apple Health → provenance chip on the card.
     let isHealthImport: Bool
 
@@ -152,6 +154,8 @@ struct NoteCard: View {
         cancelledAt: Date? = nil,
         workoutEntries: [WorkoutEntry] = [],
         workoutDurationSeconds: Int? = nil,
+        workoutActivity: String? = nil,
+        workoutEffort: WorkoutEffort? = nil,
         isHealthImport: Bool = false,
         inlinePhotoCount: Int = 0,
         inlineVideoCount: Int = 0
@@ -175,6 +179,8 @@ struct NoteCard: View {
         self.cancelledAt = cancelledAt
         self.workoutEntries = workoutEntries
         self.workoutDurationSeconds = workoutDurationSeconds
+        self.workoutActivity = workoutActivity
+        self.workoutEffort = workoutEffort
         self.isHealthImport = isHealthImport
         self.inlinePhotoCount = inlinePhotoCount
         self.inlineVideoCount = inlineVideoCount
@@ -391,13 +397,15 @@ struct NoteCard: View {
                     .lineSpacing(14 * 0.5)  // line-height 1.5 ≈ 7pt extra line spacing
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if !workoutEntries.isEmpty {
+            if !workoutEntries.isEmpty || workoutActivity != nil || workoutDurationSeconds != nil {
                 WorkoutSummaryView(
                     entries: workoutEntries,
                     accentColor: type.color,
                     maxRows: 4,
                     foreground: cardForeground,
-                    durationSeconds: workoutDurationSeconds
+                    durationSeconds: workoutDurationSeconds,
+                    activity: workoutActivity == title ? nil : workoutActivity,
+                    effort: workoutEffort
                 )
                 .padding(.top, 2)
             }

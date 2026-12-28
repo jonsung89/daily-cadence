@@ -13,13 +13,20 @@ final class ExerciseRepository {
 
     private let log = Logger(subsystem: "com.jonsung.DailyCadence", category: "ExerciseRepository")
 
-    private init() {}
+    /// Injectable so tests can run the real request code against a stubbed
+    /// network. A closure, so creating the repository doesn't touch config.
+    private let makeClient: () -> SupabaseClient
+    private lazy var client = makeClient()
+
+    init(client: @escaping @autoclosure () -> SupabaseClient = AppSupabase.client) {
+        makeClient = client
+    }
 
     // MARK: - Catalog CRUD
 
     /// The user's live (non-deleted) catalog, alphabetical by name.
     func fetchAll(userId: UUID) async throws -> [Exercise] {
-        let rows: [ExerciseRow] = try await AppSupabase.client
+        let rows: [ExerciseRow] = try await client
             .from("exercises")
             .select()
             .eq("user_id", value: userId)
@@ -31,19 +38,24 @@ final class ExerciseRepository {
         return rows.map { $0.toExercise() }
     }
 
-    /// Creates a catalog entry. If a live row with the same
+    /// Creates a catalog entry with an id chosen here, so an exercise can be
+    /// used in a workout before the server has heard of it, and sending it
+    /// twice after a lost reply does no harm. If a live row with the same
     /// case-insensitive name already exists (the DB unique index
     /// backstops the picker's client-side check), fetches and returns
     /// that row instead of failing — create is effectively find-or-create.
-    func create(name: String, muscleGroups: [MuscleGroup], userId: UUID) async throws -> Exercise {
+    func create(
+        id: UUID = UUID(), name: String, muscleGroups: [MuscleGroup], userId: UUID
+    ) async throws -> Exercise {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let payload = ExerciseRowInsert(
+            id: id,
             user_id: userId,
             name: trimmed,
             muscle_groups: muscleGroups.map(\.rawValue)
         )
         do {
-            let row: ExerciseRow = try await AppSupabase.client
+            let row: ExerciseRow = try await client
                 .from("exercises")
                 .insert(payload)
                 .select()
@@ -69,7 +81,7 @@ final class ExerciseRepository {
             let name: String
             let muscle_groups: [String]
         }
-        try await AppSupabase.client
+        try await client
             .from("exercises")
             .update(Patch(
                 name: name.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -86,7 +98,7 @@ final class ExerciseRepository {
     /// restore UI can land with Recently Deleted (Phase F+).
     func softDelete(id: UUID) async throws {
         struct Patch: Encodable { let deleted_at: Date }
-        try await AppSupabase.client
+        try await client
             .from("exercises")
             .update(Patch(deleted_at: .now))
             .eq("id", value: id)
@@ -96,16 +108,17 @@ final class ExerciseRepository {
 
     private func fetchByName(_ name: String, userId: UUID) async throws -> Exercise? {
         let canonical = Exercise.canonicalName(name)
-        let rows: [ExerciseRow] = try await AppSupabase.client
+        // `%` and `_` are wildcards here.
+        let pattern = canonical.replacing(#/[\\%_]/#) { "\\" + $0.output }
+        let rows: [ExerciseRow] = try await client
             .from("exercises")
             .select()
             .eq("user_id", value: userId)
             .is("deleted_at", value: nil)
-            .ilike("name", pattern: canonical)
-            .limit(1)
+            .ilike("name", pattern: pattern)
             .execute()
             .value
-        return rows.first?.toExercise()
+        return rows.first { Exercise.canonicalName($0.name) == canonical }?.toExercise()
     }
 
     // MARK: - workout_sets view reads
@@ -120,7 +133,7 @@ final class ExerciseRepository {
     /// (`select distinct on (exercise_id) ...`) exposed via RPC — one
     /// round-trip, no window. Tracked in PROGRESS 🧭 Next.
     func fetchLastLogged(userId: UUID, windowLimit: Int = 400) async throws -> [UUID: ExerciseLastLogged] {
-        let rows: [WorkoutSetRow] = try await AppSupabase.client
+        let rows: [WorkoutSetRow] = try await client
             .from("workout_sets")
             .select()
             .eq("user_id", value: userId)
@@ -165,7 +178,7 @@ final class ExerciseRepository {
         // oldest-first the ones missing would be the newest.
         var rows: [WorkoutSetRow] = []
         while true {
-            let page: [WorkoutSetRow] = try await AppSupabase.client
+            let page: [WorkoutSetRow] = try await client
                 .from("workout_sets")
                 .select()
                 .eq("user_id", value: userId)
@@ -187,7 +200,7 @@ final class ExerciseRepository {
 
 /// Picker caption payload: when the exercise was last logged and its top
 /// set that day.
-struct ExerciseLastLogged: Hashable {
+struct ExerciseLastLogged: Hashable, Codable {
     let date: Date
     let weightKg: Double?
     let reps: Int?
@@ -235,6 +248,7 @@ private struct ExerciseRow: Decodable {
 }
 
 private struct ExerciseRowInsert: Encodable {
+    let id: UUID
     let user_id: UUID
     let name: String
     let muscle_groups: [String]

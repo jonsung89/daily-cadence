@@ -194,7 +194,7 @@ enum WorkoutDuration {
         return String(format: "%dh %02dm", h, m)
     }
 
-    /// Preset choices for the editor's quick menu.
+    /// Lengths to pick from when setting a workout's time.
     static let presetsMinutes: [Int] = [30, 45, 60, 75, 90, 105, 120]
 }
 
@@ -214,6 +214,9 @@ enum WeightUnit: String, CaseIterable, Identifiable {
     }
 
     static let kgPerPound = 0.45359237
+
+    /// The smallest usual change on a barbell: the lightest plate on each side.
+    var step: Double { self == .pounds ? 5 : 2.5 }
 
     /// kg → display value in this unit.
     func displayValue(fromKg kg: Double) -> Double {
