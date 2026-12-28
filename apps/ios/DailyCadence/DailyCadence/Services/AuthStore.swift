@@ -228,6 +228,7 @@ final class AuthStore {
                 NoteDraftStore.shared.clear()
                 DraftStorage.shared.erase(userId: userId)
                 LibraryStore.shared.eraseOfflineCopy(userId: userId)
+                ExerciseStore.shared.erase(userId: userId)
             }
             try? await AppSupabase.client.auth.signOut(scope: .local)
         } catch {

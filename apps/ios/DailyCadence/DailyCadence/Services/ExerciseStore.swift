@@ -2,30 +2,31 @@ import Foundation
 import Observation
 import OSLog
 
-/// In-memory cache of the user's exercise catalog + per-exercise
-/// last-logged info, backed by `ExerciseRepository`. The exercise picker
-/// (workout editor) and the progression screens read from here.
+/// The user's exercises, and when each was last logged. The exercise picker
+/// and the progress screens read from here.
 ///
-/// **Lifecycle** — mirrors `DayMarkStore`:
-/// - `load(userId:)` bulk-fetches catalog + last-logged captions; called
-///   lazily the first time a workout surface needs it (not on app launch —
-///   non-lifters never pay the fetch).
-/// - `create` awaits the INSERT (the picker needs the new row's id before
-///   it can append an entry), then splices the result into the cache.
-/// - `resetForUserChange()` wipes state on sign-out/switch.
+/// A copy is kept on disk, so a workout can be logged in a gym without a
+/// signal. An exercise added there is usable at once and sent when the
+/// connection is back.
+///
+/// **Lifecycle**
+/// - `open(for:)` reads the copy at sign-in. No network.
+/// - `load(userId:)` fetches, the first time a workout surface needs it, so
+///   people who don't lift never pay for it.
+/// - `resetForUserChange()` clears memory on sign-out. Only exercises that
+///   haven't been sent stay on disk, for that user's next sign-in.
 @Observable
 @MainActor
 final class ExerciseStore {
-    static let shared = ExerciseStore()
+    static let shared = ExerciseStore(root: ExerciseStore.defaultRoot)
 
     /// Live catalog, alphabetical. Source of truth for the picker list.
     private(set) var exercises: [Exercise] = []
 
-    /// Most recent logged set info per exercise id — "Last: Mar 15 ·
-    /// 225 lb × 5" captions in the picker.
+    /// Each exercise's top set on the last day it was logged.
     private(set) var lastLogged: [UUID: ExerciseLastLogged] = [:]
 
-    /// True once the initial bulk fetch completed this session.
+    /// True once the list has been fetched this session.
     private(set) var hasLoaded = false
 
     /// Set when a saved workout changes what "last logged" should say.
@@ -36,97 +37,276 @@ final class ExerciseStore {
 
     func markStale() { isStale = true }
 
-    /// True while `load` is in flight — drives the picker's loading row.
+    /// True while `load` is in flight. Drives the picker's loading row.
     private(set) var isLoading = false
+    private(set) var loadFailed = false
 
-    /// Last failure message from `load` / `create`. Cleared on success.
-    private(set) var lastError: String?
+    /// Exercises the server doesn't have yet.
+    private(set) var unsentIds: Set<UUID> = []
+    /// Ids given out here for an exercise the server already had, and the id
+    /// it has there. A workout that's still open can hold an old one.
+    @ObservationIgnored private var replacedIds: [UUID: UUID] = [:]
+
+    @ObservationIgnored private var userId: UUID?
+    @ObservationIgnored private var isSending = false
 
     private let repository: ExerciseRepository
+    /// `nil` keeps nothing on disk (unit tests, previews).
+    private let root: URL?
+    private let relink: ((_ old: UUID, _ new: UUID) -> Void)?
     private let log = Logger(subsystem: "com.jonsung.DailyCadence", category: "ExerciseStore")
 
-    /// Optional-with-fallback instead of a `.shared` default argument:
-    /// default-arg thunks evaluate nonisolated, and `.shared` is
-    /// MainActor under the module's default isolation — resolving in
-    /// the (MainActor) init body keeps Swift 6 happy.
-    init(repository: ExerciseRepository? = nil) {
+    init(
+        repository: ExerciseRepository? = nil,
+        root: URL? = nil,
+        relink: ((_ old: UUID, _ new: UUID) -> Void)? = nil
+    ) {
         self.repository = repository ?? .shared
+        self.root = root
+        self.relink = relink
+    }
+
+    // MARK: - Copy on disk
+
+    private struct Saved: Codable {
+        var exercises: [Exercise]
+        var lastLogged: [UUID: ExerciseLastLogged]
+        var unsentIds: Set<UUID>
+        var replacedIds: [UUID: UUID]
+    }
+
+    static var defaultRoot: URL? {
+        let isPreview = ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
+        guard NSClassFromString("XCTestCase") == nil, !isPreview else { return nil }
+        return URL.applicationSupportDirectory.appending(path: "Exercises", directoryHint: .isDirectory)
+    }
+
+    private func file(_ userId: UUID) -> URL? {
+        root?.appending(path: "\(userId.uuidString.lowercased()).plist")
+    }
+
+    /// Fills the list from the last session. Does nothing for a user whose
+    /// list is already open.
+    func open(for userId: UUID) {
+        guard self.userId != userId else { return }
+        // Never one person's exercises under another's account.
+        if self.userId != nil { resetForUserChange() }
+        self.userId = userId
+        guard let file = file(userId), let data = try? Data(contentsOf: file) else { return }
+        do {
+            let saved = try PropertyListDecoder().decode(Saved.self, from: data)
+            exercises = saved.exercises
+            lastLogged = saved.lastLogged
+            unsentIds = saved.unsentIds
+            replacedIds = saved.replacedIds
+        } catch {
+            log.error("Unreadable exercise list: \(error.localizedDescription)")
+        }
+        if !unsentIds.isEmpty { Task { await sendUnsent() } }
+    }
+
+    private func save() {
+        guard let userId, let file = file(userId) else { return }
+        do {
+            let encoder = PropertyListEncoder()
+            encoder.outputFormat = .binary
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try encoder.encode(Saved(
+                exercises: exercises, lastLogged: lastLogged, unsentIds: unsentIds, replacedIds: replacedIds
+            )).write(to: file, options: .atomic)
+        } catch {
+            log.error("Couldn't store the exercise list: \(error.localizedDescription)")
+        }
     }
 
     func resetForUserChange() {
+        if let userId {
+            exercises.removeAll { !unsentIds.contains($0.id) }
+            lastLogged = [:]
+            if exercises.isEmpty, replacedIds.isEmpty { erase(userId: userId) } else { save() }
+        }
+        userId = nil
         exercises = []
         lastLogged = [:]
+        unsentIds = []
+        replacedIds = [:]
         hasLoaded = false
+        isStale = false
         isLoading = false
-        lastError = nil
+        loadFailed = false
         log.info("Reset for user change")
     }
 
-    /// Bulk load. Catalog and last-logged fetches run concurrently; a
-    /// last-logged failure degrades to missing captions rather than
-    /// failing the whole load (the catalog is the part the picker can't
-    /// work without).
+    /// Deletes the user's list from this device.
+    func erase(userId: UUID) {
+        if self.userId == userId {
+            exercises = []
+            lastLogged = [:]
+            unsentIds = []
+            replacedIds = [:]
+        }
+        if let file = file(userId) { try? FileManager.default.removeItem(at: file) }
+    }
+
+    // MARK: - Loading
+
+    /// Fetches the list. A failure to read "last logged" only costs captions;
+    /// the list itself is what the picker needs.
     func load(userId: UUID) async {
+        open(for: userId)
         if isLoading { return }
         isLoading = true
         isStale = false
         defer { isLoading = false }
+        let started = Date.now
+        let unsent = unsentIds
         do {
             async let catalogTask = repository.fetchAll(userId: userId)
             async let lastLoggedTask = try? repository.fetchLastLogged(userId: userId)
-            exercises = try await catalogTask
-            lastLogged = (await lastLoggedTask) ?? [:]
+            let fetched = try await catalogTask
+            let logged = await lastLoggedTask
+            guard self.userId == userId else { return }
+            show(fetched, startedAt: started, unsentThen: unsent)
+            if let logged { lastLogged = logged }
             hasLoaded = true
-            lastError = nil
+            loadFailed = false
+            save()
             log.info("Loaded \(self.exercises.count) exercises")
         } catch is CancellationError {
             isStale = true
             log.debug("ExerciseStore.load cancelled")
         } catch {
             isStale = true
-            lastError = error.localizedDescription
+            loadFailed = !Task.isCancelled
             log.error("ExerciseStore.load failed: \(error.localizedDescription)")
         }
+        await sendUnsent()
     }
 
-    /// Find-or-create by name. Returns the existing row on a
-    /// case-insensitive name match (client-side check first, DB unique
-    /// index as the race backstop inside `repository.create`).
-    func createOrExisting(name: String, muscleGroups: [MuscleGroup], userId: UUID) async throws -> Exercise {
-        let canonical = Exercise.canonicalName(name)
-        if let existing = exercises.first(where: { Exercise.canonicalName($0.name) == canonical }) {
-            return existing
+    /// Replaces the list with the server's, keeping what it doesn't have yet
+    /// and what it got after answering.
+    private func show(_ fetched: [Exercise], startedAt: Date, unsentThen: Set<UUID>) {
+        let known = Set(fetched.map(\.id))
+        let local = exercises.filter { !known.contains($0.id) && (unsentIds.union(unsentThen).contains($0.id) || $0.createdAt >= startedAt) }
+        exercises = fetched
+        for exercise in local {
+            // Added on another device under the same name in the meantime.
+            if let same = existing(named: exercise.name) {
+                replace(exercise.id, with: same)
+            } else {
+                exercises.append(exercise)
+            }
         }
-        let created = try await repository.create(name: name, muscleGroups: muscleGroups, userId: userId)
-        // Splice into the cache alphabetically (unless the race backstop
-        // returned a row we somehow already had).
-        if !exercises.contains(where: { $0.id == created.id }) {
-            exercises.append(created)
-            exercises.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        }
-        lastError = nil
-        return created
+        unsentIds.subtract(known)
+        sort()
     }
 
-    /// Case-insensitive substring search over the cached catalog,
-    /// optionally filtered to a muscle group.
+    private func sort() {
+        exercises.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    // MARK: - Adding
+
+    /// Adds an exercise, or returns the one that already has this name. It
+    /// can be logged at once; the server hears about it in the background.
+    @discardableResult
+    func add(name: String, muscleGroups: [MuscleGroup]) -> Exercise {
+        if let existing = existing(named: name) { return existing }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let exercise = Exercise(
+            id: UUID(), name: String(trimmed.prefix(Exercise.maxNameLength)), muscleGroups: muscleGroups, createdAt: .now
+        )
+        exercises.append(exercise)
+        sort()
+        unsentIds.insert(exercise.id)
+        save()
+        Task { await sendUnsent() }
+        return exercise
+    }
+
+    /// Sends what the server doesn't have. What fails stays for the next try:
+    /// when the list loads, the network returns or the app is opened.
+    func sendUnsent() async {
+        guard let userId, !isSending else { return }
+        isSending = true
+        defer { isSending = false }
+        var tried: Set<UUID> = []
+        while let exercise = exercises.first(where: { unsentIds.contains($0.id) && !tried.contains($0.id) }) {
+            tried.insert(exercise.id)
+            do {
+                let saved = try await repository.create(
+                    id: exercise.id, name: exercise.name, muscleGroups: exercise.muscleGroups, userId: userId
+                )
+                guard self.userId == userId else { return }
+                if saved.id == exercise.id {
+                    unsentIds.remove(exercise.id)
+                } else {
+                    replace(exercise.id, with: saved)
+                }
+                save()
+            } catch {
+                log.error("Couldn't send an exercise, kept for later: \(error.localizedDescription)")
+            }
+            guard self.userId == userId else { return }
+        }
+    }
+
+    // MARK: - Exercises that were already there
+
+    private func replace(_ old: UUID, with exercise: Exercise) {
+        exercises.removeAll { $0.id == old }
+        if !exercises.contains(where: { $0.id == exercise.id }) {
+            exercises.append(exercise)
+            sort()
+        }
+        unsentIds.remove(old)
+        replacedIds[old] = exercise.id
+        if let relink { relink(old, exercise.id) } else { TimelineStore.shared.relinkExercise(from: old, to: exercise.id) }
+    }
+
+    /// `note` with every exercise under the id the server knows it by.
+    func withCurrentIds(_ note: MockNote) -> MockNote {
+        guard !replacedIds.isEmpty, !note.workoutEntries.isEmpty else { return note }
+        var note = note
+        for index in note.workoutEntries.indices {
+            guard let id = note.workoutEntries[index].exerciseId, let current = replacedIds[id] else { continue }
+            note.workoutEntries[index].exerciseId = current
+        }
+        return note
+    }
+
+    // MARK: - Finding
+
+    /// The user's own exercises that match.
     func search(_ query: String, group: MuscleGroup?) -> [Exercise] {
-        var result = exercises
-        if let group {
-            result = result.filter { $0.muscleGroups.contains(group) }
-        }
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty {
-            result = result.filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
-        }
-        return result
+        Self.matching(exercises, query, group)
     }
 
-    /// True when no live exercise matches the typed name exactly
-    /// (case-insensitive) — drives the picker's "Create '<name>'" row.
-    func hasExactMatch(for name: String) -> Bool {
+    /// Common exercises that match and aren't in the user's list.
+    func suggestions(_ query: String, group: MuscleGroup?) -> [Exercise] {
+        let own = Set(exercises.map { Exercise.canonicalName($0.name) })
+        return Self.matching(StarterExercises.all, query, group).filter { !own.contains(Exercise.canonicalName($0.name)) }
+    }
+
+    /// Every word has to be somewhere in the name. "bench incline" and
+    /// "pull up" find "Incline Bench Press" and "Pull-Up".
+    private static func matching(_ list: [Exercise], _ query: String, _ group: MuscleGroup?) -> [Exercise] {
+        let words = query.split { !$0.isLetter && !$0.isNumber }
+        return list.filter { exercise in
+            (group.map(exercise.muscleGroups.contains) ?? true)
+                && words.allSatisfy { exercise.name.localizedStandardContains($0) }
+        }
+    }
+
+    private func existing(named name: String) -> Exercise? {
         let canonical = Exercise.canonicalName(name)
-        guard !canonical.isEmpty else { return true }
-        return exercises.contains { Exercise.canonicalName($0.name) == canonical }
+        return exercises.first { Exercise.canonicalName($0.name) == canonical }
+    }
+
+    /// Whether typing this name should offer to create it.
+    func canCreate(_ name: String) -> Bool {
+        let canonical = Exercise.canonicalName(name)
+        return !canonical.isEmpty && canonical.count <= Exercise.maxNameLength
+            && !(exercises + StarterExercises.all).contains { Exercise.canonicalName($0.name) == canonical }
     }
 }

@@ -5,11 +5,14 @@ import Foundation
 /// The catalog auto-builds from logging (spec: "Structure Emerges, Not
 /// Imposed") — creating an entry in the picker INSERTs here, and the
 /// progression chart keys off `id` so renames don't orphan history.
-struct Exercise: Identifiable, Hashable {
+struct Exercise: Identifiable, Hashable, Codable {
     let id: UUID
     var name: String
     var muscleGroups: [MuscleGroup]
     let createdAt: Date
+
+    /// The database accepts names up to this long.
+    static let maxNameLength = 80
 
     /// Case-insensitive, whitespace-trimmed canonical form used for
     /// duplicate checks — matches the DB's unique index expression

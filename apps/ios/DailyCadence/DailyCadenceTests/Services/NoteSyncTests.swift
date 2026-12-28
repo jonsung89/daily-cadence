@@ -198,6 +198,23 @@ struct NoteSyncTests {
         #expect(data?["hk_uuid"] as? String == "hk-1", "Without it, the same session is imported again")
     }
 
+    @Test func aClassIsSavedAndReadBack() async throws {
+        let server = StubServer()
+        let store = makeStore(server)
+        let note = MockNote(
+            occurredAt: .now, type: .workout, content: .text(title: "Tuesday"),
+            workoutDurationSeconds: 3600, workoutActivity: "Hot yoga", workoutEffort: .hard
+        )
+        store.add(note)
+        try await server.settle(store)
+        let data = server.row(note.id)?["structured_data"] as? [String: Any]
+        #expect(data?["kind"] as? String == "workout")
+        #expect(data?["activity"] as? String == "Hot yoga" && data?["effort"] as? String == "hard")
+
+        let read = try #require(try await NotesRepository(client: server.client).fetchForDay(userId: userId, day: .now).first)
+        #expect(read.workoutActivity == "Hot yoga" && read.workoutEffort == .hard && read.workoutDurationSeconds == 3600)
+    }
+
     // MARK: - Failed and overlapping saves
 
     @Test func aNoteThatCannotBeSavedIsKeptAndSentLater() async throws {
@@ -600,6 +617,16 @@ final class StubServer: @unchecked Sendable {
         )
     }
 
+    /// The `exercises` table, with its rule that a name is used once.
+    private var exerciseRows: [[String: Any]] = []
+    var exercises: [[String: Any]] { lock.withLock { exerciseRows } }
+    func addExercise(_ id: UUID, _ name: String) {
+        lock.withLock { exerciseRows.append(Self.exercise(["id": id.uuidString, "name": name, "user_id": UUID().uuidString])) }
+    }
+    private static func exercise(_ json: [String: Any]) -> [String: Any] {
+        ["muscle_groups": [String](), "created_at": "2026-01-01T00:00:00Z", "deleted_at": NSNull()].merging(json) { $1 }
+    }
+
     private(set) var backgrounds: [String: [String: Any]] = [:]
     func addBackgroundPhoto(_ id: UUID, path: String) {
         lock.withLock {
@@ -650,6 +677,20 @@ final class StubServer: @unchecked Sendable {
             }
             if url.path.hasSuffix("/backgrounds"), method == "POST" {
                 return (201, json.merging(["id": UUID().uuidString]) { old, _ in old })
+            }
+            if url.path.hasSuffix("/workout_sets") { return (200, [Any]()) }
+            if url.path.hasSuffix("/exercises") {
+                func name(_ row: [String: Any]) -> String { (row["name"] as! String).lowercased() }
+                if method == "GET" {
+                    let wanted = url.queryItems?.first { $0.name == "name" }?.value.map { String($0.dropFirst("ilike.".count)) }
+                    return (200, exerciseRows.filter { wanted == nil || name($0) == wanted })
+                }
+                if failWrites { return (503, ["message": "unavailable"]) }
+                let isTaken = exerciseRows.contains { name($0) == name(json) || $0["id"] as? String == json["id"] as? String }
+                if isTaken { return (409, ["code": "23505", "message": "duplicate key"]) }
+                exerciseRows.append(Self.exercise(json))
+                if dropRepliesToWrites { throw URLError(.networkConnectionLost) }
+                return (201, exerciseRows.last)
             }
             guard url.path.hasSuffix("/notes") else { return (404, ["message": url.path]) }
 

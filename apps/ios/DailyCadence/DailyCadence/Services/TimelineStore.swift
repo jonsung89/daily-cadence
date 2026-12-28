@@ -198,6 +198,7 @@ final class TimelineStore {
     /// and from "Try again".
     func retry() {
         guard let userId = currentUserId() else { return }
+        Task { await ExerciseStore.shared.sendUnsent() }
         if loadFailed {
             Task { await load(userId: userId) }
         } else {
@@ -434,6 +435,7 @@ final class TimelineStore {
 
     /// Shows a new note on its day and saves it in the background.
     func add(_ note: MockNote) {
+        let note = ExerciseStore.shared.withCurrentIds(note)
         show(note)
         log.info("Added note locally: type=\(note.type.rawValue)")
         record(note.id) {
@@ -447,6 +449,7 @@ final class TimelineStore {
     /// changed. Works for any note, whichever day is on screen.
     /// `original` is what it was before, for a note that may not be loaded.
     func update(_ updated: MockNote, replacing original: MockNote? = nil) {
+        let updated = ExerciseStore.shared.withCurrentIds(updated)
         guard !outbox.isClosed else {
             // An editor saving as a forced sign-out closes it. Keep the text
             // for its owner, but show it to nobody.
@@ -468,6 +471,24 @@ final class TimelineStore {
             }
         }
         if previous.flatMap(day(of:)) != day(of: updated) { announceIfElsewhere(updated) }
+    }
+
+    /// An exercise added here turned out to be on the server already, under
+    /// another id. Moves its logged sets over, or its chart would miss them.
+    func relinkExercise(from old: UUID, to new: UUID) {
+        var logged: [UUID: MockNote] = [:]
+        // Later ones win: what's unsent is the newest.
+        let known = library.entries.map(\.note) + notesByDay.values.flatMap { $0 } + unsentNotes
+        for note in known where note.workoutEntries.contains(where: { $0.exerciseId == old }) {
+            logged[note.id] = note
+        }
+        for note in logged.values where outbox.changes[note.id]?.isDeletion != true {
+            var updated = note
+            for index in updated.workoutEntries.indices where updated.workoutEntries[index].exerciseId == old {
+                updated.workoutEntries[index].exerciseId = new
+            }
+            update(updated, replacing: note)
+        }
     }
 
     /// Saves the caption and time of a photo or video note.

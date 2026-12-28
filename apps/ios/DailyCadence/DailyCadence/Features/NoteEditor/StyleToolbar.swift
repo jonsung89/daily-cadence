@@ -82,6 +82,11 @@ struct StyleToolbar: View {
     /// insert an inline media block into the note's body. Optional so
     /// callers that don't support inline attachments can omit the icon.
     let onTapInsertImage: (() -> Void)?
+    /// Set on a workout, where the bar is the one place for everything that
+    /// isn't the workout: photo, tags, text style, background. Font, color and
+    /// size then share the "Aa" button.
+    let onTapTags: (() -> Void)?
+    let hasTags: Bool
 
     private let fonts: [NoteFontDefinition]
     private let swatches: [Swatch]
@@ -97,6 +102,8 @@ struct StyleToolbar: View {
         backgroundPreview: AnyView,
         onTapBackground: @escaping () -> Void,
         onTapInsertImage: (() -> Void)? = nil,
+        onTapTags: (() -> Void)? = nil,
+        hasTags: Bool = false,
         fontRepository: FontRepository = .shared,
         paletteRepository: PaletteRepository = .shared
     ) {
@@ -109,6 +116,8 @@ struct StyleToolbar: View {
         self.backgroundPreview = backgroundPreview
         self.onTapBackground = onTapBackground
         self.onTapInsertImage = onTapInsertImage
+        self.onTapTags = onTapTags
+        self.hasTags = hasTags
         self.fonts = fontRepository.allFonts()
         self.swatches = paletteRepository.allSwatches()
         self.essentialSwatches = paletteRepository.essentialSwatches()
@@ -160,14 +169,25 @@ struct StyleToolbar: View {
         // is applied in `body`. Vertical padding compresses since the
         // pill itself sits above the keyboard with its own spacing.
         HStack(spacing: 4) {
-            fontIcon
-            colorIcon
-            sizeIcon
-            Spacer(minLength: 0)
-            if onTapInsertImage != nil {
-                insertImageIcon
+            if let onTapTags {
+                Group {
+                    if onTapInsertImage != nil { insertImageIcon }
+                    plainIcon(hasTags ? "tag.fill" : "tag", label: "Tags", action: onTapTags)
+                    fontIcon
+                        .accessibilityLabel("Text style")
+                    plainIcon("paintpalette", label: "Background", action: onTapBackground)
+                }
+                .frame(maxWidth: .infinity)
+            } else {
+                fontIcon
+                colorIcon
+                sizeIcon
+                Spacer(minLength: 0)
+                if onTapInsertImage != nil {
+                    insertImageIcon
+                }
+                backgroundIcon
             }
-            backgroundIcon
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
@@ -177,25 +197,31 @@ struct StyleToolbar: View {
     /// pill. Fires `onTapInsertImage` to start the inline-media
     /// insertion flow (typically a PhotosPicker in the editor).
     private var insertImageIcon: some View {
-        Button(action: { onTapInsertImage?() }) {
-            Image(systemName: "photo.badge.plus")
+        plainIcon("photo.badge.plus", label: "Insert image") { onTapInsertImage?() }
+    }
+
+    private func plainIcon(_ systemImage: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
                 .font(.system(size: 18, weight: .regular))
                 .foregroundStyle(Color.DS.ink)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Insert image")
+        .accessibilityLabel(label)
     }
 
     private var fontIcon: some View {
-        iconButton(isActive: expandedPanel == .font, action: { toggle(.font) }) {
+        // With tags in the bar this one button opens all three panels.
+        let isActive = onTapTags == nil ? expandedPanel == .font : expandedPanel != nil
+        return iconButton(isActive: isActive, action: { toggle(isActive ? expandedPanel ?? .font : .font) }) {
             // Show "Aa" rendered in the user's current font so the icon
             // doubles as a live preview of the active choice.
             let def = currentFontId.flatMap { FontRepository.shared.font(id: $0) }
             Text("Aa")
                 .font(def?.font(size: 17).weight(.semibold) ?? .system(size: 17, weight: .semibold))
-                .foregroundStyle(expandedPanel == .font ? Color.DS.bg2 : Color.DS.ink)
+                .foregroundStyle(isActive ? Color.DS.bg2 : Color.DS.ink)
         }
         .accessibilityLabel("Font")
     }
@@ -279,6 +305,7 @@ struct StyleToolbar: View {
                             .fill(Color.DS.ink)
                     }
                 }
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isActive ? .isSelected : [])
@@ -294,6 +321,13 @@ struct StyleToolbar: View {
     private func expandedPanelView(_ panel: StyleToolbarPanel) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             panelHeader(for: panel)
+            if onTapTags != nil {
+                Picker("Text style", selection: Binding(get: { panel }, set: { expandedPanel = $0 })) {
+                    ForEach([StyleToolbarPanel.font, .color, .size], id: \.self) { Text($0.headerLabel).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 12)
+            }
             switch panel {
             case .font:    fontRow
             case .color:   colorRow

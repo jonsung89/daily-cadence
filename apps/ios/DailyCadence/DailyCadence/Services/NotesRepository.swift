@@ -611,10 +611,12 @@ final class NotesRepository {
             // body. A Health import keeps its session uuid even after the
             // user logs exercises on it; losing it would import the same
             // session again.
-            if !note.workoutEntries.isEmpty || note.workoutDurationSeconds != nil {
+            if note.hasWorkoutDetails {
                 structuredData = .workout(
                     entries: note.workoutEntries,
                     durationSeconds: note.workoutDurationSeconds,
+                    activity: note.workoutActivity,
+                    effort: note.workoutEffort,
                     healthUUID: note.healthImportUUID
                 )
             } else if let hkUUID = note.healthImportUUID {
@@ -921,10 +923,14 @@ final class NotesRepository {
         // path below.
         var workoutEntries: [WorkoutEntry] = []
         var workoutDuration: Int? = nil
+        var workoutActivity: String? = nil
+        var workoutEffort: WorkoutEffort? = nil
         var healthImportUUID: String? = nil
-        if case .workout(let entries, let durationSeconds, let hkUUID)? = row.structured_data {
+        if case .workout(let entries, let durationSeconds, let activity, let effort, let hkUUID)? = row.structured_data {
             workoutEntries = entries
             workoutDuration = durationSeconds
+            workoutActivity = activity
+            workoutEffort = effort
             healthImportUUID = hkUUID
         }
         if case .healthImport(let uuid)? = row.structured_data {
@@ -997,6 +1003,8 @@ final class NotesRepository {
             recurredFromId: row.recurred_from_id,
             workoutEntries: workoutEntries,
             workoutDurationSeconds: workoutDuration,
+            workoutActivity: workoutActivity,
+            workoutEffort: workoutEffort,
             healthImportUUID: healthImportUUID
         )
         note.pinnedAt = row.pinned_at
@@ -1272,7 +1280,9 @@ private enum StructuredDataDTO: Codable, Hashable {
     case stat(value: String, sub: String?)
     case list(items: [String])
     case quote(text: String)
-    case workout(entries: [WorkoutEntry], durationSeconds: Int?, healthUUID: String?)
+    case workout(
+        entries: [WorkoutEntry], durationSeconds: Int?, activity: String?, effort: WorkoutEffort?, healthUUID: String?
+    )
     case healthImport(uuid: String)
     case unknown
 
@@ -1285,7 +1295,7 @@ private enum StructuredDataDTO: Codable, Hashable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case kind, value, sub, items, text, entries
+        case kind, value, sub, items, text, entries, activity, effort
         case durationSeconds = "duration_s"
         case hkUUID = "hk_uuid"
     }
@@ -1316,6 +1326,9 @@ private enum StructuredDataDTO: Codable, Hashable {
             self = .workout(
                 entries: try c.decodeIfPresent([WorkoutEntry].self, forKey: .entries) ?? [],
                 durationSeconds: try c.decodeIfPresent(Int.self, forKey: .durationSeconds),
+                activity: try c.decodeIfPresent(String.self, forKey: .activity),
+                // An effort added by a later version isn't worth losing the note over.
+                effort: try? c.decodeIfPresent(WorkoutEffort.self, forKey: .effort),
                 healthUUID: try c.decodeIfPresent(String.self, forKey: .hkUUID)
             )
         case .healthImport:
@@ -1336,10 +1349,12 @@ private enum StructuredDataDTO: Codable, Hashable {
         case .quote(let text):
             try c.encode(Kind.quote, forKey: .kind)
             try c.encode(text, forKey: .text)
-        case .workout(let entries, let durationSeconds, let healthUUID):
+        case .workout(let entries, let durationSeconds, let activity, let effort, let healthUUID):
             try c.encode(Kind.workout, forKey: .kind)
             try c.encode(entries, forKey: .entries)
             try c.encodeIfPresent(durationSeconds, forKey: .durationSeconds)
+            try c.encodeIfPresent(activity, forKey: .activity)
+            try c.encodeIfPresent(effort, forKey: .effort)
             try c.encodeIfPresent(healthUUID, forKey: .hkUUID)
         case .healthImport(let uuid):
             try c.encode(Kind.healthImport, forKey: .kind)

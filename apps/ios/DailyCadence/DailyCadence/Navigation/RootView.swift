@@ -132,6 +132,7 @@ struct RootView: View {
                 // Before anything that waits for the network: a note left
                 // open last time has to be back before the user starts one.
                 DraftStorage.shared.open(for: userId)
+                ExerciseStore.shared.open(for: userId)
                 if !TimelineStore.shared.hasLoaded {
                     await TimelineStore.shared.load(userId: userId)
                 }

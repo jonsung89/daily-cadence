@@ -390,13 +390,15 @@ struct KeepCard: View {
             }
             // Beyond-MVP — structured exercise log. Lower row cap than
             // the timeline card: Board cells are half-width.
-            if !note.workoutEntries.isEmpty {
+            if note.hasWorkoutDetails {
                 WorkoutSummaryView(
                     entries: note.workoutEntries,
                     accentColor: note.type.color,
                     maxRows: 3,
                     foreground: cardForeground,
-                    durationSeconds: note.workoutDurationSeconds
+                    durationSeconds: note.workoutDurationSeconds,
+                    activity: note.workoutActivity == title ? nil : note.workoutActivity,
+                    effort: note.workoutEffort
                 )
                 .padding(.top, 2)
             }
