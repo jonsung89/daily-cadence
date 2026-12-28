@@ -45,9 +45,9 @@ struct VerticalSizeSlider: View {
         ZStack(alignment: .top) {
             // Translucent backdrop pill — gives the knob something to read
             // against when overlaid on a tinted preview background.
-            Capsule(style: .continuous)
-                .fill(.ultraThinMaterial)
+            Color.clear
                 .frame(width: 26, height: height + 30)
+                .glassEffect(.regular.interactive(), in: .capsule)
 
             VStack(spacing: 4) {
                 Text("Aa")
@@ -86,7 +86,7 @@ struct VerticalSizeSlider: View {
             }
             .padding(.vertical, 6)
         }
-        .frame(width: 30, height: height + 30)
+        .frame(width: 44, height: height + 30)
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 0)

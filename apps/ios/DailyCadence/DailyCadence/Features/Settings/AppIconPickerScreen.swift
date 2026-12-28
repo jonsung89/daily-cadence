@@ -8,9 +8,8 @@ import UIKit
 /// "DailyCadence has changed icons" confirmation alert before applying;
 /// our state updates after that succeeds.
 ///
-/// Includes a toggle at the bottom to re-enable the theme-change ↔
-/// icon-suggest prompt if the user previously dismissed it via "Don't
-/// ask again."
+/// Includes a toggle at the bottom for the offer to match the icon that
+/// `PrimaryColorPickerScreen` makes after a color change.
 struct AppIconPickerScreen: View {
     /// Mirrors `UIApplication.shared.alternateIconName` so the
     /// highlighted cell stays in sync with what's actually installed.
@@ -48,7 +47,7 @@ struct AppIconPickerScreen: View {
 
                 Toggle(isOn: askOnThemeChangeBinding) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Ask when theme color changes")
+                        Text("Suggest a matching icon")
                             .foregroundStyle(Color.DS.ink)
                         Text("When you pick a new theme color in Appearance, we'll offer to update the app icon to match.")
                             .font(.DS.small)
@@ -61,7 +60,7 @@ struct AppIconPickerScreen: View {
             .padding(.bottom, 32)
         }
         .background(Color.DS.bg1)
-        .navigationTitle("App Icon")
+        .navigationTitle("App icon")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             current = AppIconChoice.from(alternateIconName: UIApplication.shared.alternateIconName)
@@ -80,8 +79,10 @@ struct AppIconPickerScreen: View {
                 .padding(.horizontal, 20)
             LazyVGrid(columns: columns, spacing: 20) {
                 ForEach(choices) { choice in
-                    cell(for: choice)
-                        .onTapGesture { select(choice) }
+                    Button { select(choice) } label: { cell(for: choice) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(choice.displayName) icon")
+                        .accessibilityAddTraits(choice == current ? .isSelected : [])
                 }
             }
             .padding(.horizontal, 20)
@@ -108,8 +109,6 @@ struct AppIconPickerScreen: View {
                 .foregroundStyle(selected ? Color.DS.ink : Color.DS.fg2)
         }
         .contentShape(Rectangle())
-        .accessibilityLabel("\(choice.displayName) icon\(selected ? ", selected" : "")")
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     // MARK: - Actions

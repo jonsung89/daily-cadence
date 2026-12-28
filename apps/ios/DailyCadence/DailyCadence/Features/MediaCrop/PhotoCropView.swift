@@ -263,7 +263,7 @@ struct PhotoCropView: View {
 
     /// Hit area for each corner handle. The visible square is smaller —
     /// this is just the touch target.
-    private let handleHitSize: CGFloat = 36
+    private let handleHitSize: CGFloat = 44
 
     /// Zoom range. 1× floor keeps the source visible inside the rect;
     /// 5× ceiling is enough for crop-into-detail without making the
@@ -413,7 +413,7 @@ struct PhotoCropView: View {
         }
     }
 
-    private func cornerHandle(at corner: Corner, position: CGPoint, imageRect: CGRect) -> some View {
+    private func cornerHandle(at corner: PhotoCropCorner, position: CGPoint, imageRect: CGRect) -> some View {
         // Offset the visible glyph 9pt inward so its OUTER corner lands
         // on the crop-rect corner with the arms pointing into the rect.
         // Without this, the glyph centers on the corner — half the L
@@ -442,11 +442,28 @@ struct PhotoCropView: View {
         .contentShape(Rectangle())
         .position(position)
         .gesture(cornerDragGesture(corner: corner, imageRect: imageRect))
+        .accessibilityElement()
+        .accessibilityLabel("\(corner.name) crop corner")
+        .accessibilityValue("\(Int(state.cropRect.width / max(imageRect.width, 1) * 100)) percent wide, \(Int(state.cropRect.height / max(imageRect.height, 1) * 100)) percent tall")
+        .accessibilityHint("Swipe up or down to resize the crop.")
+        .accessibilityAdjustableAction { direction in
+            let step: CGFloat = direction == .increment ? 20 : -20
+            state.cropRect = applyCornerDrag(
+                corner: corner,
+                translation: CGSize(
+                    width: corner.isLeft ? -step : step,
+                    height: corner.isTop ? -step : step
+                ),
+                starting: state.cropRect,
+                in: imageRect
+            )
+            state.imageOffset = state.clampedOffset(state.imageOffset, for: state.imageScale)
+        }
     }
 
     // MARK: - Gestures
 
-    private func cornerDragGesture(corner: Corner, imageRect: CGRect) -> some Gesture {
+    private func cornerDragGesture(corner: PhotoCropCorner, imageRect: CGRect) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { drag in
                 if dragStartRect == .zero { dragStartRect = state.cropRect }
@@ -504,96 +521,15 @@ struct PhotoCropView: View {
     // MARK: - Resize math
 
     private func applyCornerDrag(
-        corner: Corner,
+        corner: PhotoCropCorner,
         translation: CGSize,
         starting: CGRect,
         in imageRect: CGRect
     ) -> CGRect {
-        var rect = starting
-        switch corner {
-        case .topLeft:
-            rect.origin.x += translation.width
-            rect.origin.y += translation.height
-            rect.size.width -= translation.width
-            rect.size.height -= translation.height
-        case .topRight:
-            rect.origin.y += translation.height
-            rect.size.width += translation.width
-            rect.size.height -= translation.height
-        case .bottomLeft:
-            rect.origin.x += translation.width
-            rect.size.width -= translation.width
-            rect.size.height += translation.height
-        case .bottomRight:
-            rect.size.width += translation.width
-            rect.size.height += translation.height
-        }
-
-        // Aspect lock — when active, force the moving edges to maintain
-        // ratio. We anchor on the corner OPPOSITE the one the user is
-        // dragging and pick whichever dimension grew more, then derive
-        // the other from the locked ratio.
-        if let ratio = state.aspect.ratio {
-            let anchor = anchorPoint(opposite: corner, of: starting)
-            let proposedW = abs(rect.size.width)
-            let proposedH = abs(rect.size.height)
-            let useWidth = proposedW > proposedH * ratio
-            let w = useWidth ? proposedW : proposedH * ratio
-            let h = useWidth ? proposedW / ratio : proposedH
-            rect = aspectAnchoredRect(width: w, height: h, anchor: anchor, corner: corner)
-        }
-
-        // Enforce minimum size before clamping position so we don't end up
-        // with zero-size or negative-size rects.
-        if rect.size.width < minCropDimension {
-            // Push the moving edge back so the crop keeps the minimum width
-            // anchored to the opposite edge.
-            let delta = minCropDimension - rect.size.width
-            switch corner {
-            case .topLeft, .bottomLeft: rect.origin.x -= delta
-            case .topRight, .bottomRight: break
-            }
-            rect.size.width = minCropDimension
-        }
-        if rect.size.height < minCropDimension {
-            let delta = minCropDimension - rect.size.height
-            switch corner {
-            case .topLeft, .topRight: rect.origin.y -= delta
-            case .bottomLeft, .bottomRight: break
-            }
-            rect.size.height = minCropDimension
-        }
-
-        return clampInsideImage(rect, in: imageRect)
-    }
-
-    private func anchorPoint(opposite corner: Corner, of rect: CGRect) -> CGPoint {
-        switch corner {
-        case .topLeft:     return CGPoint(x: rect.maxX, y: rect.maxY)
-        case .topRight:    return CGPoint(x: rect.minX, y: rect.maxY)
-        case .bottomLeft:  return CGPoint(x: rect.maxX, y: rect.minY)
-        case .bottomRight: return CGPoint(x: rect.minX, y: rect.minY)
-        }
-    }
-
-    private func aspectAnchoredRect(width w: CGFloat, height h: CGFloat, anchor: CGPoint, corner: Corner) -> CGRect {
-        switch corner {
-        case .topLeft:     return CGRect(x: anchor.x - w, y: anchor.y - h, width: w, height: h)
-        case .topRight:    return CGRect(x: anchor.x,     y: anchor.y - h, width: w, height: h)
-        case .bottomLeft:  return CGRect(x: anchor.x - w, y: anchor.y,     width: w, height: h)
-        case .bottomRight: return CGRect(x: anchor.x,     y: anchor.y,     width: w, height: h)
-        }
-    }
-
-    private func clampInsideImage(_ proposed: CGRect, in container: CGRect) -> CGRect {
-        var rect = proposed
-        // Clamp size first
-        rect.size.width = min(rect.size.width, container.width)
-        rect.size.height = min(rect.size.height, container.height)
-        // Then clamp origin so the rect stays inside container.
-        rect.origin.x = max(container.minX, min(rect.origin.x, container.maxX - rect.size.width))
-        rect.origin.y = max(container.minY, min(rect.origin.y, container.maxY - rect.size.height))
-        return rect
+        corner.resizing(
+            starting, by: translation, in: imageRect,
+            ratio: state.aspect.ratio, minimum: minCropDimension
+        )
     }
 
     // MARK: - Aspect chips
@@ -618,7 +554,7 @@ struct PhotoCropView: View {
                 .font(.DS.sans(size: 13, weight: .semibold))
                 .foregroundStyle(isSelected ? Color.DS.bg2 : Color.DS.ink)
                 .padding(.horizontal, 14)
-                .padding(.vertical, 7)
+                .frame(minHeight: 36)
                 .background {
                     Capsule(style: .continuous)
                         .fill(isSelected ? Color.DS.ink : Color.DS.bg1)
@@ -630,6 +566,8 @@ struct PhotoCropView: View {
                             lineWidth: 0.5
                         )
                 }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Aspect \(choice.label)")
@@ -639,14 +577,119 @@ struct PhotoCropView: View {
 
 // MARK: - Corner enum + glyph shapes
 
-private enum Corner {
+enum PhotoCropCorner {
     case topLeft, topRight, bottomLeft, bottomRight
+
+    var isTop: Bool { self == .topLeft || self == .topRight }
+    var isLeft: Bool { self == .topLeft || self == .bottomLeft }
+    var name: String { (isTop ? "Top" : "Bottom") + (isLeft ? " left" : " right") }
+
+    /// The crop after this corner is dragged. Never leaves the image, gets
+    /// smaller than `minimum` or loses `ratio`.
+    func resizing(
+        _ starting: CGRect,
+        by translation: CGSize,
+        in imageRect: CGRect,
+        ratio: CGFloat?,
+        minimum minCropDimension: CGFloat
+    ) -> CGRect {
+        var rect = starting
+        switch self {
+        case .topLeft:
+            rect.origin.x += translation.width
+            rect.origin.y += translation.height
+            rect.size.width -= translation.width
+            rect.size.height -= translation.height
+        case .topRight:
+            rect.origin.y += translation.height
+            rect.size.width += translation.width
+            rect.size.height -= translation.height
+        case .bottomLeft:
+            rect.origin.x += translation.width
+            rect.size.width -= translation.width
+            rect.size.height += translation.height
+        case .bottomRight:
+            rect.size.width += translation.width
+            rect.size.height += translation.height
+        }
+
+        // Aspect lock — when active, force the moving edges to maintain
+        // ratio. We anchor on the corner OPPOSITE the one the user is
+        // dragging and pick whichever dimension grew more, then derive
+        // the other from the locked ratio.
+        if let ratio {
+            let anchor = anchorPoint(of: starting)
+            let proposedW = abs(rect.size.width)
+            let proposedH = abs(rect.size.height)
+            // Limit the size here, width and height together. Clamping them
+            // one at a time afterwards would break the ratio at the edges.
+            let roomW = isLeft ? anchor.x - imageRect.minX : imageRect.maxX - anchor.x
+            let roomH = isTop ? anchor.y - imageRect.minY : imageRect.maxY - anchor.y
+            let largest = min(roomW, roomH * ratio)
+            let smallest = min(largest, max(minCropDimension, minCropDimension * ratio))
+            let w = min(max(proposedW, proposedH * ratio, smallest), largest)
+            return aspectAnchoredRect(width: w, height: w / ratio, anchor: anchor)
+        }
+
+        // Enforce minimum size before clamping position so we don't end up
+        // with zero-size or negative-size rects.
+        if rect.size.width < minCropDimension {
+            // Push the moving edge back so the crop keeps the minimum width
+            // anchored to the opposite edge.
+            let delta = minCropDimension - rect.size.width
+            switch self {
+            case .topLeft, .bottomLeft: rect.origin.x -= delta
+            case .topRight, .bottomRight: break
+            }
+            rect.size.width = minCropDimension
+        }
+        if rect.size.height < minCropDimension {
+            let delta = minCropDimension - rect.size.height
+            switch self {
+            case .topLeft, .topRight: rect.origin.y -= delta
+            case .bottomLeft, .bottomRight: break
+            }
+            rect.size.height = minCropDimension
+        }
+
+        return clampInsideImage(rect, in: imageRect)
+    }
+
+    /// The corner that stays put: the one opposite.
+    private func anchorPoint(of rect: CGRect) -> CGPoint {
+        switch self {
+        case .topLeft:     return CGPoint(x: rect.maxX, y: rect.maxY)
+        case .topRight:    return CGPoint(x: rect.minX, y: rect.maxY)
+        case .bottomLeft:  return CGPoint(x: rect.maxX, y: rect.minY)
+        case .bottomRight: return CGPoint(x: rect.minX, y: rect.minY)
+        }
+    }
+
+    private func aspectAnchoredRect(width w: CGFloat, height h: CGFloat, anchor: CGPoint) -> CGRect {
+        switch self {
+        case .topLeft:     return CGRect(x: anchor.x - w, y: anchor.y - h, width: w, height: h)
+        case .topRight:    return CGRect(x: anchor.x,     y: anchor.y - h, width: w, height: h)
+        case .bottomLeft:  return CGRect(x: anchor.x - w, y: anchor.y,     width: w, height: h)
+        case .bottomRight: return CGRect(x: anchor.x,     y: anchor.y,     width: w, height: h)
+        }
+    }
+
+    private func clampInsideImage(_ proposed: CGRect, in container: CGRect) -> CGRect {
+        var rect = proposed
+        // Clamp size first
+        rect.size.width = min(rect.size.width, container.width)
+        rect.size.height = min(rect.size.height, container.height)
+        // Then clamp origin so the rect stays inside container.
+        rect.origin.x = max(container.minX, min(rect.origin.x, container.maxX - rect.size.width))
+        rect.origin.y = max(container.minY, min(rect.origin.y, container.maxY - rect.size.height))
+        return rect
+    }
 }
 
 /// L-shaped path for a corner handle, hugging the appropriate corner
 /// of an 18×18 frame.
 private struct CornerGlyph: Shape {
-    let corner: Corner
+    let corner: PhotoCropCorner
 
     func path(in rect: CGRect) -> Path {
         var p = Path()

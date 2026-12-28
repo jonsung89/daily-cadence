@@ -58,7 +58,7 @@ struct PresentedMedia: Hashable {
     let payload: MediaPayload
     /// Source card's image-area frame at the moment of tap (global
     /// coords). Frozen — doesn't update if the card moves underneath.
-    let sourceFrame: CGRect
+    let sourceFrame: CGRect?
 
     static func == (lhs: PresentedMedia, rhs: PresentedMedia) -> Bool {
         lhs.sourceID == rhs.sourceID
@@ -94,7 +94,8 @@ struct CardFrameKey: PreferenceKey {
 @MainActor
 final class CardFrameStore {
     static let shared = CardFrameStore()
-    var frames: [UUID: CGRect] = [:]
+    /// By tab, then by the id of the card or inline photo.
+    var frames: [RootTab: [UUID: CGRect]] = [:]
 }
 
 /// Environment-injected so cards (`KeepCard`, `NoteCard`) can pick up

@@ -15,6 +15,7 @@ struct OnboardingProfilePage: View {
     let isSaving: Bool
     let saveError: String?
     let onContinue: () -> Void
+    let onSkip: () -> Void
 
     @State private var photoPicker = ProfilePhotoPickerState()
     @FocusState private var focusedField: Field?
@@ -33,18 +34,19 @@ struct OnboardingProfilePage: View {
     private var canContinue: Bool {
         let first = firstName.trimmingCharacters(in: .whitespacesAndNewlines)
         let last = lastName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !isSaving && !photoPicker.uploading && !first.isEmpty && !last.isEmpty
+        return !isSaving && !photoPicker.uploading && !(first.isEmpty && last.isEmpty)
     }
 
     var body: some View {
         OnboardingChrome(
             pageIndex: pageIndex,
             pageCount: pageCount,
-            canSkip: false,
+            canSkip: true,
             title: "Tell us about yourself",
             primaryLabel: isSaving ? "Saving…" : "Continue",
             isPrimaryEnabled: canContinue,
-            onPrimary: onContinue
+            onPrimary: onContinue,
+            onSkip: onSkip
         ) {
             avatar
         } control: {

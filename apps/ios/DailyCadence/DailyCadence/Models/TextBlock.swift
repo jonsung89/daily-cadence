@@ -20,11 +20,11 @@ import SwiftUI
 /// can identify each block correctly when the user reorders / inserts /
 /// deletes mid-list. The id survives content edits — only block creation
 /// generates a new id.
-struct TextBlock: Hashable, Identifiable {
+struct TextBlock: Hashable, Identifiable, Codable {
     let id: UUID
     var kind: Kind
 
-    enum Kind: Hashable {
+    enum Kind: Hashable, Codable {
         /// Rich text paragraph. May be empty (a freshly inserted
         /// paragraph block waiting for the user to type). Per-character
         /// attributes (font / foreground color) carry the existing

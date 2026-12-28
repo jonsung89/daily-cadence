@@ -31,7 +31,7 @@ See `docs/PROGRESS.md` Phase F section for the full design discussion. Summary:
 - **Backgrounds are an account-level library.** `backgrounds` table holds system presets + user-created entries. `notes.background_id` is a FK so the same library entry can be reused across notes; editing it propagates.
 - **Content shape on `notes`:** hybrid — common fields typed; variant content in `body jsonb` (rich blocks: paragraph/media/checkbox) + `structured_data jsonb` (type-specific fields per the type's schema). No `content_kind` discriminator.
 - **Reorder:** fractional indexing (`position double precision`).
-- **Soft delete:** `deleted_at timestamptz` nullable, 30-day retention (cleanup job TBD).
+- **Soft delete:** `deleted_at timestamptz` nullable, 30-day retention (the app removes older ones itself, see "Recently Deleted" in `docs/FEATURES.md`).
 - **Media bytes:** Supabase Storage buckets (`note-media`, `note-backgrounds`); URL refs in `body` / `backgrounds.image_url`.
 - **Sharing:** unified per-note `note_collaborators` (role + status: invited/accepted/declined/left) for share/invite, plus `shared_groups` + `shared_group_members` (also status-tracked) for group-tag sharing. Only group owners can invite members; members must accept; members can leave. Empty in Phase 1; RLS reads them from day one so adding the share UI later doesn't require policy rewrites.
 - **Reminders / TODOs:** orthogonal to `type`. `occurred_at` is **nullable** — NULL = evergreen note (running grocery list, no date). Past = journal. Future = reminder. Plus `completed_at` (done) and `notification_offsets int[]` (notification firing).
@@ -45,6 +45,5 @@ This schema uses **`kind`** (not `type`) for discriminator fields inside JSONB s
 
 - Auth provider configuration (Sign in with Apple, Google) — done via the Supabase **dashboard**, not SQL. Configured during the Phase F session once Apple Developer enrollment clears.
 - A `user_settings` table for default reminder offsets etc. — added in a later migration when the notification UI ships.
-- A cleanup `pg_cron` job for hard-deleting notes past their 30-day soft-delete window — added when soft-delete UI ships.
 - Realtime channels — not needed for solo + family use; foreground refresh is enough.
 - Full-text search index — defer until search ships.

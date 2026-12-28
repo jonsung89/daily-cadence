@@ -131,7 +131,7 @@ struct WorkoutLogSection: View {
     private func entryCard(_ entry: WorkoutEntry, unit: WeightUnit) -> some View {
         let isCardio = effectiveCardio(entry)
         return VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(entry.name)
                         .font(.DS.sans(size: 15, weight: .semibold))
@@ -146,7 +146,8 @@ struct WorkoutLogSection: View {
                 entryMenu(entry, isCardio: isCardio)
             }
 
-            VStack(spacing: 6) {
+            // Rows are 44pt tall so their controls are easy to hit.
+            VStack(spacing: 0) {
                 ForEach(Array(entry.sets.enumerated()), id: \.element.id) { index, set in
                     if isCardio {
                         cardioSetRow(entry: entry, set: set, index: index)
@@ -164,9 +165,10 @@ struct WorkoutLogSection: View {
                 Label("Add set", systemImage: "plus")
                     .font(.DS.sans(size: 13, weight: .medium))
                     .foregroundStyle(Color.DS.sageDeep)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .padding(.top, 2)
 
             if noteFieldEntryIds.contains(entry.id) {
                 TextField(
@@ -231,7 +233,7 @@ struct WorkoutLogSection: View {
             Image(systemName: "ellipsis")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Color.DS.ink.opacity(0.5))
-                .frame(width: 28, height: 24)
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("\(entry.name) options")
@@ -272,7 +274,7 @@ struct WorkoutLogSection: View {
                 .font(.DS.sans(size: 12, weight: .regular))
                 .foregroundStyle(Color.DS.ink.opacity(0.45))
             Spacer(minLength: 0)
-            removeSetButton(entry: entry, set: set)
+            removeSetButton(entry: entry, set: set, index: index)
         }
     }
 
@@ -295,7 +297,8 @@ struct WorkoutLogSection: View {
             WorkoutNumberField(
                 placeholder: "—",
                 value: set.distanceMeters.map { usesMiles ? $0 / 1609.344 : $0 / 1000.0 },
-                allowsDecimal: true
+                allowsDecimal: true,
+                fractionDigits: 2
             ) { display in
                 draft.updateSet(entryId: entry.id, setId: set.id) {
                     $0.distanceMeters = display.map { usesMiles ? $0 * 1609.344 : $0 * 1000.0 }
@@ -305,7 +308,7 @@ struct WorkoutLogSection: View {
                 .font(.DS.sans(size: 12, weight: .regular))
                 .foregroundStyle(Color.DS.ink.opacity(0.45))
             Spacer(minLength: 0)
-            removeSetButton(entry: entry, set: set)
+            removeSetButton(entry: entry, set: set, index: index)
         }
     }
 
@@ -317,7 +320,7 @@ struct WorkoutLogSection: View {
             .background(Circle().fill(Color.DS.bg1.opacity(0.8)))
     }
 
-    private func removeSetButton(entry: WorkoutEntry, set: WorkoutSet) -> some View {
+    private func removeSetButton(entry: WorkoutEntry, set: WorkoutSet, index: Int) -> some View {
         Button {
             withAnimation(.easeOut(duration: 0.15)) {
                 draft.removeSet(entryId: entry.id, setId: set.id)
@@ -325,12 +328,12 @@ struct WorkoutLogSection: View {
         } label: {
             Image(systemName: "xmark")
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(Color.DS.ink.opacity(0.35))
-                .frame(width: 24, height: 24)
+                .foregroundStyle(Color.DS.ink.opacity(0.5))
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Remove set")
+        .accessibilityLabel("Remove set \(index + 1)")
     }
 
     // MARK: - Duration
@@ -483,25 +486,32 @@ struct WorkoutLogSection: View {
 // MARK: - Number field
 
 /// Numeric input for set fields. Keeps a local text buffer so partial
-/// input ("102.") survives re-renders — a direct model-derived binding
-/// would reformat on every keystroke and eat the decimal point. The
-/// buffer re-seeds whenever the model value diverges from the parsed
-/// buffer (external changes like add-set-copies-last).
+/// input ("102.") survives re-renders: a binding straight to the model
+/// would reformat on every keystroke and eat the decimal point.
+///
+/// The text is a rounded view of the value (102.06 kg reads as "225" lb).
+/// Only something the user types is written back, so opening and saving a
+/// workout can't quietly replace the exact number with the rounded one.
 struct WorkoutNumberField: View {
     let placeholder: String
     let value: Double?
     let allowsDecimal: Bool
+    var fractionDigits = 1
     let commit: (Double?) -> Void
 
-    @State private var text: String = ""
+    @State private var text = ""
+    /// What the model last put in the field, as opposed to the user.
+    @State private var shown: (text: String, value: Double?) = ("", nil)
+    @FocusState private var isFocused: Bool
 
     var body: some View {
         TextField(placeholder, text: $text)
             .keyboardType(allowsDecimal ? .decimalPad : .numberPad)
+            .focused($isFocused)
             .font(.DS.sans(size: 15, weight: .medium))
             .foregroundStyle(Color.DS.ink)
             .multilineTextAlignment(.center)
-            .frame(width: 58)
+            .frame(width: 62)
             .padding(.vertical, 6)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -511,29 +521,43 @@ struct WorkoutNumberField: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .stroke(Color.DS.border1, lineWidth: 0.5)
             )
-            .onAppear { seedFromModel() }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            .onTapGesture { isFocused = true }
+            .toolbar {
+                // Number pads have no return key.
+                if isFocused {
+                    ToolbarItemGroup(placement: .keyboard) {
+                        Spacer()
+                        Button("Done") { isFocused = false }
+                            .fontWeight(.semibold)
+                    }
+                }
+            }
+            .onAppear { showModelValue() }
             .onChange(of: text) { _, newText in
-                commit(Self.parse(newText))
+                commit(newText == shown.text ? shown.value : Self.parse(newText))
             }
             .onChange(of: value) { _, newValue in
-                // External model change (add-set copy, unit switch).
-                // Only re-seed when the buffer genuinely disagrees, so
-                // in-progress typing isn't clobbered.
-                if Self.parse(text) != newValue { seedFromModel() }
+                // Changed elsewhere (a copied set, a unit switch). What the
+                // user is typing comes back here too, give or take a unit
+                // conversion; that must not reformat the field.
+                let typed = Self.parse(text)
+                if let typed, let newValue, abs(typed - newValue) < 0.001 { return }
+                if typed == nil, newValue == nil { return }
+                showModelValue()
             }
     }
 
-    private func seedFromModel() {
-        guard let value else {
-            text = ""
-            return
-        }
-        let rounded = (value * 10).rounded() / 10
-        if rounded == rounded.rounded() {
-            text = String(Int(rounded.rounded()))
-        } else {
-            text = String(format: "%.1f", rounded)
-        }
+    private func showModelValue() {
+        shown = (Self.format(value, fractionDigits: fractionDigits), value)
+        text = shown.text
+    }
+
+    static func format(_ value: Double?, fractionDigits: Int, locale: Locale = .current) -> String {
+        value?.formatted(
+            .number.precision(.fractionLength(0...fractionDigits)).grouping(.never).locale(locale)
+        ) ?? ""
     }
 
     /// Locale-tolerant parse ("102,5" → 102.5). Empty/invalid → nil.

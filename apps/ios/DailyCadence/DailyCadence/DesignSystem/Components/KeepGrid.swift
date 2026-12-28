@@ -23,8 +23,11 @@ struct KeepGrid<Item: Identifiable, Content: View>: View {
         self.content = content
     }
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     var body: some View {
-        MasonryLayout(columns: 2, spacing: spacing) {
+        // Two columns split words in half at the largest text sizes.
+        MasonryLayout(columns: dynamicTypeSize.isAccessibilitySize ? 1 : 2, spacing: spacing) {
             ForEach(items) { item in
                 content(item)
             }

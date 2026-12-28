@@ -61,9 +61,8 @@ struct ExerciseProgressScreen: View {
                 exerciseId: exerciseId,
                 userId: userId
             )
-            if ExerciseProgressModel.isCardioHistory(samples) {
-                metric = .distance
-            }
+            let available = ExerciseProgressModel.availableMetrics(samples)
+            if !available.contains(metric), let first = available.first { metric = first }
             loadError = nil
         } catch {
             loadError = error.localizedDescription
@@ -75,12 +74,12 @@ struct ExerciseProgressScreen: View {
 
     @ViewBuilder
     private var content: some View {
-        let isCardio = ExerciseProgressModel.isCardioHistory(samples)
+        let metrics = ExerciseProgressModel.availableMetrics(samples)
         let windowed = ExerciseProgressModel.filter(samples, range: range)
         let points = ExerciseProgressModel.dayPoints(windowed, metric: metric)
 
-        if !isCardio {
-            metricPicker
+        if metrics.count > 1 {
+            metricPicker(metrics)
         }
 
         chart(points: points)
@@ -92,10 +91,9 @@ struct ExerciseProgressScreen: View {
         recentList
     }
 
-    private var metricPicker: some View {
+    private func metricPicker(_ metrics: [ExerciseProgressModel.Metric]) -> some View {
         Picker("Metric", selection: $metric) {
-            Text("Top set").tag(ExerciseProgressModel.Metric.topSet)
-            Text("Est. 1RM").tag(ExerciseProgressModel.Metric.estOneRepMax)
+            ForEach(metrics) { Text($0.title).tag($0) }
         }
         .pickerStyle(.segmented)
     }
@@ -230,7 +228,7 @@ struct ExerciseProgressScreen: View {
     private func yDomain(points: [ExerciseProgressModel.DayPoint]) -> ClosedRange<Double> {
         let values = points.map { displayValue($0.value) }
         guard let minV = values.min(), let maxV = values.max() else { return 0...1 }
-        if metric == .distance {
+        if metric != .topSet, metric != .estOneRepMax {
             return 0...(maxV * 1.15 + 0.1)
         }
         let pad = Swift.max((maxV - minV) * 0.15, 5)
@@ -244,26 +242,21 @@ struct ExerciseProgressScreen: View {
 
     private var metricAxisLabel: String {
         switch metric {
-        case .topSet, .estOneRepMax: return "Weight"
-        case .distance:              return "Distance"
+        case .topSet, .estOneRepMax:          return "Weight"
+        case .distance, .duration, .mostReps: return metric.title
         }
     }
 
     private func displayValue(_ canonical: Double) -> Double {
-        switch metric {
-        case .topSet, .estOneRepMax:
-            return weightUnit.displayValue(fromKg: canonical)
-        case .distance:
-            return usesMiles ? canonical / 1609.344 : canonical / 1000.0
-        }
+        metric.displayValue(canonical, weightUnit: weightUnit, usesMiles: usesMiles)
     }
 
     private func axisLabel(_ displayed: Double) -> String {
         switch metric {
-        case .topSet, .estOneRepMax:
+        case .topSet, .estOneRepMax, .mostReps:
             return "\(Int(displayed.rounded()))"
-        case .distance:
-            return String(format: "%.1f", displayed)
+        case .distance, .duration:
+            return displayed.formatted(.number.precision(.fractionLength(0...1)))
         }
     }
 
@@ -276,6 +269,10 @@ struct ExerciseProgressScreen: View {
         case .distance:
             let v = displayValue(point.value)
             return String(format: "%.1f %@", v, usesMiles ? "mi" : "km")
+        case .duration:
+            return displayValue(point.value).formatted(.number.precision(.fractionLength(0...1))) + " min"
+        case .mostReps:
+            return "\(Int(point.value)) reps"
         }
     }
 
@@ -385,6 +382,9 @@ struct ExerciseProgressScreen: View {
             var parts: [String] = []
             if row.totalDurationSeconds > 0 {
                 parts.append("\(Int((Double(row.totalDurationSeconds) / 60).rounded())) min")
+            }
+            if parts.isEmpty, let reps = row.topSetReps {
+                parts.append("\(reps) reps")
             }
             if row.totalDistanceMeters > 0 {
                 let v = usesMiles ? row.totalDistanceMeters / 1609.344 : row.totalDistanceMeters / 1000

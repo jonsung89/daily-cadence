@@ -73,7 +73,7 @@ struct BackgroundPickerView: View {
             .navigationTitle("Background")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                         .fontWeight(.semibold)
                 }
@@ -117,7 +117,8 @@ struct BackgroundPickerView: View {
                     }
             }
             .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
+            // Dragging a crop corner down shouldn't close the sheet.
+            .interactiveDismissDisabled()
         }
     }
 
@@ -233,7 +234,7 @@ struct BackgroundPickerView: View {
                         Text(isLoadingPhoto ? "Loading photo…" : "Choose a photo")
                             .font(.DS.body)
                             .foregroundStyle(Color.DS.ink)
-                        Text("Pick from your library — fills the card behind your text")
+                        Text("Pick from your library. It fills the card behind your text.")
                             .font(.DS.small)
                             .foregroundStyle(Color.DS.fg2)
                     }
@@ -290,9 +291,11 @@ struct BackgroundPickerView: View {
                 value: Binding(
                     get: { currentOpacity },
                     set: { newValue in
-                        if case .image(var img) = selection {
-                            img.opacity = newValue
-                            selection = .image(img)
+                        if case .image(let img) = selection {
+                            selection = .image(MockNote.ImageBackground(
+                                imageData: img.imageData,
+                                opacity: newValue
+                            ))
                         }
                     }
                 ),
@@ -314,7 +317,10 @@ struct BackgroundPickerView: View {
         guard let raw = try? await item.loadTransferable(type: Data.self) else { return }
         // Downscale before storing so a 4032×3024 HEIC doesn't sit in the
         // background slot — backgrounds never render larger than card-sized.
-        let downscaled = MediaImporter.downscale(raw, maxDimension: backgroundMaxDimension) ?? raw
+        let maxDimension = backgroundMaxDimension
+        let downscaled = await Task.detached(priority: .userInitiated) {
+            MediaImporter.downscale(raw, maxDimension: maxDimension)
+        }.value ?? raw
         await MainActor.run {
             // Preserve current opacity if user is replacing an existing image,
             // otherwise default to fully opaque.
@@ -334,15 +340,11 @@ struct BackgroundPickerView: View {
 
     private var colorSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                Segmented(
-                    options: palettes.map { palette in
-                        SegmentedOption(id: palette.id, title: palette.name)
-                    },
-                    selection: $activePaletteId
-                )
-                .padding(.horizontal, 20)
+            Picker("Palette", selection: $activePaletteId) {
+                ForEach(palettes) { Text($0.name).tag($0.id) }
             }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 20)
             .padding(.bottom, 14)
             swatchGrid
                 .padding(.bottom, 24)

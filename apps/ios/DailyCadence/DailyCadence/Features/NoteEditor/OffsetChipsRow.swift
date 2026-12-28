@@ -113,7 +113,7 @@ struct OffsetChipsRow: View {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 12, weight: .regular))
                     .foregroundStyle(Color.DS.workout)  // terracotta — warm warning, not alarm
-                Text("Notifications off — tap to enable in Settings")
+                Text("Notifications are off. Tap to turn them on in Settings.")
                     .font(.DS.sans(size: 12, weight: .regular))
                     .foregroundStyle(Color.DS.ink.opacity(0.75))
                 Spacer(minLength: 0)
@@ -149,9 +149,13 @@ struct OffsetChipsRow: View {
         now: Date = .now
     ) -> [Int] {
         // Sticky intent — once the user has explicitly toggled chips
-        // for this note, schedule changes leave their selection alone.
+        // for this note, schedule changes leave their selection alone,
+        // unless the note moved so close that none of them would fire.
         if userEdited {
-            return currentOffsets
+            let anyWillFire = currentOffsets.contains {
+                newOccurredAt.addingTimeInterval(TimeInterval(-$0 * 60)) > now
+            }
+            if currentOffsets.isEmpty || anyWillFire { return currentOffsets }
         }
         return ReminderOffsetCascade.suggested(for: newOccurredAt, now: now)
     }

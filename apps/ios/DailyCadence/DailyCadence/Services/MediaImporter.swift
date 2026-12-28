@@ -44,7 +44,7 @@ struct VideoFile: Transferable {
 /// `makeTrimmedVideoPayload(source:range:)` to finish the import.
 enum MediaImporter {
 
-    private static let log = Logger(subsystem: "com.jonsung.DailyCadence", category: "MediaImporter")
+    private nonisolated static let log = Logger(subsystem: "com.jonsung.DailyCadence", category: "MediaImporter")
 
     enum ImportError: Error, LocalizedError {
         case loadFailed
@@ -104,7 +104,7 @@ enum MediaImporter {
     /// Also applies EXIF orientation (`...WithTransform`), so the returned
     /// JPEG is already `.up`-oriented — downstream `normalizedUp()` will
     /// short-circuit instead of allocating another redraw buffer.
-    static func downscale(_ data: Data, maxDimension: CGFloat) -> Data? {
+    nonisolated static func downscale(_ data: Data, maxDimension: CGFloat) -> Data? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
             log.error("downscale: CGImageSourceCreateWithData failed for \(data.count) bytes")
             return nil
@@ -135,12 +135,12 @@ enum MediaImporter {
     /// Maximum longest-edge for stored media-note photos. Generous enough
     /// for the fullscreen `MediaViewerScreen` on iPhone Pro Max
     /// (1290×2796), still ~10× smaller than a 48 MP ProRAW.
-    static let mediaNoteMaxDimension: CGFloat = 2048
+    nonisolated static let mediaNoteMaxDimension: CGFloat = 2048
 
     /// Phase F.1.1b — small thumbnail dimension for image cards. Cards
     /// in the 2-col masonry render at ~180-200pt wide, so 600px is
     /// plenty for retina (3×) sharpness. Cuts grid-view egress 5-10×.
-    static let mediaNoteThumbnailDimension: CGFloat = 600
+    nonisolated static let mediaNoteThumbnailDimension: CGFloat = 600
 
     /// Phase F.1.2.exifdate — extract the capture moment from the asset's
     /// EXIF metadata. EXIF `DateTimeOriginal` is a wall-clock string in
@@ -151,7 +151,7 @@ enum MediaImporter {
     /// off when traveling. Apple Photos itself doesn't surface timezone
     /// either. Falls back to `nil` when the field is missing (camera
     /// captures without metadata, screenshots, etc.).
-    static func extractCaptureDate(from data: Data) -> Date? {
+    nonisolated static func extractCaptureDate(from data: Data) -> Date? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any],
@@ -163,7 +163,7 @@ enum MediaImporter {
     /// EXIF `DateTimeOriginal` parser. Format never changes — POSIX locale
     /// + current timezone gives a stable, locale-independent parse that
     /// resolves to the user's wall-clock interpretation.
-    private static let exifDateFormatter: DateFormatter = {
+    private nonisolated static let exifDateFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "yyyy:MM:dd HH:mm:ss"
         f.locale = Locale(identifier: "en_US_POSIX")
@@ -176,7 +176,7 @@ enum MediaImporter {
     /// All supported devices (iOS 26 minimum) encode HEIC natively via
     /// ImageIO. Falls back to nil on encode failure; callers should use
     /// the JPEG bytes from `downscale` as a fallback.
-    static func encodeHEIC(_ image: UIImage, quality: CGFloat) -> Data? {
+    nonisolated static func encodeHEIC(_ image: UIImage, quality: CGFloat) -> Data? {
         guard let cgImage = image.cgImage else { return nil }
         let data = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(
@@ -225,7 +225,7 @@ enum MediaImporter {
                 throw ImportError.loadFailed
             }
             log.debug("image import: \(String(format: "%.1f", Double(data.count) / 1_048_576.0))MB in \(String(format: "%.2f", Date().timeIntervalSince(t0)))s")
-            return .payload(try imagePayload(from: data))
+            return .payload(try await imagePayload(from: data))
         }
     }
 
@@ -246,12 +246,12 @@ enum MediaImporter {
     /// `imagePayload` extractor would return nil. The camera shutter
     /// just fired, so `Date()` IS the capture moment — pass it explicitly
     /// so the viewer's metadata overlay shows "today" instead of blank.
-    static func makePayload(fromCameraImage image: UIImage) throws -> ImportResult {
-        guard let jpeg = image.jpegData(compressionQuality: 0.92) else {
+    static func makePayload(fromCameraImage image: UIImage) async throws -> ImportResult {
+        guard let jpeg = await Task.detached(operation: { image.jpegData(compressionQuality: 0.92) }).value else {
             log.error("makePayload(fromCameraImage:): jpegData returned nil")
             throw ImportError.unsupported
         }
-        return .payload(try imagePayload(from: jpeg, capturedAtOverride: Date()))
+        return .payload(try await imagePayload(from: jpeg, capturedAtOverride: Date()))
     }
 
     /// Camera-capture video variant. The picker hands us a `URL` we
@@ -266,43 +266,66 @@ enum MediaImporter {
 
     // MARK: - Image
 
-    private static func imagePayload(from data: Data, capturedAtOverride: Date? = nil) throws -> MediaPayload {
-        // Phase F.1.1b — produce dual-size HEIC.
-        // Full: 2048px max longest edge, HEIC q=0.85 (~150-300 KB typical).
-        // Thumb: 600px max longest edge, HEIC q=0.7 (~30-60 KB).
-        // HEIC encode falls back to JPEG bytes if it ever fails; old
-        // devices aren't a concern at our iOS 26 minimum.
-        guard let fullJPEG = downscale(data, maxDimension: mediaNoteMaxDimension),
-              let fullImage = UIImage(data: fullJPEG) else {
-            log.error("imagePayload: full-size downscale failed for \(data.count) bytes")
-            throw ImportError.unsupported
-        }
-        let fullHEIC = encodeHEIC(fullImage, quality: 0.85) ?? fullJPEG
-
-        let thumbJPEG = downscale(data, maxDimension: mediaNoteThumbnailDimension)
-        let thumbHEIC: Data? = thumbJPEG.flatMap { jpeg in
-            guard let img = UIImage(data: jpeg) else { return nil }
-            return encodeHEIC(img, quality: 0.7) ?? jpeg
-        }
-
-        // Phase F.1.2.exifdate — extract from the SOURCE bytes, not the
-        // re-encoded HEIC. The downscale path strips EXIF (the thumbnail
-        // API doesn't preserve it), so reading from the original picker
-        // bytes is the only path that surfaces the original capture time.
-        // Camera-capture path bypasses EXIF extraction (jpegData strips
-        // it) and supplies `Date()` via the override.
-        let capturedAt = capturedAtOverride ?? extractCaptureDate(from: data)
-
-        let mp = (fullImage.size.width * fullImage.size.height) / 1_000_000
-        log.info("imagePayload: \(Int(fullImage.size.width))×\(Int(fullImage.size.height)) (\(String(format: "%.1f", mp))MP) full=\(fullHEIC.count) thumb=\(thumbHEIC?.count ?? 0) capturedAt=\(capturedAt.map { ISO8601DateFormatter().string(from: $0) } ?? "nil")")
-        let aspect = fullImage.size.height > 0 ? fullImage.size.width / fullImage.size.height : 1.0
+    private static func imagePayload(from data: Data, capturedAtOverride: Date? = nil) async throws -> MediaPayload {
+        // Decoding and re-encoding a large photo takes long enough to feel.
+        // Off the main thread, the editor keeps responding meanwhile.
+        let image = try await Task.detached(priority: .userInitiated) { try encode(data) }.value
         return MediaPayload(
             kind: .image,
-            data: fullHEIC,
+            data: image.full,
             posterData: nil,
-            thumbnailData: thumbHEIC,
-            aspectRatio: aspect,
-            capturedAt: capturedAt
+            thumbnailData: image.thumbnail,
+            aspectRatio: image.aspectRatio,
+            capturedAt: capturedAtOverride ?? image.capturedAt
+        )
+    }
+
+    private nonisolated struct EncodedImage: Sendable {
+        let full: Data
+        let thumbnail: Data?
+        let aspectRatio: CGFloat
+        let capturedAt: Date?
+    }
+
+    /// Two sizes of HEIC: one for the viewer (2048px longest edge, typically
+    /// 150-300 KB) and one for cards (600px, 30-60 KB).
+    private nonisolated static func encode(_ data: Data) throws -> EncodedImage {
+        guard let fullJPEG = downscale(data, maxDimension: mediaNoteMaxDimension),
+              let fullImage = UIImage(data: fullJPEG) else {
+            log.error("encode: full-size downscale failed for \(data.count) bytes")
+            throw ImportError.unsupported
+        }
+        // Falls back to JPEG bytes if HEIC encoding ever fails.
+        let fullHEIC = encodeHEIC(fullImage, quality: 0.85) ?? fullJPEG
+        let thumbHEIC: Data? = downscale(data, maxDimension: mediaNoteThumbnailDimension).flatMap { jpeg in
+            guard let image = UIImage(data: jpeg) else { return nil }
+            return encodeHEIC(image, quality: 0.7) ?? jpeg
+        }
+        log.info("encode: \(Int(fullImage.size.width))×\(Int(fullImage.size.height)) full=\(fullHEIC.count) thumb=\(thumbHEIC?.count ?? 0)")
+        return EncodedImage(
+            full: fullHEIC,
+            thumbnail: thumbHEIC,
+            aspectRatio: fullImage.size.height > 0 ? fullImage.size.width / fullImage.size.height : 1,
+            // From the source bytes: downscaling strips EXIF.
+            capturedAt: extractCaptureDate(from: data)
+        )
+    }
+
+    /// The payload for a photo the user cropped: re-encoded like any other
+    /// import, with a thumbnail to match, so cards don't have to download the
+    /// full-size file.
+    static func croppedPayload(_ jpeg: Data, aspectRatio: CGFloat, from original: MediaPayload) -> MediaPayload {
+        let full = UIImage(data: jpeg).flatMap { encodeHEIC($0, quality: 0.85) }
+        let thumbnail = downscale(jpeg, maxDimension: mediaNoteThumbnailDimension).map { small in
+            UIImage(data: small).flatMap { encodeHEIC($0, quality: 0.7) } ?? small
+        }
+        return MediaPayload(
+            kind: .image,
+            data: full ?? jpeg,
+            thumbnailData: thumbnail,
+            aspectRatio: aspectRatio,
+            caption: original.caption,
+            capturedAt: original.capturedAt
         )
     }
 

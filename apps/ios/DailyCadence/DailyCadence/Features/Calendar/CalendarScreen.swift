@@ -9,9 +9,9 @@ import SwiftUI
 ///   days too: the timeline's empty state + FAB is the "create here"
 ///   affordance).
 /// - Long-press a day → the shared day-mark emoji picker.
-/// - Chevrons / horizontal swipe page months; tapping the title opens
-///   the jump-to-date sheet; a "Today" pill appears when displaying
-///   any month other than the current one.
+/// - Arrows in the navigation bar or a horizontal swipe page months, the
+///   calendar button jumps to any month, and "Today" appears when another
+///   month is showing.
 ///
 /// Data: `MonthSummaryStore` (stale-while-revalidate per month + ±1
 /// month prefetch) — one narrow query per month, nothing heavier.
@@ -33,15 +33,19 @@ struct CalendarScreen: View {
     private let cal = Calendar.current
 
     var body: some View {
+        NavigationStack {
+            month
+                .navigationTitle(MonthGridModel.title(for: displayedMonth))
+                .toolbar { toolbar }
+        }
+    }
+
+    private var month: some View {
         ScrollView {
             VStack(spacing: 0) {
-                header
-                    .padding(.horizontal, 20)
-                    .padding(.top, 12)
-
                 weekdayRow
                     .padding(.horizontal, 16)
-                    .padding(.top, 16)
+                    .padding(.top, 8)
 
                 monthGrid
                     .padding(.horizontal, 16)
@@ -103,67 +107,29 @@ struct CalendarScreen: View {
         }
     }
 
-    // MARK: - Header
+    // MARK: - Toolbar
 
-    private var header: some View {
-        HStack(spacing: 10) {
-            Button {
-                navigate(to: MonthGridModel.addMonths(-1, to: displayedMonth, calendar: cal))
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Color.DS.ink.opacity(0.6))
-                    .frame(width: 34, height: 34)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Previous month")
-
-            Spacer(minLength: 0)
-
-            Button {
-                isJumpPickerPresented = true
-            } label: {
-                Text(MonthGridModel.title(for: displayedMonth))
-                    .font(.DS.serif(size: 28, weight: .semibold))
-                    .foregroundStyle(Color.DS.ink)
-                    .contentTransition(.numericText())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Jump to month")
-
-            Spacer(minLength: 0)
-
-            Button {
-                navigate(to: MonthGridModel.addMonths(1, to: displayedMonth, calendar: cal))
-            } label: {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Color.DS.ink.opacity(0.6))
-                    .frame(width: 34, height: 34)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Next month")
-        }
-        .overlay(alignment: .trailing) {
-            if !isDisplayingCurrentMonth {
-                Button {
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        if !isDisplayingCurrentMonth {
+            ToolbarItem(placement: .topBarLeading) {
+                Button("Today") {
                     navigate(to: MonthGridModel.monthStart(containing: .now, calendar: cal))
-                } label: {
-                    Text("Today")
-                        .font(.DS.sans(size: 12, weight: .semibold))
-                        .foregroundStyle(Color.DS.sageDeep)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Capsule().fill(Color.DS.sageDeep.opacity(0.12)))
                 }
-                .buttonStyle(.plain)
-                .offset(y: 34)
-                .transition(.opacity.combined(with: .scale(scale: 0.9)))
             }
         }
-        .animation(.easeOut(duration: 0.18), value: isDisplayingCurrentMonth)
+        ToolbarItem(placement: .topBarTrailing) {
+            Button("Jump to month", systemImage: "calendar") { isJumpPickerPresented = true }
+        }
+        ToolbarSpacer(.fixed, placement: .topBarTrailing)
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            Button("Previous month", systemImage: "chevron.left") {
+                navigate(to: MonthGridModel.addMonths(-1, to: displayedMonth, calendar: cal))
+            }
+            Button("Next month", systemImage: "chevron.right") {
+                navigate(to: MonthGridModel.addMonths(1, to: displayedMonth, calendar: cal))
+            }
+        }
     }
 
     private var isDisplayingCurrentMonth: Bool {
@@ -280,6 +246,8 @@ struct CalendarScreen: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(accessibilityLabel(for: day, types: types, emoji: emoji, isToday: isToday))
+        .accessibilityHint("Opens this day.")
+        .accessibilityAction(named: "Mark this day") { markPickerDay = normalized }
         .onLongPressGesture(minimumDuration: 0.35, maximumDistance: 50) {
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             markPickerDay = normalized
@@ -315,7 +283,6 @@ struct CalendarScreen: View {
             parts.append("Logged: \(names.joined(separator: ", "))")
         }
         if let emoji { parts.append("Marked \(emoji)") }
-        parts.append("Double-tap to open this day")
         return parts.joined(separator: ". ")
     }
 

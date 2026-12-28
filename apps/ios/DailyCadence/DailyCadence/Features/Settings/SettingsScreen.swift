@@ -37,7 +37,6 @@ struct SettingsScreen: View {
             .scrollContentBackground(.hidden)
             .background(Color.DS.bg1)
             .navigationTitle("Settings")
-            .tabBarBottomClearance()
             .task { await refreshNotificationStatus() }
             .onChange(of: scenePhase) { _, newPhase in
                 if newPhase == .active {
@@ -50,16 +49,21 @@ struct SettingsScreen: View {
     // MARK: - Notifications
 
     /// Single-row section that surfaces the OS authorization state and
-    /// deep-links to Settings.app for changes — same pattern Apple's
-    /// own apps use (Camera, Health, etc.). We don't try to re-prompt
-    /// here because iOS allows `requestAuthorization` to surface the
-    /// system sheet only on first call; subsequent calls return the
-    /// cached decision silently. The Settings.app deep-link is the
-    /// only reliable recovery path post-deny.
+    /// deep-links to Settings.app for changes, the same pattern Apple's
+    /// own apps use (Camera, Health, etc.). iOS shows its permission
+    /// prompt only once, so this asks when it never has, and Settings.app
+    /// is the way back after a "Don't Allow".
     private var notificationsSection: some View {
         Section {
             Button {
-                openSystemSettings()
+                if notificationStatus == .notDetermined {
+                    Task {
+                        _ = await LocalReminderScheduler.shared.requestPermissionIfNeeded()
+                        await refreshNotificationStatus()
+                    }
+                } else {
+                    openSystemSettings()
+                }
             } label: {
                 HStack {
                     Text("Reminder notifications")
@@ -77,7 +81,9 @@ struct SettingsScreen: View {
         } header: {
             Text("Notifications")
         } footer: {
-            Text("Tap to manage in Settings. We only fire reminders you set on a note's schedule.")
+            Text(notificationStatus == .notDetermined
+                 ? "Get an alert for the reminders you set on your notes."
+                 : "Tap to manage in Settings. You only get alerts for reminders you set on a note.")
         }
     }
 
@@ -88,7 +94,7 @@ struct SettingsScreen: View {
         case .denied:
             return "Off"
         case .notDetermined:
-            return "Not requested"
+            return "Turn on"
         @unknown default:
             return "—"
         }
@@ -335,6 +341,7 @@ struct SettingsScreen: View {
             // visible to TestFlight or App Store users.
             Button {
                 AppPreferencesStore.shared.hasCompletedOnboarding = false
+                AuthStore.shared.replayOnboarding()
             } label: {
                 HStack {
                     Text("Replay onboarding")
@@ -391,22 +398,26 @@ struct PrimaryColorRow: View {
 /// through `NoteType.color` so changes propagate live when the user picks
 /// a new color on the detail screen.
 struct NoteTypesRow: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     var body: some View {
         // Touch the store so this view re-renders on override changes.
         let _ = NoteTypeStyleStore.shared.overrides
         return HStack(spacing: 14) {
-            HStack(spacing: -6) {
-                ForEach(NoteType.allCases) { type in
-                    Circle()
-                        .fill(type.color)
-                        .frame(width: 18, height: 18)
-                        .overlay(Circle().stroke(Color.DS.bg2, lineWidth: 1.5))
+            // The largest text sizes need the room for the words.
+            if !dynamicTypeSize.isAccessibilitySize {
+                HStack(spacing: -6) {
+                    ForEach(NoteType.allCases.prefix(5)) { type in
+                        Circle()
+                            .fill(type.color)
+                            .frame(width: 18, height: 18)
+                            .overlay(Circle().stroke(Color.DS.bg2, lineWidth: 1.5))
+                    }
                 }
             }
-            Text("Note Types")
+            Text("Note types")
                 .font(.DS.body)
                 .foregroundStyle(Color.DS.ink)
-                .lineLimit(1)
             Spacer(minLength: 8)
             Text(summary)
                 .font(.DS.body)
@@ -419,7 +430,7 @@ struct NoteTypesRow: View {
         let count = NoteTypeStyleStore.shared.overrides.count
         // "Default" reads as a meaningful state when no overrides are
         // set; once the user customizes any type the trailing detail
-        // becomes a bare count so the row stays compact and "Note Types"
+        // becomes a bare count so the row stays compact and "Note types"
         // (the row's identity) never has to truncate.
         return count == 0 ? "Default" : "\(count)"
     }
@@ -438,7 +449,7 @@ struct AppIconRow: View {
         return HStack(spacing: 14) {
             ThemeIconPreview(choice: current, size: 28)
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-            Text("App Icon")
+            Text("App icon")
                 .font(.DS.body)
                 .foregroundStyle(Color.DS.ink)
             Spacer(minLength: 8)

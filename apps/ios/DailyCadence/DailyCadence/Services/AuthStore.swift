@@ -48,6 +48,10 @@ final class AuthStore {
     private(set) var isReady = false
     private(set) var lastError: String?
 
+    /// The account has been through onboarding, on this device or another.
+    private(set) var hasFinishedOnboarding = false
+    private static let onboardingKey = "onboarding_finished"
+
     /// True when at least one of `firstName` / `lastName` is non-empty.
     /// Used by `RootView`'s onboarding gate as a cross-device safety
     /// net: `hasCompletedOnboarding` is device-local
@@ -90,15 +94,14 @@ final class AuthStore {
             log.debug("auth event: \(String(describing: event)) user=\(session?.user.id.uuidString ?? "nil") expired=\(session?.isExpired ?? false)")
             switch event {
             case .initialSession:
-                if let session, !session.isExpired {
+                if let session {
+                    // Open the app even when the token has expired (they
+                    // last an hour). The SDK refreshes it before the next
+                    // request and emits `.signedOut` if the server refuses.
+                    // Waiting for that here would leave someone offline on a
+                    // spinner until the network came back.
                     apply(session)
                     isReady = true
-                } else if session != nil {
-                    // Expired stored session — don't apply. The SDK's
-                    // auto-refresh will fire `.tokenRefreshed` (success)
-                    // or `.signedOut` (refresh-token also dead). Stay in
-                    // the not-ready state until that resolves.
-                    log.info("Stored session expired — waiting for refresh")
                 } else {
                     // Nothing in Keychain — show onboarding.
                     currentUserId = nil
@@ -109,23 +112,8 @@ final class AuthStore {
                 if let session { apply(session) }
                 isReady = true
             case .signedOut, .userDeleted:
-                let hadUser = currentUserId != nil
-                currentUserId = nil
-                email = nil
+                clearUser()
                 isReady = true
-                // Wipe singleton caches so user A's notes/week-dots
-                // don't bleed into user B's session when the user signs
-                // back in without quitting the app. Reset BEFORE any
-                // view's .task(id:) re-evaluates — doing it here in the
-                // auth event handler avoids the race.
-                if hadUser {
-                    TimelineStore.shared.resetForUserChange()
-                    WeekStripStore.shared.resetForUserChange()
-                    DayMarkStore.shared.resetForUserChange()
-                    ExerciseStore.shared.resetForUserChange()
-                    MonthSummaryStore.shared.resetForUserChange()
-                    Task { @MainActor in ProfileImageCache.shared.invalidate() }
-                }
             default:
                 break
             }
@@ -203,6 +191,10 @@ final class AuthStore {
         do {
             try await AppSupabase.client.auth.signOut()
             lastError = nil
+        } catch where AppSupabase.client.auth.currentSession == nil {
+            // Signed out on this device; only telling the server failed.
+            log.info("signOut: server not reached (\(error.localizedDescription))")
+            lastError = nil
         } catch {
             lastError = error.localizedDescription
             log.error("signOut failed: \(error.localizedDescription)")
@@ -223,13 +215,21 @@ final class AuthStore {
     /// access. The function uses the Storage SDK's `.remove()` to clean
     /// blob + metadata together, then `auth.admin.deleteUser(uid)`.
     ///
-    /// On success Supabase fires `.userDeleted` through
-    /// `authStateChanges`; our handler clears `currentUserId` and the
-    /// RootView gate swaps to `OnboardingScreen`.
+    /// The SDK declares a `.userDeleted` event but never sends it, so on
+    /// success we sign out here; the resulting `.signedOut` clears the user
+    /// and the RootView gate swaps to `OnboardingScreen`.
     func deleteAccount() async throws {
+        let userId = currentUserId
         do {
             _ = try await AppSupabase.client.functions.invoke("delete-account")
             lastError = nil
+            if let userId {
+                TimelineStore.shared.eraseUnsent(userId: userId)
+                NoteDraftStore.shared.clear()
+                DraftStorage.shared.erase(userId: userId)
+                LibraryStore.shared.eraseOfflineCopy(userId: userId)
+            }
+            try? await AppSupabase.client.auth.signOut(scope: .local)
         } catch {
             lastError = error.localizedDescription
             log.error("deleteAccount failed: \(error.localizedDescription)")
@@ -286,6 +286,24 @@ final class AuthStore {
         }
     }
 
+    /// Remembers with the account that the user has seen onboarding, so it
+    /// doesn't come back on their next iPhone.
+    func finishOnboarding() async {
+        hasFinishedOnboarding = true
+        do {
+            _ = try await AppSupabase.client.auth.update(
+                user: UserAttributes(data: [Self.onboardingKey: .bool(true)])
+            )
+        } catch {
+            // This iPhone remembers it by itself.
+            log.warning("Couldn't record finished onboarding: \(error.localizedDescription)")
+        }
+    }
+
+    #if DEBUG
+    func replayOnboarding() { hasFinishedOnboarding = false }
+    #endif
+
     #if DEBUG
     /// Development-only sign-in for simulator work: anonymous Supabase
     /// session (the provider toggle from Phase F.0's dev mode) + a stub
@@ -307,6 +325,34 @@ final class AuthStore {
     }
     #endif
 
+    /// Forgets the signed-in user and everything of theirs held in memory or
+    /// scheduled on this device, so none of it shows up for the next person.
+    /// Runs in the auth event handler, before any view's `.task(id:)`
+    /// re-evaluates. Unsent notes and unfinished ones stay on disk for this
+    /// user's next sign-in.
+    private func clearUser() {
+        let previous = currentUserId
+        currentUserId = nil
+        email = nil
+        firstName = nil
+        lastName = nil
+        profileImagePath = nil
+        hasFinishedOnboarding = false
+        TimelineStore.shared.resetForUserChange()
+        WeekStripStore.shared.resetForUserChange()
+        DayMarkStore.shared.resetForUserChange()
+        ExerciseStore.shared.resetForUserChange()
+        MonthSummaryStore.shared.resetForUserChange()
+        LibraryStore.shared.resetForUserChange()
+        if let previous { LibraryStore.shared.eraseOfflineCopy(userId: previous) }
+        PinStore.shared.reset()
+        CardsViewOrderStore.shared.reset()
+        DraftStorage.shared.close()
+        NoteDraftStore.shared.clear()
+        ProfileImageCache.shared.invalidate()
+        Task { await LocalReminderScheduler.shared.cancelAll() }
+    }
+
     private func apply(_ session: Session) {
         // Defensive: if a token refresh somehow swapped users (or we
         // missed an intervening .signedOut), wipe the dependent
@@ -315,14 +361,7 @@ final class AuthStore {
         // this — sign-in from onboarding already started from a clean
         // slate (the .signedOut handler above ran when sign-out
         // happened).
-        if let prev = currentUserId, prev != session.user.id {
-            TimelineStore.shared.resetForUserChange()
-            WeekStripStore.shared.resetForUserChange()
-            DayMarkStore.shared.resetForUserChange()
-            ExerciseStore.shared.resetForUserChange()
-            MonthSummaryStore.shared.resetForUserChange()
-            Task { @MainActor in ProfileImageCache.shared.invalidate() }
-        }
+        if let prev = currentUserId, prev != session.user.id { clearUser() }
         currentUserId = session.user.id
         email = session.user.email
         // Read names out of the user metadata JSONB. Apple/Google
@@ -333,6 +372,7 @@ final class AuthStore {
         firstName = stringFromMeta(meta, keys: ["first_name", "given_name"])
         lastName = stringFromMeta(meta, keys: ["last_name", "family_name"])
         profileImagePath = stringFromMeta(meta, keys: ["profile_image_path"])
+        if meta[Self.onboardingKey] == .bool(true) { hasFinishedOnboarding = true }
         lastError = nil
         log.info("Active session for user \(session.user.id)")
     }

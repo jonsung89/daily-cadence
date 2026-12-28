@@ -45,7 +45,8 @@ struct OnboardingFlow: View {
                         pageCount: pageCount,
                         isSaving: profileSaving,
                         saveError: profileError,
-                        onContinue: { Task { await saveProfileThenAdvance() } }
+                        onContinue: { Task { await saveProfileThenAdvance() } },
+                        onSkip: advance
                     )
                 case 2:
                     OnboardingThemeIconPage(
@@ -102,6 +103,7 @@ struct OnboardingFlow: View {
 
     private func finish() {
         AppPreferencesStore.shared.hasCompletedOnboarding = true
+        Task { await AuthStore.shared.finishOnboarding() }
         // RootView observes the flag and swaps to the app shell. We
         // don't dismiss explicitly — the gate handles the transition.
     }

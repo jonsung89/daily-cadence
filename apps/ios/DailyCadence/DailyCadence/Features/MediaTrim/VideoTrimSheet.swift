@@ -78,12 +78,14 @@ struct VideoTrimSheet: View {
                 Spacer(minLength: 0)
             }
             .background(Color.DS.bg1)
-            .navigationTitle("Trim Video")
+            .navigationTitle("Trim video")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbarContent }
         }
         .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
+        // Cancel and Done both tidy up the temporary video file; a swipe
+        // would skip that, and is easy to trigger while dragging a handle.
+        .interactiveDismissDisabled()
         .task { await setupPlayer() }
         .task { await loadFilmstrip() }
         .onDisappear { teardownPlayer() }
@@ -253,7 +255,15 @@ struct VideoTrimSheet: View {
             }
         }
         .contentShape(Rectangle().inset(by: -10))
-        .accessibilityLabel(side == .left ? "Trim start handle" : "Trim end handle")
+        .accessibilityElement()
+        .accessibilityLabel(side == .left ? "Clip start" : "Clip end")
+        .accessibilityValue(Self.formattedTime(side == .left ? startSeconds : endSeconds))
+        .accessibilityHint("Swipe up or down to move by one second.")
+        .accessibilityAdjustableAction { direction in
+            pausePlayback()
+            let step: Double = direction == .increment ? 1 : -1
+            if side == .left { applyStart(startSeconds + step) } else { applyEnd(endSeconds + step) }
+        }
     }
 
     // MARK: - Drag gestures
@@ -321,25 +331,22 @@ struct VideoTrimSheet: View {
     }
 
     private func applyStart(_ proposed: Double) {
-        var newStart = max(0, min(proposed, endSeconds - minTrimSeconds))
-        // If the window would exceed the cap, pull the right handle in
-        // toward the left — matches Apple Photos: dragging the left
-        // handle leftward past the cap slides the whole window rather
-        // than refusing the drag.
-        if endSeconds - newStart > maxDurationSeconds {
-            newStart = max(0, endSeconds - maxDurationSeconds)
-        }
-        startSeconds = newStart
-        seekScrub(to: newStart)
+        apply(limits.movingStart(to: proposed, end: endSeconds))
+        seekScrub(to: startSeconds)
     }
 
     private func applyEnd(_ proposed: Double) {
-        var newEnd = min(source.duration, max(proposed, startSeconds + minTrimSeconds))
-        if newEnd - startSeconds > maxDurationSeconds {
-            newEnd = startSeconds + maxDurationSeconds
-        }
-        endSeconds = newEnd
-        seekScrub(to: newEnd)
+        apply(limits.movingEnd(to: proposed, start: startSeconds))
+        seekScrub(to: endSeconds)
+    }
+
+    private func apply(_ window: ClosedRange<Double>) {
+        startSeconds = window.lowerBound
+        endSeconds = window.upperBound
+    }
+
+    private var limits: VideoTrimLimits {
+        VideoTrimLimits(duration: source.duration, shortest: minTrimSeconds, longest: maxDurationSeconds)
     }
 
     /// Scrub-mode seek (during drag). **Fire-and-forget** — no `Task`,
@@ -554,5 +561,24 @@ private struct TrimPlayerLayerView: UIViewRepresentable {
     final class PlayerLayerView: UIView {
         override class var layerClass: AnyClass { AVPlayerLayer.self }
         var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    }
+}
+
+/// Where the ends of a clip can go. Past the longest allowed clip the other
+/// end comes along, so the window slides over the video instead of the handle
+/// refusing to move.
+struct VideoTrimLimits {
+    let duration: Double
+    let shortest: Double
+    let longest: Double
+
+    func movingStart(to proposed: Double, end: Double) -> ClosedRange<Double> {
+        let start = max(0, min(proposed, end - shortest))
+        return start...min(end, start + longest)
+    }
+
+    func movingEnd(to proposed: Double, start: Double) -> ClosedRange<Double> {
+        let end = min(duration, max(proposed, start + shortest))
+        return max(start, end - longest)...end
     }
 }

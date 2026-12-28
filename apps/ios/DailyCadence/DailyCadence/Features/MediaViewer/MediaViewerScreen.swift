@@ -63,6 +63,23 @@ struct MediaViewerScreen: View {
     }
 
     var body: some View {
+        ZStack {
+            zoomingMedia
+                .ignoresSafeArea()
+            // Inside the safe area, clear of the Dynamic Island and the
+            // home indicator.
+            chrome
+                .opacity(openProgress * (1.0 - dismissProgress))
+        }
+        .statusBarHidden(true)
+        // Covers the whole app, so nothing behind it should be reachable,
+        // and VoiceOver's escape gesture closes it.
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape) { performDismiss() }
+    }
+
+    private var zoomingMedia: some View {
         GeometryReader { geo in
             let viewerGlobal = geo.frame(in: .global)
             let viewerSize = geo.size
@@ -99,13 +116,16 @@ struct MediaViewerScreen: View {
                     // bindings via its own gesture; this just consumes them.
                     .scaleEffect(dismissScale)
                     .offset(dismissOffset)
-
-                chrome
-                    .opacity(openProgress * (1.0 - dismissProgress))
+                    .opacity(sourceFrame == nil ? openProgress : 1)
+                    .accessibilityLabel(mediaLabel)
             }
         }
-        .ignoresSafeArea()
-        .statusBarHidden(true)
+    }
+
+    private var mediaLabel: String {
+        let kind = media.kind == .image ? "Photo" : "Video"
+        guard let caption = media.caption, !caption.isEmpty else { return kind }
+        return "\(kind): \(caption)"
     }
 
     @ViewBuilder
@@ -148,16 +168,17 @@ struct MediaViewerScreen: View {
         VStack {
             HStack {
                 Spacer()
-                Button {
-                    performDismiss()
-                } label: {
+                Button(action: performDismiss) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 36, height: 36)
-                        .background(.ultraThinMaterial, in: Circle())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
                 }
-                .padding(.top, 12)
+                .buttonStyle(.plain)
+                // Darkened, so the cross shows on a bright photo too.
+                .glassEffect(.regular.tint(.black.opacity(0.4)).interactive(), in: .circle)
+                .padding(.top, 8)
                 .padding(.trailing, 16)
                 .accessibilityLabel("Close")
             }

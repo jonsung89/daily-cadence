@@ -76,6 +76,9 @@ struct MediaNoteEditorScreen: View {
     @State private var caption: String = ""
     @State private var isLoading = false
     @State private var importError: String?
+    @State private var isDiscardAlertPresented = false
+    /// Identifies the latest import, so a slow earlier one can't replace it.
+    @State private var latestImport = UUID()
 
     /// Phase F.1.1b' — video over the duration cap. When non-nil, drives
     /// the `.sheet(item:)` that hosts `VideoTrimSheet`. Cleared on
@@ -153,6 +156,31 @@ struct MediaNoteEditorScreen: View {
             }
         }
         .presentationDragIndicator(.visible)
+        .interactiveDismissDisabled(hasUnsavedWork)
+        .alert("Discard this note?", isPresented: $isDiscardAlertPresented) {
+            Button("Discard", role: .destructive) { dismiss() }
+            Button("Keep Editing", role: .cancel) {}
+        } message: {
+            Text(isCameraCapture
+                 ? "What you just captured isn't in your photo library, so it will be lost."
+                 : "Your caption and tags will be lost.")
+        }
+    }
+
+    /// A library photo can be picked again. Something just captured, or
+    /// typed, can't.
+    private var hasUnsavedWork: Bool {
+        (isCameraCapture && (payload != nil || isLoading))
+            || !caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !tags.isEmpty
+    }
+
+    private var isCameraCapture: Bool {
+        guard pickerItem == nil else { return false }
+        switch initialMedia?.source {
+        case .cameraImage, .cameraVideoURL: return true
+        case .pickerItem, nil:              return false
+        }
     }
 
     // MARK: - Preview area
@@ -269,6 +297,17 @@ struct MediaNoteEditorScreen: View {
                     .font(.DS.label)
             }
         }
+        .frame(minHeight: 44)
+        // The callout shows the error when there's no photo; this covers a
+        // replacement that failed while the old one is still here.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let importError {
+                Text(importError)
+                    .font(.DS.small)
+                    .foregroundStyle(.red)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
     }
 
     private func posterImage(for payload: MediaPayload) -> UIImage? {
@@ -341,36 +380,37 @@ struct MediaNoteEditorScreen: View {
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         ToolbarItem(placement: .cancellationAction) {
-            Button("Cancel") { dismiss() }
+            Button("Cancel") {
+                if hasUnsavedWork { isDiscardAlertPresented = true } else { dismiss() }
+            }
         }
         ToolbarItem(placement: .confirmationAction) {
             Button("Save", action: save)
                 .fontWeight(.semibold)
                 .tint(Color.DS.sageDeep)
-                .disabled(payload == nil)
+                .disabled(payload == nil || isLoading)
         }
     }
 
     // MARK: - Actions
 
     private func importMedia(_ source: InitialMedia) async {
-        await MainActor.run {
-            isLoading = true
-            importError = nil
-        }
-        defer {
-            Task { @MainActor in isLoading = false }
-        }
+        let importId = UUID()
+        latestImport = importId
+        isLoading = true
+        importError = nil
+        defer { if latestImport == importId { isLoading = false } }
         do {
             let result: MediaImporter.ImportResult
             switch source.source {
             case .pickerItem(let item):
                 result = try await MediaImporter.makePayload(from: item)
             case .cameraImage(let image):
-                result = try MediaImporter.makePayload(fromCameraImage: image)
+                result = try await MediaImporter.makePayload(fromCameraImage: image)
             case .cameraVideoURL(let url):
                 result = try await MediaImporter.makePayload(fromCameraVideoURL: url)
             }
+            guard latestImport == importId else { return }
             await MainActor.run {
                 switch result {
                 case .payload(let payload):
@@ -404,14 +444,10 @@ struct MediaNoteEditorScreen: View {
         // loading placeholder in the editor's preview area. Export is
         // typically <2s for a 60s clip on modern hardware.
         trimSource = nil
+        isLoading = true
+        importError = nil
         Task {
-            await MainActor.run {
-                isLoading = true
-                importError = nil
-            }
-            defer {
-                Task { @MainActor in isLoading = false }
-            }
+            defer { isLoading = false }
             do {
                 let payload = try await MediaImporter.makeTrimmedVideoPayload(
                     source: source,
@@ -442,13 +478,8 @@ struct MediaNoteEditorScreen: View {
         // for that.
         if payload.kind == .image, let cropState,
            let result = cropState.commitCrop() {
-            payload = MediaPayload(
-                kind: .image,
-                data: result.data,
-                posterData: nil,
-                aspectRatio: result.aspectRatio,
-                caption: payload.caption,
-                capturedAt: payload.capturedAt
+            payload = MediaImporter.croppedPayload(
+                result.data, aspectRatio: result.aspectRatio, from: payload
             )
         }
 
@@ -457,6 +488,7 @@ struct MediaNoteEditorScreen: View {
             kind: payload.kind,
             data: payload.data,
             posterData: payload.posterData,
+            thumbnailData: payload.thumbnailData,
             aspectRatio: payload.aspectRatio,
             caption: trimmedCaption.isEmpty ? nil : trimmedCaption,
             capturedAt: payload.capturedAt

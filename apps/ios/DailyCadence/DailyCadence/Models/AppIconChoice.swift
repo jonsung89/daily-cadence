@@ -100,10 +100,15 @@ enum AppIconChoice: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
-    /// Maps the choice back to the primary-theme id used by
-    /// `PrimaryPaletteRepository` / `ThemeStore`. Used for the
-    /// theme-change → icon-suggest prompt.
-    var themeId: String { rawValue }
+    /// The primary-theme id (`PrimarySwatch.id`) with this icon's color.
+    var themeId: String {
+        isPlant ? rawValue.dropFirst("plant".count).lowercased() : rawValue
+    }
+
+    /// This icon's design in the color of another theme.
+    func matching(themeId: String) -> AppIconChoice? {
+        Self.allCases.first { $0.isPlant == isPlant && $0.themeId == themeId }
+    }
 
     /// Reverse lookup for the current alternate-icon name (nil → .sage).
     /// Used at app-launch / picker-open to derive the current selection.

@@ -19,10 +19,17 @@ import Observation
 final class NotificationRouter {
     static let shared = NotificationRouter()
 
+    struct Tap: Equatable {
+        let noteId: UUID
+        /// When the reminder's event takes place. Carried in the notification
+        /// so the right day opens even when the note isn't loaded yet, which
+        /// is always the case when the tap launches the app.
+        let occurredAt: Date?
+    }
+
     /// Set by `NotificationDelegate.didReceive` on a tap; observed
-    /// + cleared by `RootView`. UUID matches the note's id (and the
-    /// stable scheduler-identifier `"reminder.{noteId}.{offsetMinutes}"`).
-    var pendingTappedNoteId: UUID?
+    /// + cleared by `RootView`.
+    var pendingTap: Tap?
 
     private init() {}
 }

@@ -19,22 +19,25 @@ struct TagPickerSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var input: String = ""
-    @FocusState private var inputFocused: Bool
+    @State private var isSearching = false
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                searchField
-                    .padding(.horizontal, 16)
-                    .padding(.top, 12)
-                    .padding(.bottom, 8)
-                List {
-                    ForEach(suggestions, id: \.self) { item in
-                        row(for: item)
-                    }
+            List {
+                ForEach(suggestions, id: \.self) { item in
+                    row(for: item)
                 }
-                .listStyle(.plain)
             }
+            .listStyle(.plain)
+            .searchable(
+                text: $input,
+                isPresented: $isSearching,
+                placement: .navigationBarDrawer(displayMode: .always),
+                prompt: "Search or type a new tag"
+            )
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .onSubmit(of: .search, commitTopSuggestion)
             .navigationTitle("Tags")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -42,28 +45,14 @@ struct TagPickerSheet: View {
                     Button("Done") { dismiss() }
                 }
             }
-            .onAppear { inputFocused = true }
+            .onAppear { isSearching = true }
+            .task {
+                // For suggestions from every note, not only recent days.
+                guard let userId = AuthStore.shared.currentUserId else { return }
+                await LibraryStore.shared.load(userId: userId)
+            }
         }
         .presentationDetents([.medium, .large])
-    }
-
-    private var searchField: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(Color.DS.ink.opacity(0.5))
-            TextField("Search or type a new tag", text: $input)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .focused($inputFocused)
-                .submitLabel(.done)
-                .onSubmit(commitTopSuggestion)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.DS.bg2)
-        )
     }
 
     @ViewBuilder
@@ -101,7 +90,10 @@ struct TagPickerSheet: View {
     /// hasn't navigated to this session, but covers the common case
     /// for v1.
     private var suggestions: [TagSuggestion.Item] {
-        let allLoaded = TimelineStore.shared.notesByDay.values.flatMap { $0 }
+        let library = LibraryStore.shared
+        let allLoaded = library.hasLoaded
+            ? library.entries.map(\.note)
+            : TimelineStore.shared.notesByDay.values.flatMap { $0 }
         let recent = computeRecent(from: allLoaded)
         let history = computeCounts(allLoaded)
         let typeHistory = computeCounts(allLoaded.filter { $0.type == noteType })

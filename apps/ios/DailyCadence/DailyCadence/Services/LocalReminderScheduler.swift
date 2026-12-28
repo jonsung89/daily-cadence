@@ -56,6 +56,10 @@ final class LocalReminderScheduler: ReminderScheduler {
     /// spec §4.5). Exposed for tests to tighten if needed.
     nonisolated static let debounceMillis: UInt64 = 200
 
+    /// Counts refreshes and cancels, so one that was overtaken while waiting
+    /// can stop instead of re-adding what the newer one removed.
+    private var generation = 0
+
     init(
         center: UNUserNotificationCenter = .current(),
         repository: NotesRepository? = nil
@@ -75,30 +79,42 @@ final class LocalReminderScheduler: ReminderScheduler {
             log.debug("refreshAll: not authorized, skipping")
             return
         }
+        generation += 1
+        let current = generation
 
-        let candidates: [ReminderCandidate]
+        var saved: [ReminderCandidate]?
         do {
-            candidates = try await repository.fetchUpcomingReminders(userId: userId)
+            saved = try await repository.fetchUpcomingReminders(userId: userId)
         } catch {
             log.error("refreshAll fetch failed: \(error.localizedDescription)")
-            return
         }
+        // Another refresh, a cancel or a sign-out happened during the fetch.
+        guard current == generation else { return }
 
+        // A note that hasn't been sent yet is newer here than on the server.
+        let store = TimelineStore.shared
+        let unsent = store.unsentReminders
         let requests = Self.computeRequests(
-            from: candidates,
+            from: (saved ?? []).filter { !store.unsentNoteIds.contains($0.noteId) } + unsent,
             cap: Self.pendingCap,
             now: .now
         )
 
-        // Remove only OUR pending requests (prefix-scoped) so future
-        // non-reminder notifications coexist cleanly.
-        let pending = await center.pendingNotificationRequests()
-        let staleIds = pending
-            .map(\.identifier)
-            .filter { $0.hasPrefix(Self.identifierPrefix) }
-        center.removePendingNotificationRequests(withIdentifiers: staleIds)
+        // Offline there's no full list to compare with, so nothing is
+        // removed; unsent reminders still get scheduled below.
+        if saved != nil {
+            let wanted = Set(requests.map(\.identifier))
+            let pending = await center.pendingNotificationRequests().map(\.identifier)
+            guard current == generation else { return }
+            // Only our own (by prefix), and only what's no longer wanted.
+            // `add` replaces the rest in place.
+            center.removePendingNotificationRequests(withIdentifiers: pending.filter {
+                $0.hasPrefix(Self.identifierPrefix) && !wanted.contains($0)
+            })
+        }
 
         for request in requests {
+            guard current == generation else { return }
             do {
                 try await center.add(request)
             } catch {
@@ -110,13 +126,28 @@ final class LocalReminderScheduler: ReminderScheduler {
     }
 
     func cancel(noteId: UUID) async {
-        let prefix = Self.identifier(for: noteId)
-        let pending = await center.pendingNotificationRequests()
-        let matching = pending
+        generation += 1  // a refresh already running may still have this note
+        await removePending(prefix: Self.identifier(for: noteId))
+    }
+
+    /// Clears every reminder, scheduled or already on the lock screen. For
+    /// sign-out: the titles belong to the person who just left.
+    func cancelAll() async {
+        generation += 1
+        debounceTask?.cancel()
+        await removePending(prefix: Self.identifierPrefix)
+        let delivered = await center.deliveredNotifications().map(\.request.identifier)
+        center.removeDeliveredNotifications(
+            withIdentifiers: delivered.filter { $0.hasPrefix(Self.identifierPrefix) }
+        )
+    }
+
+    private func removePending(prefix: String) async {
+        let matching = await center.pendingNotificationRequests()
             .map(\.identifier)
             .filter { $0.hasPrefix(prefix) }
         center.removePendingNotificationRequests(withIdentifiers: matching)
-        log.debug("cancel removed \(matching.count) requests for note \(noteId)")
+        log.debug("Removed \(matching.count) pending request(s)")
     }
 
     func requestPermissionIfNeeded() async -> Bool {
@@ -169,6 +200,7 @@ final class LocalReminderScheduler: ReminderScheduler {
             let title: String
             let fireDate: Date
             let noteId: UUID
+            let occurredAt: Date
             let offsetMinutes: Int
         }
 
@@ -185,6 +217,7 @@ final class LocalReminderScheduler: ReminderScheduler {
                     title: candidate.title.isEmpty ? "Reminder" : candidate.title,
                     fireDate: fireDate,
                     noteId: candidate.noteId,
+                    occurredAt: candidate.occurredAt,
                     offsetMinutes: offsetMinutes
                 )
             }
@@ -205,7 +238,10 @@ final class LocalReminderScheduler: ReminderScheduler {
             // distinct ones.
             content.subtitle = Self.leadTimeLabel(forOffsetMinutes: fire.offsetMinutes)
             content.sound = .default
-            content.userInfo = ["noteId": fire.noteId.uuidString.lowercased()]
+            content.userInfo = [
+                "noteId": fire.noteId.uuidString.lowercased(),
+                "occurredAt": fire.occurredAt.timeIntervalSince1970,
+            ]
             // Thread per note collapses multiple alerts for the same
             // reminder into a single expandable group in iOS's
             // notification center, while different notes stay separate.

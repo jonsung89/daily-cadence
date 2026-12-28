@@ -33,6 +33,16 @@ struct HealthMathTests {
         #expect(abs((byDay[day21] ?? 0) - 8.0) < 0.001)
     }
 
+    @Test func sleepStagesBeforeMidnightCountTowardTheSameNight() {
+        // A watch writes one night as many samples.
+        let samples = [
+            HealthMath.SleepSample(start: date(20, hour: 22), end: date(20, hour: 23, minute: 30), sourceId: "watch", isAsleep: true),
+            HealthMath.SleepSample(start: date(20, hour: 23, minute: 30), end: date(21, hour: 6), sourceId: "watch", isAsleep: true),
+        ]
+        let byDay = HealthMath.sleepHoursByDay(samples, calendar: cal)
+        #expect(byDay == [cal.startOfDay(for: date(21, hour: 12)): 8.0])
+    }
+
     @Test func multiSourceTakesMaxNotSum() {
         // WHOOP and Watch both recorded the same night. Watch says 7 h
         // (two segments), WHOOP says 7.5 h. Report 7.5 — never 14.5.

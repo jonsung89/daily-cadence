@@ -342,8 +342,11 @@ struct WeekStripView: View {
             .bouncy(duration: 0.4, extraBounce: 0.2),
             value: dayMarks[cal.startOfDay(for: day)]
         )
-        .accessibilityLabel(accessibilityLabel(day: day, isToday: isToday, isSelected: isSelected, hasNotes: hasNotes))
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityElement()
+        .accessibilityLabel(accessibilityLabel(day: day, isToday: isToday, hasNotes: hasNotes))
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { onTap(day) }
+        .accessibilityAction(named: "Mark this day") { pickerDay = cal.startOfDay(for: day) }
     }
 
     // MARK: - Helpers
@@ -360,11 +363,9 @@ struct WeekStripView: View {
         )
     }
 
-    private func accessibilityLabel(day: Date, isToday: Bool, isSelected: Bool, hasNotes: Bool) -> String {
-        let weekday = day.formatted(.dateTime.weekday(.wide))
-        var label = weekday
+    private func accessibilityLabel(day: Date, isToday: Bool, hasNotes: Bool) -> String {
+        var label = day.formatted(.dateTime.weekday(.wide).month(.wide).day())
         if isToday { label += ", today" }
-        if isSelected && !isToday { label += ", selected" }
         label += hasNotes ? ". Has notes." : ". No notes."
         if let emoji = dayMarks[cal.startOfDay(for: day)] {
             label += " Marked with \(emoji)."

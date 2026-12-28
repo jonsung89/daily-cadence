@@ -29,7 +29,6 @@ struct ExercisePickerSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                searchField
                 groupChips
                 Divider().background(Color.DS.border1)
                 listContent
@@ -37,6 +36,12 @@ struct ExercisePickerSheet: View {
             .background(Color.DS.bg1)
             .navigationTitle("Add exercise")
             .navigationBarTitleDisplayMode(.inline)
+            .searchable(
+                text: $query,
+                placement: .navigationBarDrawer(displayMode: .always),
+                prompt: "Search exercises"
+            )
+            .autocorrectionDisabled()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
@@ -52,7 +57,7 @@ struct ExercisePickerSheet: View {
         .presentationDragIndicator(.visible)
         .task {
             guard let userId = AuthStore.shared.currentUserId else { return }
-            if !store.hasLoaded {
+            if store.needsLoad {
                 await store.load(userId: userId)
             }
         }
@@ -60,78 +65,21 @@ struct ExercisePickerSheet: View {
 
     // MARK: - Search + filter
 
-    private var searchField: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 14, weight: .regular))
-                .foregroundStyle(Color.DS.ink.opacity(0.45))
-            TextField(
-                "",
-                text: $query,
-                prompt: Text("Search exercises")
-                    .foregroundColor(Color.DS.ink.opacity(0.4))
-            )
-            .font(.DS.sans(size: 15, weight: .regular))
-            .foregroundStyle(Color.DS.ink)
-            .autocorrectionDisabled()
-            if !query.isEmpty {
-                Button {
-                    query = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 14))
-                        .foregroundStyle(Color.DS.ink.opacity(0.35))
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.DS.bg2)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.DS.border1, lineWidth: 0.5)
-        )
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 10)
-    }
-
     private var groupChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                groupChip(title: "All", isActive: selectedGroup == nil) {
+                FilterChip(title: "All", isOn: selectedGroup == nil) {
                     selectedGroup = nil
                 }
                 ForEach(MuscleGroup.allCases) { group in
-                    groupChip(title: group.title, isActive: selectedGroup == group) {
+                    FilterChip(title: group.title, isOn: selectedGroup == group) {
                         selectedGroup = (selectedGroup == group) ? nil : group
                     }
                 }
             }
             .padding(.horizontal, 16)
         }
-        .padding(.bottom, 10)
-    }
-
-    private func groupChip(title: String, isActive: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.DS.sans(size: 13, weight: isActive ? .semibold : .regular))
-                .foregroundStyle(isActive ? Color.DS.bg1 : Color.DS.ink)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(
-                    Capsule().fill(isActive ? Color.DS.sageDeep : Color.DS.bg2)
-                )
-                .overlay(
-                    Capsule().stroke(isActive ? Color.clear : Color.DS.border1, lineWidth: 0.5)
-                )
-        }
-        .buttonStyle(.plain)
+        .padding(.vertical, 4)
     }
 
     // MARK: - List
@@ -213,7 +161,8 @@ struct ExercisePickerSheet: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(exercise.name)\(isSelected ? ", selected" : "")")
+        .accessibilityLabel(exercise.name)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func lastLoggedCaption(_ exercise: Exercise) -> String? {
@@ -334,7 +283,7 @@ struct ExercisePickerSheet: View {
 
     private func createExercise(name: String) async {
         guard let userId = AuthStore.shared.currentUserId else {
-            createError = "Not signed in yet — try again in a second."
+            createError = "Not signed in yet. Try again in a second."
             return
         }
         isCreating = true
@@ -391,7 +340,7 @@ struct ExercisePickerSheet: View {
                 .font(.DS.sans(size: 15, weight: .medium))
                 .foregroundStyle(Color.DS.ink.opacity(0.7))
             Text(query.isEmpty
-                 ? "Search for one to create it — your library builds itself as you log."
+                 ? "Search for one to create it. Your library builds itself as you log."
                  : "Keep typing to create a new exercise with this name.")
                 .font(.DS.sans(size: 13, weight: .regular))
                 .foregroundStyle(Color.DS.ink.opacity(0.5))
@@ -415,17 +364,13 @@ struct ExercisePickerSheet: View {
                 .font(.DS.sans(size: 16, weight: .semibold))
                 .foregroundStyle(Color.DS.bg1)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
-                .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color.DS.sageDeep)
-                )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.glassProminent)
+        .controlSize(.large)
+        .tint(Color.DS.sageDeep)
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 4)
-        .background(.ultraThinMaterial)
     }
 }
 

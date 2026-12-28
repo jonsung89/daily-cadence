@@ -172,16 +172,16 @@ struct NoteDraftStoreTests {
         #expect(store.hasMedia)
     }
 
-    @Test func removeBlockDeletesAndPreservesNeighbors() {
+    @Test func removeBlockKeepsTheOtherPhotosAndText() {
         let store = NoteDraftStore()
-        let p1 = TextBlock.paragraph(AttributedString("a"))
-        let m  = TextBlock.media(Self.samplePayload(), size: .large)
-        let p2 = TextBlock.paragraph(AttributedString("b"))
-        store.body = [p1, m, p2]
-        store.removeBlock(id: m.id)
-        #expect(store.body.count == 2)
-        #expect(store.body[0].id == p1.id)
-        #expect(store.body[1].id == p2.id)
+        let first = TextBlock.media(MediaPayload(kind: .image, data: Data([1]), aspectRatio: 1))
+        let second = TextBlock.media(MediaPayload(kind: .image, data: Data([2]), aspectRatio: 1))
+        let above = TextBlock.paragraph(AttributedString("Above"))
+        let below = TextBlock.paragraph(AttributedString("Below"))
+        store.body = [above, first, second, below]
+
+        store.removeBlock(id: first.id)
+        #expect(store.body == [above, second, below])
     }
 
     @Test func removeBlockRestoresEmptyParagraphIfBodyWouldBeEmpty() {
@@ -320,5 +320,146 @@ struct NoteDraftStoreTests {
         #expect(store.body.count == 1)
         #expect(store.body[0].isEmptyParagraph)
         #expect(store.isEmpty)
+    }
+
+    // MARK: - What gets saved
+
+    private func text(_ note: MockNote?) -> (title: String, body: [String])? {
+        guard case .text(let title, let blocks)? = note?.content else { return nil }
+        return (title, blocks.compactMap {
+            if case .paragraph(let text) = $0.kind { return String(text.characters) }
+            return nil
+        })
+    }
+
+    @Test func aNoteWithoutATitleTakesItsFirstLine() {
+        let store = NoteDraftStore()
+        #expect(!store.canSave && store.makeNote(defaultDate: .now) == nil)
+
+        store.message = AttributedString("Buy milk\nand eggs")
+        #expect(text(store.makeNote(defaultDate: .now))! == ("Buy milk", ["and eggs"]))
+
+        store.message = AttributedString("Just one line")
+        #expect(text(store.makeNote(defaultDate: .now))! == ("Just one line", []))
+
+        let long = String(repeating: "word ", count: 40).trimmingCharacters(in: .whitespaces)
+        store.message = AttributedString(long)
+        let saved = text(store.makeNote(defaultDate: .now))!
+        #expect(saved.title.count <= 61 && saved.title.hasSuffix("word…"))
+        #expect(saved.body == [long], "A long paragraph stays whole")
+    }
+
+    @Test func aPhotoAloneIsEnoughForANote() {
+        let store = NoteDraftStore()
+        store.insertMedia(MediaPayload(kind: .image, data: Data([1]), aspectRatio: 1))
+        #expect(store.makeNote(defaultDate: .now)?.timelineTitle == "Photo")
+    }
+
+    @Test func clearingTheTitleKeepsOtherEdits() {
+        let note = MockNote(occurredAt: .now, type: .general, content: .text(title: "Old", message: "Body"))
+        let store = NoteDraftStore()
+        store.populate(from: note)
+        store.title = ""
+        store.tags = ["new"]
+        let saved = store.makeNote(from: note, defaultDate: .now)
+        #expect(saved?.timelineTitle == "Body" && saved?.tags == ["new"])
+    }
+
+    @Test func editingKeepsWhatTheEditorDoesNotShow() {
+        var note = MockNote(
+            occurredAt: .now, type: .workout, content: .text(title: "Run"),
+            recurredFromId: UUID(), healthImportUUID: "hk"
+        )
+        note.pinnedAt = .now
+        note.unreadColumns = [.background]
+        let store = NoteDraftStore()
+        store.populate(from: note)
+        #expect(store.makeNote(from: note, defaultDate: .now) == note, "Unchanged in, unchanged out")
+
+        store.title = "Morning run"
+        let saved = store.makeNote(from: note, defaultDate: .now)!
+        #expect(saved.healthImportUUID == "hk" && saved.recurredFromId == note.recurredFromId)
+        #expect(saved.pinnedAt == note.pinnedAt && saved.unreadColumns == [.background])
+    }
+
+    @Test func retitlingAStatKeepsItsValue() {
+        let note = MockNote(occurredAt: .now, type: .sleep, content: .stat(title: "Sleep", value: "7h", sub: "ok"))
+        let store = NoteDraftStore()
+        store.populate(from: note)
+        store.title = "Slept"
+        #expect(store.makeNote(from: note, defaultDate: .now)?.content == .stat(title: "Slept", value: "7h", sub: "ok"))
+    }
+
+    @Test func openingANoteIsNotAChange() {
+        // Photos get padding paragraphs, and stats have no body. Neither is
+        // an edit worth a "Discard changes?".
+        let photo = MockNote(occurredAt: .now, type: .general, content: .text(title: "Trip", body: [
+            .media(MediaPayload(kind: .image, data: Data([1]), aspectRatio: 1)),
+        ]))
+        let store = NoteDraftStore()
+        store.populate(from: photo)
+        let opened = store.snapshot
+        store.message = AttributedString("  \n")
+        #expect(store.snapshot == opened)
+        store.message = AttributedString("Words")
+        #expect(store.snapshot != opened)
+    }
+
+    @Test func textUnderARemovedPhotoStaysEditable() {
+        let store = NoteDraftStore()
+        store.message = AttributedString("Above")
+        store.insertMedia(MediaPayload(kind: .image, data: Data([1]), aspectRatio: 1))
+        store.trailerMessage = AttributedString("Below")
+        let photo = store.body.first(where: \.isMedia)!
+        store.removeBlock(id: photo.id)
+        #expect(String(store.message.characters) == "Above\nBelow", "The one text field left must show all the text")
+    }
+
+    @Test func alertsTurnedOffOnAnUpcomingNoteStayOff() {
+        let store = NoteDraftStore()
+        store.populate(from: MockNote(
+            occurredAt: .now.addingTimeInterval(86_400), type: .appointment, content: .text(title: "Quiet")
+        ))
+        #expect(store.userEditedOffsets, "Otherwise just opening the note would suggest alerts again")
+    }
+
+    @Test func reschedulingADoneReminderReopensIt() {
+        var note = MockNote(
+            occurredAt: .now.addingTimeInterval(-3600), type: .appointment,
+            content: .text(title: "Dentist"), notificationOffsets: [60]
+        )
+        note.cancelledAt = .now
+        let store = NoteDraftStore()
+        store.populate(from: note)
+        store.title = "Dentist, Dr. Lee"
+        #expect(store.makeNote(from: note, defaultDate: .now)?.cancelledAt != nil, "Renaming doesn't reopen it")
+        store.occurredAt = .now.addingTimeInterval(86_400)
+        #expect(store.makeNote(from: note, defaultDate: .now)?.cancelledAt == nil)
+    }
+
+    @Test func aDraftWithOnlyATagIsNotEmpty() {
+        let store = NoteDraftStore()
+        store.tags = ["gym"]
+        #expect(!store.isEmpty, "Cancel must ask before throwing it away")
+        store.clear()
+        store.notificationOffsets = [60, 0]  // suggested, not chosen
+        #expect(store.isEmpty)
+    }
+}
+
+/// The weight and distance fields show rounded numbers.
+struct WorkoutNumberFieldTests {
+    @Test func formatsWithoutTrailingZeros() {
+        let us = Locale(identifier: "en_US")
+        #expect(WorkoutNumberField.format(225.0000001, fractionDigits: 1, locale: us) == "225")
+        #expect(WorkoutNumberField.format(102.5, fractionDigits: 1, locale: us) == "102.5")
+        #expect(WorkoutNumberField.format(1050, fractionDigits: 1, locale: us) == "1050")
+        #expect(WorkoutNumberField.format(3.11, fractionDigits: 2, locale: us) == "3.11")
+        #expect(WorkoutNumberField.format(nil, fractionDigits: 1) == "")
+    }
+
+    @Test func readsBackWhatItShowsInCommaLocales() {
+        let shown = WorkoutNumberField.format(102.5, fractionDigits: 1, locale: Locale(identifier: "de_DE"))
+        #expect(shown == "102,5" && WorkoutNumberField.parse(shown) == 102.5)
     }
 }

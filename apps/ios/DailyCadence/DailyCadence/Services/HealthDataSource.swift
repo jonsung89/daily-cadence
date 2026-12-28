@@ -85,8 +85,10 @@ enum HealthMath {
         let isAsleep: Bool
     }
 
-    /// Total asleep hours per wake-day. A session is attributed to the
-    /// day its sample ENDS on (11 PM–7 AM → the morning's day).
+    /// Total asleep hours per wake-day. A night belongs to the morning it
+    /// ends on. A watch writes a night as many short samples, so one that
+    /// ends before midnight still has to count toward the next day: anything
+    /// ending after 6 PM does.
     ///
     /// **Multi-source rule: max-per-source, not sum.** iPhone, Watch,
     /// WHOOP, and Oura can all write the same night; summing would
@@ -99,7 +101,7 @@ enum HealthMath {
     ) -> [Date: Double] {
         var bySourceByDay: [Date: [String: TimeInterval]] = [:]
         for sample in samples where sample.isAsleep {
-            let day = calendar.startOfDay(for: sample.end)
+            let day = calendar.startOfDay(for: sample.end.addingTimeInterval(6 * 3600))
             let duration = sample.end.timeIntervalSince(sample.start)
             guard duration > 0 else { continue }
             bySourceByDay[day, default: [:]][sample.sourceId, default: 0] += duration

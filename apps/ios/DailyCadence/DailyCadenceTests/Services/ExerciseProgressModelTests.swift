@@ -100,19 +100,25 @@ struct ExerciseProgressModelTests {
         #expect(ExerciseProgressModel.filter(samples, range: .all, now: anchor).count == 3)
     }
 
-    // MARK: - cardio detection
+    // MARK: - What can be charted
 
-    @Test func cardioHistoryDetection() {
-        let cardio = [sample(daysAgo: 1, durationS: 1800, distanceM: 5000)]
-        #expect(ExerciseProgressModel.isCardioHistory(cardio))
-
-        let mixed = [
+    @Test func metricsFollowWhatWasLogged() {
+        typealias Model = ExerciseProgressModel
+        #expect(Model.availableMetrics([sample(daysAgo: 1, durationS: 1800, distanceM: 5000)]) == [.distance, .duration])
+        #expect(Model.availableMetrics([sample(daysAgo: 1, durationS: 60)]) == [.duration], "A plank")
+        #expect(Model.availableMetrics([sample(daysAgo: 1, reps: 12)]) == [.mostReps], "Pull-ups")
+        #expect(Model.availableMetrics([
             sample(daysAgo: 1, durationS: 1800),
             sample(daysAgo: 2, reps: 5, weightKg: 100),
-        ]
-        #expect(!ExerciseProgressModel.isCardioHistory(mixed))
+        ]) == [.topSet, .estOneRepMax])
+        #expect(Model.availableMetrics([]).isEmpty)
+    }
 
-        #expect(!ExerciseProgressModel.isCardioHistory([]))
+    @Test func timedAndBodyweightExercisesHavePoints() {
+        let planks = [sample(daysAgo: 1, durationS: 60), sample(daysAgo: 1, durationS: 45, setIndex: 2)]
+        #expect(ExerciseProgressModel.dayPoints(planks, metric: .duration).map(\.value) == [105])
+        let pullUps = [sample(daysAgo: 1, reps: 8), sample(daysAgo: 1, reps: 11, setIndex: 2)]
+        #expect(ExerciseProgressModel.dayPoints(pullUps, metric: .mostReps).map(\.value) == [11])
     }
 
     // MARK: - stats

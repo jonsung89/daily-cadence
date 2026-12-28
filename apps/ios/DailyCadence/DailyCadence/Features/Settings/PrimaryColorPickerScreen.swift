@@ -13,6 +13,8 @@ import SwiftUI
 /// active selection in the row's trailing accessory.
 struct PrimaryColorPickerScreen: View {
     @State private var selectedId: String
+    @State private var currentIcon = AppIconChoice.sage
+    @State private var iconChangeFailed = false
     private let swatches: [PrimarySwatch]
 
     init(
@@ -29,12 +31,20 @@ struct PrimaryColorPickerScreen: View {
                 ForEach(swatches) { swatch in
                     pickerRow(swatch)
                         .listRowBackground(Color.DS.bg2)
+                    if swatch.id == selectedId, let suggestedIcon {
+                        iconSuggestion(suggestedIcon)
+                            .listRowBackground(Color.DS.bg2)
+                    }
                 }
             } footer: {
                 Text("Changes the app's accent color: buttons, the floating + button, selected tabs. Note-type colors (workout, meal, sleep, mood, activity) stay fixed so the timeline keeps its data legend.")
                     .font(.DS.small)
                     .foregroundStyle(Color.DS.fg2)
             }
+        }
+        .animation(.default, value: suggestedIcon)
+        .onAppear {
+            currentIcon = .from(alternateIconName: UIApplication.shared.alternateIconName)
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
@@ -43,10 +53,46 @@ struct PrimaryColorPickerScreen: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
+    /// The app icon in the chosen color, unless it already is or the user
+    /// turned this off in Settings → App Icon.
+    private var suggestedIcon: AppIconChoice? {
+        guard !AppPreferencesStore.shared.iconSyncPromptDismissed,
+              let match = currentIcon.matching(themeId: selectedId), match != currentIcon else { return nil }
+        return match
+    }
+
+    /// A row under the chosen color rather than an alert, which would come
+    /// up again for every color someone tries.
+    private func iconSuggestion(_ icon: AppIconChoice) -> some View {
+        HStack(spacing: 14) {
+            ThemeIconPreview(choice: icon, size: 36)
+                .clipShape(.rect(cornerRadius: 8, style: .continuous))
+                .accessibilityHidden(true)
+            Text(iconChangeFailed ? "Couldn't change the icon. Try again in a moment." : "Match your app icon?")
+                .font(.DS.small)
+                .foregroundStyle(Color.DS.ink)
+            Spacer(minLength: 8)
+            Button("Change") {
+                Task {
+                    do {
+                        try await UIApplication.shared.setAlternateIconName(icon.alternateIconName)
+                        iconChangeFailed = false
+                    } catch {
+                        iconChangeFailed = true
+                    }
+                    currentIcon = .from(alternateIconName: UIApplication.shared.alternateIconName)
+                }
+            }
+            .buttonStyle(.bordered)
+            .accessibilityLabel("Change app icon to \(icon.displayName)")
+        }
+    }
+
     private func pickerRow(_ swatch: PrimarySwatch) -> some View {
         Button {
             ThemeStore.shared.select(swatch)
             selectedId = swatch.id
+            iconChangeFailed = false
         } label: {
             HStack(spacing: 14) {
                 PrimaryTrioDots(swatch: swatch, dotSize: 22)

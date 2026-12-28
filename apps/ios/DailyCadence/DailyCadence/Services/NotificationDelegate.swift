@@ -45,11 +45,12 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        if let raw = response.notification.request.content.userInfo["noteId"] as? String,
-           let noteId = UUID(uuidString: raw) {
+        let userInfo = response.notification.request.content.userInfo
+        if let raw = userInfo["noteId"] as? String, let noteId = UUID(uuidString: raw) {
+            let occurredAt = (userInfo["occurredAt"] as? Double).map(Date.init(timeIntervalSince1970:))
             log.info("Notification tapped: noteId=\(raw, privacy: .public)")
             Task { @MainActor in
-                NotificationRouter.shared.pendingTappedNoteId = noteId
+                NotificationRouter.shared.pendingTap = .init(noteId: noteId, occurredAt: occurredAt)
             }
         }
         completionHandler()
