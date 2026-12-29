@@ -1,90 +1,97 @@
 import Foundation
 import OSLog
 
-/// Auto-creates journal cards from Apple Health workout sessions
-/// (Watch-recorded or auto-detected walks/runs, WHOOP/Oura sessions —
-/// anything that lands as an HKWorkout).
+/// Brings Apple Health workout sessions (Watch, WHOOP, Oura, anything that
+/// lands as an HKWorkout) into the journal.
 ///
 /// Rules:
-/// - One Activity note per HK session, stamped at the session's start,
-///   metrics in the body ("27 min · 1.5 mi · 120 kcal · via Apple
-///   Watch"), tagged `apple-health`, provenance chip on the card.
-/// - Dedupe by the HK session UUID stored in `structured_data`
-///   (`{"kind": "health_import", "hk_uuid": ...}`). Soft-deleted
-///   imports count as tombstones — removing a card means it never
-///   comes back.
-/// - Runs after every successful Health refresh (dashboard open /
-///   app foregrounding). No-ops when nothing is new.
+/// - A session the user also logged as a workout is added to that note:
+///   heart rate, calories, distance. `HealthMatcher` decides which.
+/// - Any other session gets one Activity note, stamped at its start and
+///   tagged `apple-health`.
+/// - Sessions are recognized by the HK uuid in `structured_data.hk_uuid`.
+///   Deleted notes count too: removing a card means it never comes back.
+/// - Runs after every Health refresh (app opening, a workout being saved,
+///   Progress). Does nothing when nothing is new.
 enum HealthAutoImporter {
     private static let log = Logger(subsystem: "com.jonsung.DailyCadence", category: "HealthAutoImporter")
 
-    /// Serialization guard — refreshes can stack up (foreground +
-    /// dashboard task); only one import pass runs at a time.
+    /// Refreshes can stack up; only one pass runs at a time.
     @MainActor private static var isRunning = false
 
-    // MARK: - Pure mapping (unit-tested)
-
-    /// The sessions in `workouts` that have never been imported.
-    static func newSessions(
-        from workouts: [HealthWorkout],
-        existingUUIDs: Set<String>
-    ) -> [HealthWorkout] {
-        workouts.filter { !existingUUIDs.contains($0.id.uuidString.lowercased()) }
-    }
-
-    /// Builds the journal note for one Health session.
-    static func note(for workout: HealthWorkout) -> MockNote {
-        var parts: [String] = ["\(workout.durationMinutes) min"]
-        if let meters = workout.distanceMeters, meters > 100 {
-            let usesMiles = Locale.current.measurementSystem == .us
-            let value = usesMiles ? meters / 1609.344 : meters / 1000
-            parts.append(String(format: "%.1f %@", value, usesMiles ? "mi" : "km"))
-        }
-        if let kcal = workout.energyKcal, kcal > 0 {
-            parts.append("\(Int(kcal.rounded())) kcal")
-        }
-        parts.append("via \(workout.sourceName)")
-
-        return MockNote(
-            occurredAt: workout.start,
+    /// The journal note for a session nobody wrote down.
+    static func note(for session: HealthSession) -> MockNote {
+        MockNote(
+            occurredAt: session.start,
             type: .activity,
-            content: .text(
-                title: workout.activityName,
-                message: AttributedString(parts.joined(separator: " · "))
-            ),
-            tags: ["apple-health"],
-            healthImportUUID: workout.id.uuidString.lowercased()
+            content: .text(title: session.activityName),
+            tags: [HealthMatcher.importTag],
+            healthImportUUID: session.id,
+            details: NoteDetails(health: session.summary)
         )
     }
 
-    // MARK: - Import pass
-
     @MainActor
-    static func importNew(userId: UUID, workouts: [HealthWorkout]) async {
-        guard !workouts.isEmpty, !isRunning else { return }
+    static func sync(userId: UUID, workouts: [HealthWorkout]) async {
+        let sessions = HealthMatcher.sessions(from: workouts)
+        guard let first = sessions.map(\.start).min(), let last = sessions.map(\.end).max(), !isRunning else { return }
         isRunning = true
         defer { isRunning = false }
 
+        let repository = NotesRepository.shared, timeline = TimelineStore.shared
         do {
-            let existing = try await NotesRepository.shared.fetchImportedHealthUUIDs(userId: userId)
-            let fresh = newSessions(from: workouts, existingUUIDs: existing)
-            guard !fresh.isEmpty else { return }
+            let known = try await repository.fetchImportedHealthUUIDs(userId: userId)
+            let fetchedAt = Date.now
+            // A workout can start a while before its session, or be written
+            // down after it.
+            let fetched = try await repository.fetchNotes(
+                userId: userId, from: first.addingTimeInterval(-86_400), to: last.addingTimeInterval(86_400)
+            )
+            guard AuthStore.shared.currentUserId == userId else { return }
+            let notes = timeline.withLocalChanges(fetched, fetchedAt: fetchedAt)
+            let plan = HealthMatcher.plan(sessions: sessions, notes: notes, knownIds: known)
 
             var inserted = 0
-            for workout in fresh {
+            for session in plan.imports {
                 do {
-                    try await NotesRepository.shared.insert(note(for: workout), userId: userId)
+                    try await repository.insert(note(for: session), userId: userId)
                     inserted += 1
                 } catch {
-                    log.error("Import failed for \(workout.activityName): \(error.localizedDescription)")
+                    log.error("Import failed for \(session.activityName): \(error.localizedDescription)")
                 }
             }
-            if inserted > 0 {
-                log.info("Auto-imported \(inserted) Health session(s)")
-                await TimelineStore.shared.reload(userId: userId)
+            for link in plan.links {
+                var note = link.note
+                if note.unreadColumns.contains(.background) {
+                    // Saved without its photo, the card would lose it until
+                    // the next fetch.
+                    guard let whole = try await repository.fetchNote(id: note.id) else { continue }
+                    note = whole
+                }
+                guard AuthStore.shared.currentUserId == userId else { return }
+                timeline.update(HealthMatcher.linked(note, to: link.session), replacing: note)
             }
+            for card in plan.redundant { timeline.removeImport(card) }
+
+            guard AuthStore.shared.currentUserId == userId else { return }
+            if inserted + plan.links.count + plan.redundant.count > 0 {
+                log.info("Health: \(inserted) new, \(plan.links.count) matched, \(plan.redundant.count) merged")
+            }
+            if inserted > 0 { await timeline.reload(userId: userId) }
         } catch {
-            log.error("Import pass failed: \(error.localizedDescription)")
+            log.error("Health sync failed: \(error.localizedDescription)")
+        }
+    }
+
+    /// After the user picks a session in the editor: its own card, if there
+    /// was one, isn't needed any more.
+    @MainActor
+    static func removeCards(replacedBy note: MockNote) {
+        guard let id = note.healthImportUUID, let date = note.occurredAt else { return }
+        let timeline = TimelineStore.shared
+        for card in timeline.notes(for: date) where card.id != note.id
+            && card.healthImportUUID == id && HealthMatcher.isUntouchedImport(card) {
+            timeline.removeImport(card)
         }
     }
 }

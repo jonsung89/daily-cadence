@@ -122,6 +122,11 @@ struct MockNote: Identifiable, Hashable, Codable {
 
     var details: NoteDetails?
 
+    /// An import that has no numbers to show, only where it came from.
+    var showsHealthChip: Bool {
+        healthImportUUID != nil && details?.health == nil && details?.healthHidden != true
+    }
+
     /// When the user pinned this note. `nil` = not pinned. Mirrors
     /// `notes.pinned_at`; `PinStore` is the live source the cards read.
     var pinnedAt: Date? = nil

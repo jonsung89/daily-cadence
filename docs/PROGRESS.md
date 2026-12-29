@@ -1,6 +1,8 @@
 # DailyCadence — Progress
 
-**Last updated:** 2026-12-28
+**Last updated:** 2026-12-29
+
+**Previous update:** 2026-12-28. Easier posting merged to `main` in PR #3.
 
 **Previous update:** 2026-12-27. Faster workout logging merged to `main` in PR #2.
 
@@ -2200,7 +2202,7 @@ Tested against a local stand-in for Supabase, never the live project. Current be
 
 **Onboarding** is remembered with the account (`onboarding_finished` in user metadata) and one name is enough.
 
-**Needs Jon:** `supabase/functions/delete-account` now also removes `profile-images`, which it used to leave behind. It takes effect once the function is redeployed.
+`supabase/functions/delete-account` now also removes `profile-images`, which it used to leave behind. Deployed as version 2.
 
 ### Faster workout logging (2026-12-27)
 Merged to `main` in PR #2. No database change.
@@ -2213,16 +2215,27 @@ Merged to `main` in PR #2. No database change.
 
 ### Easier posting (2026-12-28)
 
-Implemented on `claude/easier-posting` (not committed, not in TestFlight).
+Merged to `main` in PR #3. Not in TestFlight.
 
 - Today has a larger date, full-width Timeline cards with photos and times, and a bottom composer that resumes unfinished drafts. The add sheet offers writing, media, frequently used log types and Log again.
 - Mood, Meal, Sleep and Book have quick log layouts. The note editor has one bottom bar and editable checklists that can also be ticked on cards.
 - Calendar previews a selected day's notes. Card tints are softer, with dark-mode contrast adjustments, light haptics and Reduce Motion support for the new transitions.
 - Note details use the existing `structured_data` column. No migration. An older app can drop nested details when editing a workout or Health note.
 
+### Apple Health matching (2026-12-29)
+
+On `claude/health-matching`, not merged, not in TestFlight. No migration.
+
+- Recorded sessions (Apple Watch, WHOOP, Oura) join the workout already logged for that time instead of making a second card, and add heart rate, kcal and a small graph.
+- The workout page shows those numbers, can remove them, and can add a session by hand. The sleep page can fill in the recorded night.
+- **Decision:** rely on Apple Health, not the Oura and WHOOP APIs. Those would add only the WHOOP recovery score, Oura readiness and their HRV, need a server, and are limited to 10 users until approved.
+- **Freeze, seen once:** Today locked up in an endless layout pass while scrolling. It couldn't be made to happen again on this branch or on `main`, so the cause isn't proven. The stack pointed at the lazy stack measuring photo cards, so Today now uses plain stacks. If it returns, start there.
+
 ## 🚧 In flight
 
-**Easier posting.** Built and checked in the simulator (light, dark, large text), 437 unit tests and both workout UI tests pass. Not yet tried on a phone. Reduce Motion is in the code but not checked by eye.
+**Apple Health matching.** Checked in the simulator with test data (light, dark, large text, board). Not tried with a real Watch, WHOOP or Oura.
+
+**Easier posting.** Merged. Not yet tried on a phone. Reduce Motion is in the code but not checked by eye.
 
 **Beyond-MVP runtime verification (2026-07-22).** Migration applied by Jon + live E2E green same session (see header). **Health integration now also sim-verified with data:** a DEBUG-only seeder (`-devSeedHealthData`, `HealthDevSeeder`) writes a deterministic week of samples (steps/energy/sleep/heart/3 workouts via HKWorkoutBuilder) into the simulator's Health store, the capture test grants the real permission sheet ("Turn On All" → "Allow"), and the dashboard read the data back through the production pipeline — every figure cross-checked against the seeded math (620 kcal today = 410 daily + 210 workout; 610 weekly avg; 7h 32m avg sleep). Second real bug found by this pass: the seeder's read-auth set initially differed from `HealthKitDataSource.readTypes`, and `statusForAuthorizationRequest` kept answering shouldRequest for the never-requested `appleExerciseTime` — the Connect card would never clear. Read sets now share one static; the same trap documented for any future read-type addition (adding a type to `readTypes` re-triggers the Connect card until re-granted, by design). Remaining for Jon's phone: pure feel pass + real vendor data (WHOOP/Oura sync). First device build after the HealthKit entitlement needs automatic signing to refresh the provisioning profile (Xcode does it silently; fastlane already cloud-signs). (The menu "mis-taps" noted here earlier were a real bug, fixed in the audit round of 2026-12-25.)
 
@@ -2246,7 +2259,7 @@ Other follow-ups include image insertion within paragraphs, block reordering, in
 
 _Audited 2026-04-29. TestFlight internal shipped 🎉. Next blockers are App Store submission items (privacy policy, App Privacy questionnaire, support URL) + Phase F+ schema-ready features the user can request at any time._
 
-**Immediate next:** Try easier posting on a real phone (haptics, camera, Reduce Motion). Then resume the workout follow-up by matching completed Apple Watch workouts to existing notes.
+**Immediate next:** Try easier posting on a real phone (haptics, camera, Reduce Motion). Try Health matching with a real Watch. Then saved places.
 
 **Critical path → App Store / external TestFlight:**
 

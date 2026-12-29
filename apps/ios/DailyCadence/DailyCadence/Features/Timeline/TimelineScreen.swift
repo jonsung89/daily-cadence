@@ -140,7 +140,11 @@ struct TimelineScreen: View {
         NavigationStack {
             ScrollViewReader { scroller in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
+                    // Not lazy: a lazy stack guesses the height of cards it
+                    // hasn't drawn, and with photo cards reporting where they are
+                    // the two kept correcting each other and froze the app. A day
+                    // is a handful of notes.
+                    VStack(alignment: .leading, spacing: 12) {
                         header
                             .padding(.horizontal, 16)
 
@@ -812,7 +816,7 @@ struct TimelineScreen: View {
     }
 
     private var timelineView: some View {
-        LazyVStack(spacing: 8) {
+        VStack(spacing: 8) {
             ForEach(Array(notes.enumerated()), id: \.element.id) { index, note in
                 timelineCard(note, source: .timeline(note.id), mediaHandler: mediaTapHandler)
                     .modifier(DayCardArrival(
@@ -855,7 +859,7 @@ struct TimelineScreen: View {
             workoutDurationSeconds: note.workoutDurationSeconds,
             workoutActivity: note.workoutActivity,
             workoutEffort: note.workoutEffort,
-            isHealthImport: note.healthImportUUID != nil,
+            isHealthImport: note.showsHealthChip,
             details: note.details,
             mediaBlocks: note.textBodyBlocks.filter(\.isMedia)
         )

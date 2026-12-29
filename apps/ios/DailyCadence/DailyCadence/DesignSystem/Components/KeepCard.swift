@@ -404,7 +404,12 @@ struct KeepCard: View {
                 }
                 .padding(.top, 2)
             }
-            if note.healthImportUUID != nil {
+            if let health = note.details?.health {
+                CardOpenArea(action: cardOpenAction) {
+                    HealthSummaryView(health: health, showsLength: note.workoutDurationSeconds == nil, foreground: cardForeground)
+                }
+                .padding(.top, 2)
+            } else if note.showsHealthChip {
                 HealthImportChip(foreground: cardForeground)
                     .padding(.top, 2)
             }

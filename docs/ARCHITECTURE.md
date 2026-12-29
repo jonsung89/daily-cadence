@@ -45,7 +45,7 @@ daily-cadence/
 - Supabase Swift SDK (`supabase-community/supabase-swift`) called directly from iOS
 - Schema maintained as SQL migrations in `supabase/migrations/`
 - Structured data rides the `notes` table (`structured_data jsonb` — e.g. workout entries `{"kind": "workout", "entries": [...]}`), not sibling entity tables. Supporting tables exist only where a real catalog is needed (`exercises`), and SQL views (`workout_sets`, security-invoker) give chart queries flat, server-filtered access to jsonb contents
-- `Models/NoteDetails.swift` uses the existing `notes.structured_data` column as `{"kind":"details","details":{...}}` or as a `details` key alongside an existing payload such as `workout` or `health_import`. No migration is needed, and an older app can drop the nested details when it edits a workout or Health note.
+- `Models/NoteDetails.swift` uses the existing `notes.structured_data` column as `{"kind":"details","details":{...}}` or as a `details` key alongside an existing payload such as `workout` or `health_import`. No migration is needed, and an older app can drop the nested details when it edits a workout or Health note. `details.health` holds a matched session's numbers (`Models/HealthSummary.swift`), and `hk_uuid` names the session.
 
 **Deployment**
 - iOS → TestFlight

@@ -28,6 +28,14 @@ struct HealthDayMetrics: Hashable {
     var restingHeartRate: Double?
     var hrvMs: Double?
     var sleepHours: Double?
+    /// The night that ended this morning, without naps.
+    var night: HealthNight?
+}
+
+struct HealthNight: Hashable {
+    /// Time asleep, without the time awake in bed.
+    let minutes: Int
+    let wokeUp: Date
 }
 
 /// One logged workout session from Health (Watch, WHOOP, Oura, manual).
@@ -41,6 +49,11 @@ struct HealthWorkout: Hashable, Identifiable {
     let distanceMeters: Double?
     /// Human-readable source ("Apple Watch", "WHOOP").
     let sourceName: String
+    var isFromWatch = false
+    var averageHeartRate: Double? = nil
+    var maxHeartRate: Double? = nil
+    /// Averages of equal stretches of the workout, start to end.
+    var heartRates: [Int]? = nil
 
     var durationMinutes: Int {
         Int((end.timeIntervalSince(start) / 60).rounded())
@@ -64,6 +77,9 @@ protocol HealthDataSource {
     var isHealthDataAvailable: Bool { get }
     func connectionState() async -> HealthConnectionState
     func requestAuthorization() async throws
+    /// Heart rate was added later, so people who connected before haven't
+    /// been asked for it. The rest works without it.
+    func needsHeartRateRequest() async -> Bool
     /// Per-day metrics for the `days` local-calendar days ending on (and
     /// including) `endingOn`. Oldest first; every day present.
     func metrics(days: Int, endingOn: Date) async throws -> [HealthDayMetrics]
@@ -109,6 +125,31 @@ enum HealthMath {
         return bySourceByDay.mapValues { perSource in
             (perSource.values.max() ?? 0) / 3600.0
         }
+    }
+
+    /// The longest sleep of each wake-day, from the source that recorded the
+    /// most of it. Short gaps are time awake; a long one ends the night.
+    static func nights(_ samples: [SleepSample], calendar: Calendar = .current) -> [Date: HealthNight] {
+        var best: [Date: HealthNight] = [:]
+        for (_, samples) in Dictionary(grouping: samples.filter { $0.isAsleep && $0.end > $0.start }, by: \.sourceId) {
+            var blocks: [(asleep: TimeInterval, end: Date)] = []
+            for sample in samples.sorted(by: { $0.start < $1.start }) {
+                let length = sample.end.timeIntervalSince(sample.start)
+                if let last = blocks.last, sample.start.timeIntervalSince(last.end) < 90 * 60 {
+                    // Only the part not covered yet, in case samples overlap.
+                    let added = min(length, max(0, sample.end.timeIntervalSince(last.end)))
+                    blocks[blocks.count - 1] = (last.asleep + added, max(last.end, sample.end))
+                } else {
+                    blocks.append((length, sample.end))
+                }
+            }
+            for block in blocks {
+                let day = calendar.startOfDay(for: block.end.addingTimeInterval(6 * 3600))
+                let minutes = Int((block.asleep / 60).rounded())
+                if minutes > (best[day]?.minutes ?? 0) { best[day] = HealthNight(minutes: minutes, wokeUp: block.end) }
+            }
+        }
+        return best
     }
 
     /// 7-day-style average over the non-nil values of a metric.
@@ -178,6 +219,7 @@ enum HealthDevSeeder {
             HKQuantityType(.stepCount),
             HKQuantityType(.activeEnergyBurned),
             HKQuantityType(.restingHeartRate),
+            HKQuantityType(.heartRate),
             HKQuantityType(.heartRateVariabilitySDNN),
             HKQuantityType(.distanceWalkingRunning),
             HKCategoryType(.sleepAnalysis),
@@ -289,6 +331,15 @@ enum HealthDevSeeder {
                         end: end
                     ))
                 }
+                let beat = HKUnit.count().unitDivided(by: .minute())
+                for step in 0..<Int(spec.minutes * 2) {
+                    // Warms up, then goes up and down with each effort.
+                    let bpm = min(1, Double(step) / 16) * 52 + 84 + sin(Double(step) / 4) * 18
+                    let at = start.addingTimeInterval(Double(step) * 30)
+                    workoutSamples.append(HKQuantitySample(
+                        type: HKQuantityType(.heartRate), quantity: HKQuantity(unit: beat, doubleValue: bpm), start: at, end: at
+                    ))
+                }
                 try await builder.addSamples(workoutSamples)
                 try await builder.endCollection(at: end)
                 _ = try await builder.finishWorkout()
@@ -317,7 +368,9 @@ final class HealthKitDataSource: HealthDataSource {
     /// connection gate asks `statusForAuthorizationRequest` about this
     /// exact set, and any type missing from a prior request keeps it
     /// answering "shouldRequest" (the Connect card would never clear).
-    nonisolated static let readTypes: Set<HKObjectType> = [
+    nonisolated static let readTypes = coreTypes.union([HKQuantityType(.heartRate)])
+
+    nonisolated private static let coreTypes: Set<HKObjectType> = [
         HKQuantityType(.stepCount),
         HKQuantityType(.activeEnergyBurned),
         HKQuantityType(.appleExerciseTime),
@@ -332,11 +385,15 @@ final class HealthKitDataSource: HealthDataSource {
     func connectionState() async -> HealthConnectionState {
         guard isHealthDataAvailable else { return .unavailable }
         do {
-            let status = try await store.statusForAuthorizationRequest(toShare: [], read: readTypes)
+            let status = try await store.statusForAuthorizationRequest(toShare: [], read: Self.coreTypes)
             return status == .unnecessary ? .connected : .needsRequest
         } catch {
             return .needsRequest
         }
+    }
+
+    func needsHeartRateRequest() async -> Bool {
+        (try? await store.statusForAuthorizationRequest(toShare: [], read: readTypes)) == .shouldRequest
     }
 
     func requestAuthorization() async throws {
@@ -360,7 +417,7 @@ final class HealthKitDataSource: HealthDataSource {
         async let hrv = averageByDay(.heartRateVariabilitySDNN, unit: .secondUnit(with: .milli), start: startDay, end: exclusiveEnd)
         // Sleep sessions cross midnight — widen the sample window a day
         // back so a night starting yesterday 11 PM lands in the range.
-        async let sleep = sleepHoursByDay(
+        async let sleep = sleepByDay(
             start: cal.date(byAdding: .day, value: -1, to: startDay) ?? startDay,
             end: exclusiveEnd
         )
@@ -378,7 +435,8 @@ final class HealthKitDataSource: HealthDataSource {
                 exerciseMinutes: exerciseByDay[cursor].map { Int($0.rounded()) },
                 restingHeartRate: rhrByDay[cursor],
                 hrvMs: hrvByDay[cursor],
-                sleepHours: sleepByDay[cursor]
+                sleepHours: sleepByDay.hours[cursor],
+                night: sleepByDay.nights[cursor]
             ))
             guard let next = cal.date(byAdding: .day, value: 1, to: cursor) else { break }
             cursor = next
@@ -439,7 +497,7 @@ final class HealthKitDataSource: HealthDataSource {
         return byDay
     }
 
-    private func sleepHoursByDay(start: Date, end: Date) async throws -> [Date: Double] {
+    private func sleepByDay(start: Date, end: Date) async throws -> (hours: [Date: Double], nights: [Date: HealthNight]) {
         let descriptor = HKSampleQueryDescriptor(
             predicates: [.categorySample(
                 type: HKCategoryType(.sleepAnalysis),
@@ -457,7 +515,7 @@ final class HealthKitDataSource: HealthDataSource {
                 isAsleep: asleepValues.contains(sample.value)
             )
         }
-        return HealthMath.sleepHoursByDay(mapped)
+        return (HealthMath.sleepHoursByDay(mapped), HealthMath.nights(mapped))
     }
 
     // MARK: Workouts
@@ -470,7 +528,8 @@ final class HealthKitDataSource: HealthDataSource {
             sortDescriptors: [SortDescriptor(\.startDate, order: .reverse)]
         )
         let workouts = try await descriptor.result(for: store)
-        return workouts.map { workout in
+        var result: [HealthWorkout] = []
+        for workout in workouts {
             let presentation = HealthMath.activityPresentation(rawValue: workout.workoutActivityType.rawValue)
             let energy = workout.statistics(for: HKQuantityType(.activeEnergyBurned))?
                 .sumQuantity()?
@@ -481,7 +540,9 @@ final class HealthKitDataSource: HealthDataSource {
                 ?? workout.statistics(for: HKQuantityType(.distanceCycling))?
                     .sumQuantity()?
                     .doubleValue(for: .meter())
-            return HealthWorkout(
+            let isWatch = workout.sourceRevision.productType?.hasPrefix("Watch") == true
+            let heart = await heartRate(during: workout)
+            result.append(HealthWorkout(
                 id: workout.uuid,
                 activityName: presentation.name,
                 systemImage: presentation.systemImage,
@@ -489,8 +550,43 @@ final class HealthKitDataSource: HealthDataSource {
                 end: workout.endDate,
                 energyKcal: energy,
                 distanceMeters: distance,
-                sourceName: workout.sourceRevision.source.name
-            )
+                // A watch's own source is named after its owner.
+                sourceName: isWatch ? "Apple Watch" : workout.sourceRevision.source.name,
+                isFromWatch: isWatch,
+                averageHeartRate: heart?.average,
+                maxHeartRate: heart?.max,
+                heartRates: heart?.steps
+            ))
         }
+        return result
+    }
+
+    /// Read by time instead of from the workout: some apps save their heart
+    /// rate without attaching it. `nil` when there's none, or no permission.
+    private func heartRate(during workout: HKWorkout) async -> (average: Double, max: Double, steps: [Int]?)? {
+        let (start, end) = (workout.startDate, workout.endDate)
+        guard end > start else { return nil }
+        let bpm = HKUnit.count().unitDivided(by: .minute())
+        let predicate = HKSamplePredicate.quantitySample(
+            type: HKQuantityType(.heartRate),
+            predicate: HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate)
+        )
+        guard let stats = try? await HKStatisticsQueryDescriptor(
+            predicate: predicate, options: [.discreteAverage, .discreteMax]
+        ).result(for: store),
+              let average = stats.averageQuantity()?.doubleValue(for: bpm),
+              let max = stats.maximumQuantity()?.doubleValue(for: bpm) else { return nil }
+
+        let seconds = Swift.max(60, Int((end.timeIntervalSince(start) / 32).rounded(.up)))
+        var steps: [Int] = []
+        if let collection = try? await HKStatisticsCollectionQueryDescriptor(
+            predicate: predicate, options: .discreteAverage,
+            anchorDate: start, intervalComponents: DateComponents(second: seconds)
+        ).result(for: store) {
+            collection.enumerateStatistics(from: start, to: end) { stats, _ in
+                if let value = stats.averageQuantity()?.doubleValue(for: bpm) { steps.append(Int(value.rounded())) }
+            }
+        }
+        return (average, max, steps.count >= 4 ? steps : nil)
     }
 }

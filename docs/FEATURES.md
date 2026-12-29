@@ -356,7 +356,7 @@ One bottom bar offers photo or video, checklist, tags, text style and background
 
 - **Mood:** choose one of five faces and add suggested or custom feelings.
 - **Meal:** choose breakfast, lunch, dinner or snack, and optionally add a photo.
-- **Sleep:** enter sleep and wake times to calculate a duration, and optionally choose sleep quality.
+- **Sleep:** enter sleep and wake times to calculate a duration, and optionally choose sleep quality. With Apple Health connected, "Use 7h 50m from Apple Health" fills in the recorded night.
 - **Book:** enter a title, author and pages read, and choose Reading or Finished.
 
 ### Checklists
@@ -619,6 +619,7 @@ A workout is **still a note** (same architecture call as Reminders): `.text` con
 - **Server shape:** the `workout_sets` SQL view (security-invoker) flattens entries/sets to one row per set for chart queries; snake_case JSON keys (`exercise_id`, `weight_kg`, `duration_s`, `distance_m`) are a pinned contract (unit-tested).
 
 - **Start and end** are one chip under the title ("7:02 – 7:54 AM · 52 min"). Tapping it opens start, end and quick lengths (30 min to 2 hr). The end is optional. Moving the start keeps the length; an end earlier than the start is the next day. A new workout starts when it's opened, not when it's saved. Stored as `occurred_at` plus `duration_s`; cards append the length to the aggregate line.
+- **Recorded numbers** (heart rate, max, kcal, graph) sit under the title when a session is matched. Remove takes them off and they stay off. Otherwise "Recorded that day" lists that day's sessions to add by hand.
 - **Card aggregate line** shows counts + duration ("7 exercises · 22 sets · 1h 15m") — total volume is deliberately NOT on cards (stats-surface metric; per-exercise rows carry the numbers). Exercise rows never truncate: name+numbers share a line when the cell is wide enough, otherwise stack with full wrapping (`ViewThatFits`).
 - **Dynamic contrast**: cards with dark user-picked swatch backgrounds flip all text (title/body/summary) to warm near-white via WCAG relative-luminance comparison (`CardForeground`); pale tints keep ink. Board cards use Google Keep's type scale (16pt titles / 14pt body).
 
@@ -684,7 +685,7 @@ Trash button in Library's toolbar. Deleted notes, most recent first, each with *
 The Progress tab (wireframe Screen 7, v1 scope — fixed widget order; Screen 8's reorder/hide customization is a tracked follow-up).
 
 - **Scope toggle:** Today ↔ This Week (system segmented `Picker`).
-- **Apple Health integration** (read-only): steps, active energy, exercise minutes, resting heart rate, HRV, sleep, workout sessions. **WHOOP, Oura, and Apple Watch data arrives via their Apple Health sync — no vendor OAuth.** Direct vendor APIs (WHOOP recovery %, Oura readiness) are Phase 2.
+- **Apple Health integration** (read-only): steps, active energy, exercise minutes, resting heart rate, HRV, sleep, workout sessions and the heart rate during them. **WHOOP, Oura, and Apple Watch data arrives via their Apple Health sync — no vendor OAuth.** Direct vendor APIs (WHOOP recovery %, Oura readiness) are Phase 2.
   - Until authorized, a **Connect Apple Health** card explains the value + passthrough and triggers the system permission sheet. Devices without Health (iPad) get an info card.
   - Sleep rule: samples attribute to the day the session **ends** (wake-day), and anything ending after 6 PM counts toward the next morning; when multiple sources recorded the same night, the day reports the **largest single source's total** — never a sum (no double-counting Watch + WHOOP + Oura).
   - HealthKit's statistics queries dedupe overlapping step/energy sources natively.
@@ -693,7 +694,14 @@ The Progress tab (wireframe Screen 7, v1 scope — fixed widget order; Screen 8'
 - Health widgets refresh on tab appearance and app foregrounding; journal widgets refetch on appearance. Health and journal loads run concurrently so neither can starve the other.
 
 - **Fetch cadence + manual refresh**: Health is fetched on tab appearance and app foregrounding (no periodic polling — HealthKit reads are on-device). The Health block's footer shows "Apple Health · updated 10:24 AM" with a refresh button, and the whole dashboard supports pull-to-refresh (also refetches journal widgets).
-- **Auto-import Health sessions → journal cards.** After each successful Health refresh, new HKWorkout sessions (Watch recordings/auto-detections, WHOOP/Oura sessions) auto-create **Activity notes** at the session's start time: title = activity name, body = "27 min · 1.5 mi · 120 kcal · via Apple Watch", tag `apple-health`, and an ♥ Apple Health provenance chip on the card. Dedupe: the HK session UUID rides `structured_data` (`{"kind": "health_import", "hk_uuid": ...}`); deleting an imported card leaves a tombstone so that session never re-imports. Imports are Activity notes by design — Health doesn't know sets, so they never pollute workout progression data.
+- **Recorded workouts join the notes** (`Services/HealthMatcher.swift`, `Services/HealthAutoImporter.swift`). Runs when the app opens, after each Health refresh and after a workout is saved.
+  - **One session, several devices:** recordings that overlap by at least half of the longer one count as one session, so a Watch and a WHOOP don't make two.
+  - **A hand-logged workout is matched** when its time overlaps the session by at least half of the shorter one. A workout with no end time matches a session that started up to 15 minutes after it or ended up to 60 minutes before it, and takes the session's times. Walks never match a workout with no end time.
+  - The match adds heart rate (average, max, small graph), kcal, distance and the source. It never changes the note's exercises, title or own start and end.
+  - **No matching workout:** the session becomes an Activity note at its start time, tagged `apple-health`, with the ♥ chip. If a workout is logged later for the same time, an untouched card moves to Recently Deleted. A card the user edited stays.
+  - Deleting an imported card keeps that session from coming back. Heart rate that reaches Health late is added on a later pass.
+  - The numbers are saved with the note (`structured_data.details.health`), so they sync to the user's account.
+- **Heart rate permission** is asked separately. People who connected Health before it existed see an Allow card on Progress and "Show heart rate" on the workout page.
 
 ---
 

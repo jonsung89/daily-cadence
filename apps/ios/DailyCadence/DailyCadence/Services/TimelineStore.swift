@@ -555,6 +555,15 @@ final class TimelineStore {
         notice = .deleted(removed)
     }
 
+    /// Moves a card the Health import made to Recently Deleted, without the
+    /// undo toast: its workout is on another note now. It may be on a day
+    /// that isn't loaded.
+    func removeImport(_ card: MockNote) {
+        hide(card.id)
+        PinStore.shared.forget(card.id)
+        record(card.id) { $0.status.merge(.deleted(true)) }
+    }
+
     /// Brings a deleted note back, from the undo toast or Recently Deleted.
     func restore(_ note: MockNote) {
         notice = nil

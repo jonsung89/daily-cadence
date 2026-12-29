@@ -188,6 +188,7 @@ struct RootView: View {
                 if newPhase == .active {
                     TimelineStore.shared.refreshCurrentDay()
                     TimelineStore.shared.retry()
+                    HealthStore.shared.syncInBackground()
                     // Reminders v1 — re-sync OS pending notifications on
                     // every foreground transition (covers across-suspension
                     // gaps where the schedule could have drifted from the

@@ -263,7 +263,14 @@ final class NoteDraftStore {
             || !bodyIsEmpty
             || !savedWorkoutEntries.isEmpty
             || workoutActivity != nil
-            || savedDetails != nil
+            || hasDetailsToSave
+    }
+
+    /// Taking recorded numbers off isn't something to save on its own.
+    private var hasDetailsToSave: Bool {
+        var saved = savedDetails
+        saved?.healthHidden = nil
+        return saved?.cleaned != nil
     }
 
     private var savedDetails: NoteDetails? { details.saved(for: selectedType) }
@@ -319,6 +326,8 @@ final class NoteDraftStore {
         note.type = selectedType
         note.content = content(title: title, body: blocks, original: original?.content)
         note.details = savedDetails
+        // The session the user picked, or the one it already had.
+        if let id = note.details?.health?.sessionId { note.healthImportUUID = id }
         note.background = background
         note.titleStyle = titleStyle
         note.notificationOffsets = notificationOffsets

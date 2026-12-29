@@ -4,12 +4,37 @@ struct SleepNoteSection: View {
     @Binding var details: NoteDetails
     @Binding var wake: Date
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     private var bed: Date {
         wake.addingTimeInterval(-TimeInterval(details.sleepMinutes ?? 480) * 60)
     }
 
+    /// The night Apple Health has for this morning, unless it's already in.
+    private var recordedNight: HealthNight? {
+        let night = HealthStore.shared.week.first { Calendar.current.isDate($0.day, inSameDayAs: wake) }?.night
+        return night?.minutes == details.sleepMinutes ? nil : night
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let night = recordedNight {
+                Button {
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
+                        wake = night.wokeUp
+                        details.sleepMinutes = night.minutes
+                    }
+                } label: {
+                    Label("Use \(NoteDetails.length(night.minutes)) from Apple Health", systemImage: "heart.fill")
+                        .font(.DS.sans(size: 14, weight: .semibold))
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .frame(minHeight: 44)
+                .accessibilityHint("Fills in when you slept")
+                .transition(.opacity)
+            }
+
             DatePicker(
                 "Went to bed",
                 selection: Binding(get: { bed }, set: { updateBed($0) }),
@@ -54,6 +79,11 @@ struct SleepNoteSection: View {
         .font(.DS.body)
         .foregroundStyle(Color.DS.ink)
         .tint(Color.DS.sageDeep)
+        .task {
+            guard HealthStore.shared.connection == nil else { return }
+            await HealthStore.shared.refreshConnection()
+            await HealthStore.shared.refresh()
+        }
     }
 
     private func updateBed(_ selected: Date) {
