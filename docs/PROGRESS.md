@@ -1,6 +1,8 @@
 # DailyCadence — Progress
 
-**Last updated:** 2026-12-27 (Faster workout logging on `claude/faster-workout-logging`, not committed. See the end of Shipped.)
+**Last updated:** 2026-12-28
+
+**Previous update:** 2026-12-27. Faster workout logging merged to `main` in PR #2.
 
 **Previous update:** 2026-12-25 (Audit, sync safety, native iOS 26 controls, Library and Recently Deleted. See "Audit round" at the end of Shipped. Committed on `claude/midway-audit-ux-enhancement-bf6746`, not merged, not in TestFlight.)
 
@@ -2201,7 +2203,7 @@ Tested against a local stand-in for Supabase, never the live project. Current be
 **Needs Jon:** `supabase/functions/delete-account` now also removes `profile-images`, which it used to leave behind. It takes effect once the function is redeployed.
 
 ### Faster workout logging (2026-12-27)
-Branch `claude/faster-workout-logging`, on top of the audit round. No database change.
+Merged to `main` in PR #2. No database change.
 - **Do one again**, last time's numbers set by set, one-tap fill, − / + / Next above the number pad, set menu with Duplicate.
 - **Common exercises** in the picker, and adding or creating exercises offline. `ExerciseStore` now keeps a copy on disk and an unsent list; the client picks the id, so a retry can't add an exercise twice.
 - A new workout opens without the keyboard, which used to cover the exercises, and the text style bar hides over the number pad.
@@ -2209,7 +2211,18 @@ Branch `claude/faster-workout-logging`, on top of the audit round. No database c
 - **Next, agreed order:** match a finished Apple Watch workout and add its heart rate (today it makes a second card), then saved places, then a rest timer, records and routines.
 - **Not built, next groups:** gym mode (rest timer, finished-set ticks, Live Activity) and more control (set types, supersets, reordering, RPE).
 
+### Easier posting (2026-12-28)
+
+Implemented on `claude/easier-posting` (not committed, not in TestFlight).
+
+- Today has a larger date, full-width Timeline cards with photos and times, and a bottom composer that resumes unfinished drafts. The add sheet offers writing, media, frequently used log types and Log again.
+- Mood, Meal, Sleep and Book have quick log layouts. The note editor has one bottom bar and editable checklists that can also be ticked on cards.
+- Calendar previews a selected day's notes. Card tints are softer, with dark-mode contrast adjustments, light haptics and Reduce Motion support for the new transitions.
+- Note details use the existing `structured_data` column. No migration. An older app can drop nested details when editing a workout or Health note.
+
 ## 🚧 In flight
+
+**Easier posting.** Built and checked in the simulator (light, dark, large text), 437 unit tests and both workout UI tests pass. Not yet tried on a phone. Reduce Motion is in the code but not checked by eye.
 
 **Beyond-MVP runtime verification (2026-07-22).** Migration applied by Jon + live E2E green same session (see header). **Health integration now also sim-verified with data:** a DEBUG-only seeder (`-devSeedHealthData`, `HealthDevSeeder`) writes a deterministic week of samples (steps/energy/sleep/heart/3 workouts via HKWorkoutBuilder) into the simulator's Health store, the capture test grants the real permission sheet ("Turn On All" → "Allow"), and the dashboard read the data back through the production pipeline — every figure cross-checked against the seeded math (620 kcal today = 410 daily + 210 workout; 610 weekly avg; 7h 32m avg sleep). Second real bug found by this pass: the seeder's read-auth set initially differed from `HealthKitDataSource.readTypes`, and `statusForAuthorizationRequest` kept answering shouldRequest for the never-requested `appleExerciseTime` — the Connect card would never clear. Read sets now share one static; the same trap documented for any future read-type addition (adding a type to `readTypes` re-triggers the Connect card until re-granted, by design). Remaining for Jon's phone: pure feel pass + real vendor data (WHOOP/Oura sync). First device build after the HealthKit entitlement needs automatic signing to refresh the provisioning profile (Xcode does it silently; fastlane already cloud-signs). (The menu "mis-taps" noted here earlier were a real bug, fixed in the audit round of 2026-12-25.)
 
@@ -2221,17 +2234,19 @@ Branch `claude/faster-workout-logging`, on top of the audit round. No database c
 
 **Phase F.4 (onboarding flow + profile editor + journal illustrations) — bundle complete.** Six-page flow (Welcome / Profile / Theme & Icon / Note Types / Reminders / Done), gated by `AppPreferencesStore.hasCompletedOnboarding || !auth.hasName`. Profile photo upload via PhotosPicker → circular crop (`PhotoCropView(circular: true)`) → Storage; `ProfileImageCache` two-layer cache (NSCache UIImage + signed URL within 50min TTL) so Settings opens with the avatar instant after first load. Journal-pen illustration vocabulary captured in memory.
 
-**Phase F.1.1b' (media UX polish) — bundle complete.** Video trim sheet (over-60s rejection → trim flow), Apple Photos zoom + drag-dismiss for both image and video, camera capture from FAB, and inline video playback in cards (Phase F.1.2.inlinevideo) all shipped. Timeline media-width design call still pending — design decision more than build work.
+**Media:** Video trimming, full-screen zoom, drag to dismiss, camera capture and inline video playback shipped in earlier rounds.
 
 **Phase F (Supabase persistence) — text/stat/list/quote + media + image-background round-trips live; run-styling still deferred.** `AppSupabase.client` + `AuthStore` + `NotesRepository` + the wired `TimelineStore` are all in place. After Phase F.2 the app no longer auto-signs in anonymously; users land on `OnboardingScreen` and pick a provider. Open Phase F+ persistence work in the Phase F+ TODO section: swatch-background-id resolution, AttributedString per-run styling round-trip (gated on Phase E.2 polish).
 
-Other open follow-ups (unchanged from prior rounds): per-block focused TextEditors (mid-paragraph image insertion — currently the model supports it but UI ships intro/attachments/outro three-zone layout), drag-to-reorder blocks, inline text formatting (bold/italic/underline/strikethrough), auto-bullet + checkboxes in text notes, auto-scroll the cards grid when dragging near a viewport edge.
+Other follow-ups include image insertion within paragraphs, block reordering, inline text formatting, automatic bullets and scrolling the Cards grid while dragging near an edge.
 
 ---
 
 ## 🧭 Next (Phase 1 roadmap, rough order)
 
 _Audited 2026-04-29. TestFlight internal shipped 🎉. Next blockers are App Store submission items (privacy policy, App Privacy questionnaire, support URL) + Phase F+ schema-ready features the user can request at any time._
+
+**Immediate next:** Try easier posting on a real phone (haptics, camera, Reduce Motion). Then resume the workout follow-up by matching completed Apple Watch workouts to existing notes.
 
 **Critical path → App Store / external TestFlight:**
 

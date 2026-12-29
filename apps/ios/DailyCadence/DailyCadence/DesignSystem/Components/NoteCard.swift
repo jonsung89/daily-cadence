@@ -1,30 +1,12 @@
 import SwiftUI
 
-/// A single note card on the daily timeline.
-///
-/// Matches `.note` in `design/claude-design-system/ui_kits/mobile/mobile.css`:
-/// - `bg-2` surface (white in light, warm near-black in dark)
-/// - 1pt `border-1`
-/// - 12pt corner radius
-/// - 14pt top/bottom × 16pt left/right padding
-/// - 6pt vertical gap between head / title / message
-/// - Level-1 shadow (resting card)
-///
-/// **Two scaffolds (Phase E.4):**
-/// - **Text** — original layout: `TypeBadge` head + title + optional
-///   message. Padded inside the rounded `bg-2` surface.
-/// - **Media** (`isMediaNote == true`) — full-bleed: photo or video
-///   poster fills the card, no `TypeBadge` head, no inner padding. Caption
-///   sits in a gradient overlay at the bottom.
-///
-/// Both scaffolds share the rounded clip + 1pt border + level-1 shadow,
-/// and both cap at `NoteCard.maxHeight`.
+/// A full-width timeline card for written or media notes.
 struct NoteCard: View {
     let type: NoteType
     let title: String
     let message: AttributedString?
     /// Optional timestamp shown in the head row. Pass `nil` if the surrounding
-    /// container (e.g. `TimelineItem`) already shows the time.
+    /// container already shows the time.
     let time: String?
     /// Optional per-note background. `.none` uses the neutral default surface
     /// (`bg-2`); `.color` fills with the user-picked swatch at full opacity
@@ -33,9 +15,7 @@ struct NoteCard: View {
     let background: NoteBackgroundStyle
     /// Optional font + color override for the title text. `nil` = card default.
     let titleStyle: TextStyle?
-    /// Optional photo/video payload (Phase E.3). When non-nil, the card
-    /// renders with the full-bleed media scaffold (no `TypeBadge` head,
-    /// caption in a bottom gradient).
+    /// A standalone photo or video uses its own media layout.
     let media: MediaPayload?
     /// Optional note id (Phase E.5.15). When provided, the card renders
     /// the pin overlay + `.contextMenu` (Pin / Delete). Previews and
@@ -102,24 +82,14 @@ struct NoteCard: View {
     /// Auto-imported from Apple Health → provenance chip on the card.
     let isHealthImport: Bool
 
-    /// Counts of inline media blocks in the note's text body, by kind.
-    /// The timeline's text scaffold doesn't render inline media (Board
-    /// does), so a note whose only content is media rendered as a
-    /// completely blank card — these drive a type-aware indicator row
-    /// ("1 photo" / "1 video" / "3 attachments") when there's no other
-    /// visible content.
-    let inlinePhotoCount: Int
-    let inlineVideoCount: Int
-
-    /// Maximum rendered height for any timeline card. Tall portrait media
-    /// or long messages are clipped to this. Slightly higher than `KeepCard`
-    /// since the timeline is single-column and cards can afford more height.
-    static let maxHeight: CGFloat = 520
+    let details: NoteDetails?
+    let mediaBlocks: [TextBlock]
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var completedFeedback = 0
+    @ScaledMetric(relativeTo: .body) private var moodSize: CGFloat = 24
 
-    /// Dynamic-contrast foreground for user-swatch backgrounds (WCAG
-    /// luminance pick; see CardForeground).
     private var cardForeground: CardForeground {
         CardForeground.forBackground(background, colorScheme: colorScheme)
     }
@@ -157,8 +127,8 @@ struct NoteCard: View {
         workoutActivity: String? = nil,
         workoutEffort: WorkoutEffort? = nil,
         isHealthImport: Bool = false,
-        inlinePhotoCount: Int = 0,
-        inlineVideoCount: Int = 0
+        details: NoteDetails? = nil,
+        mediaBlocks: [TextBlock] = []
     ) {
         self.type = type
         self.title = title
@@ -182,24 +152,8 @@ struct NoteCard: View {
         self.workoutActivity = workoutActivity
         self.workoutEffort = workoutEffort
         self.isHealthImport = isHealthImport
-        self.inlinePhotoCount = inlinePhotoCount
-        self.inlineVideoCount = inlineVideoCount
-    }
-
-    private var mediaIndicatorIcon: String {
-        if inlineVideoCount > 0 && inlinePhotoCount > 0 { return "paperclip" }
-        return inlineVideoCount > 0 ? "video" : "photo"
-    }
-
-    private var mediaIndicatorLabel: String {
-        let total = inlinePhotoCount + inlineVideoCount
-        if inlineVideoCount > 0 && inlinePhotoCount > 0 {
-            return "\(total) attachments"
-        }
-        if inlineVideoCount > 0 {
-            return inlineVideoCount == 1 ? "1 video" : "\(inlineVideoCount) videos"
-        }
-        return inlinePhotoCount == 1 ? "1 photo" : "\(inlinePhotoCount) photos"
+        self.details = details
+        self.mediaBlocks = mediaBlocks
     }
 
     /// Lifecycle state for reminder-shaped notes. Computed once in the
@@ -233,41 +187,22 @@ struct NoteCard: View {
         return PinStore.shared.isPinned(noteId)
     }
 
-    /// `true` when the note is a cancelled reminder. Cheap derivation
-    /// since `cancelledAt` is non-nil only on the cancel path; spares
-    /// a full `ReminderState.resolve` call on every body re-render
-    /// (the body reads `reminderState` once anyway, but the opacity
-    /// modifier is at the .body root and would benefit from a stable
-    /// cheap check).
-    private var isCancelled: Bool {
-        cancelledAt != nil && occurredAt != nil && !notificationOffsets.isEmpty
-    }
-
     var body: some View {
         Group {
             if let media {
                 mediaScaffold(media)
             } else {
                 textScaffold
-                    // Phase F.1.0 — tap a text card to edit. The media
-                    // scaffold keeps its own tap → MediaViewerScreen.
-                    .contentShape(Rectangle())
-                    .onTapGesture { onTap?() }
             }
         }
-        // See `KeepCard` for the rationale — `fixedSize(vertical: true)`
-        // collapses cards to their intrinsic height before the maxHeight
-        // cap kicks in, preventing the parent layout from inflating
-        // short cards.
         .fixedSize(horizontal: false, vertical: true)
-        .frame(maxHeight: Self.maxHeight)
-        .background(
-            // Default surface — always present so tinted overlays preserve
-            // contrast against the cream/ink page background underneath.
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.DS.bg2)
-        )
-        .background(customBackgroundLayer)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            ZStack {
+                Color.DS.bg2
+                if media == nil { customBackgroundLayer }
+            }
+        }
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .stroke(Color.DS.border1, lineWidth: 1)
@@ -285,10 +220,6 @@ struct NoteCard: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .dsShadow(.level1)
-        // Cancelled cards read as "didn't happen" — fade them so a
-        // glance down the timeline shows them as muted journal-history
-        // rather than active items competing for attention.
-        .opacity(isCancelled ? 0.6 : 1.0)
         // Phase E.5.15 — pin glyph as status indicator only. Shown
         // exclusively when the note IS pinned (tap to unpin). Pinning
         // an unpinned note happens via `.contextMenu`. Keeps the
@@ -297,7 +228,9 @@ struct NoteCard: View {
         .overlay(alignment: .topTrailing) {
             if let noteId, isPinned {
                 PinButton(isPinned: true) {
-                    TimelineStore.shared.togglePin(noteId)
+                    withAnimation(reduceMotion ? .easeOut(duration: 0.16) : .snappy(duration: 0.24)) {
+                        TimelineStore.shared.togglePin(noteId)
+                }
                 }
                 .background(
                     Circle()
@@ -306,10 +239,11 @@ struct NoteCard: View {
                         .frame(width: 28, height: 28)
                 )
                 .padding(4)
-                .transition(.scale.combined(with: .opacity))
+                .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
             }
         }
-        .animation(.easeOut(duration: 0.18), value: isPinned)
+        .animation(reduceMotion ? .easeOut(duration: 0.16) : .snappy(duration: 0.22), value: isPinned)
+        .sensoryFeedback(.success, trigger: completedFeedback)
         // Fallback presentation when no `mediaTapHandler` is supplied
         // (previews, non-Timeline surfaces). When the handler is set
         // the parent owns presentation + native zoom transition.
@@ -321,7 +255,10 @@ struct NoteCard: View {
         .contextMenu {
             if let noteId {
                 Button {
-                    TimelineStore.shared.togglePin(noteId)
+                    withAnimation(reduceMotion ? .easeOut(duration: 0.16) : .snappy(duration: 0.24)) {
+                        TimelineStore.shared.togglePin(noteId)
+                    }
+                    CardActionsTip.usedCardActions()
                 } label: {
                     Label(isPinned ? "Unpin" : "Pin", systemImage: isPinned ? "pin.slash" : "pin")
                 }
@@ -349,7 +286,10 @@ struct NoteCard: View {
                         }
                     } else {
                         Button {
-                            TimelineStore.shared.markCompleted(noteId: noteId)
+                            withAnimation(reduceMotion ? .easeOut(duration: 0.16) : .snappy(duration: 0.24)) {
+                                TimelineStore.shared.markCompleted(noteId: noteId)
+                                completedFeedback += 1
+                            }
                         } label: {
                             Label("Mark done", systemImage: "checkmark.circle")
                         }
@@ -374,62 +314,70 @@ struct NoteCard: View {
     // MARK: - Text scaffold
 
     private var textScaffold: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let state = reminderState {
-                ReminderHeaderRow(
-                    state: state,
-                    repeatRule: repeatRule,
-                    size: .compact
-                )
-            } else {
-                // No head dot on the timeline — the rail's type-colored
-                // dot next to the time column already carries it.
-                TypeBadge(type: type, time: time, showDot: false)
-            }
-            Text(title)
-                .font(titleStyle.resolvedFont(defaultFontId: "inter", size: 16, weight: .semibold))
-                .foregroundStyle(titleStyle.resolvedColor(default: cardForeground.primary))
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if let message, !message.characters.isEmpty {
-                Text(message)
-                    .font(.DS.sans(size: 14, weight: .regular))
-                    .foregroundStyle(cardForeground.secondary)
-                    .lineSpacing(14 * 0.5)  // line-height 1.5 ≈ 7pt extra line spacing
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            if !workoutEntries.isEmpty || workoutActivity != nil || workoutDurationSeconds != nil {
-                WorkoutSummaryView(
-                    entries: workoutEntries,
-                    accentColor: type.color,
-                    maxRows: 4,
-                    foreground: cardForeground,
-                    durationSeconds: workoutDurationSeconds,
-                    activity: workoutActivity == title ? nil : workoutActivity,
-                    effort: workoutEffort
-                )
-                .padding(.top, 2)
-            }
-            // Media-only text note: without this the card renders
-            // completely blank on the timeline (inline media only
-            // renders on the Board).
-            if isHealthImport {
-                HealthImportChip(foreground: cardForeground)
-            }
-            if inlinePhotoCount + inlineVideoCount > 0,
-               title.isEmpty,
-               (message?.characters.isEmpty ?? true),
-               workoutEntries.isEmpty {
-                HStack(spacing: 6) {
-                    Image(systemName: mediaIndicatorIcon)
-                        .font(.system(size: 12, weight: .regular))
-                    Text(mediaIndicatorLabel)
-                        .font(.DS.sans(size: 13, weight: .regular))
+        VStack(alignment: .leading, spacing: 5) {
+            CardOpenArea(action: onTap) {
+                VStack(alignment: .leading, spacing: 4) {
+                    TypeBadge(type: type, time: time, foreground: cardForeground)
+                        .padding(.trailing, isPinned ? 42 : 0)
+                    if let state = reminderState {
+                        ReminderHeaderRow(state: state, repeatRule: repeatRule, size: .compact,
+                                          foreground: cardForeground)
+                    }
+                    if !title.isEmpty || (type == .mood && details?.mood != nil) {
+                        HStack(spacing: 7) {
+                            if type == .mood, let mood = details?.mood {
+                                MoodFace(mood: mood, size: moodSize)
+                                    .accessibilityHidden(true)
+                            }
+                            Text(title)
+                                .font(titleStyle.resolvedFont(defaultFontId: "inter", size: 16, weight: .semibold))
+                                .foregroundStyle(titleStyle.resolvedColor(default: cardForeground.primary))
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    if let summary = details?.summary(for: type, title: title) {
+                        Text(summary)
+                            .font(.DS.small)
+                            .foregroundStyle(cardForeground.secondary)
+                    }
+                    if let message, !message.characters.isEmpty {
+                        Text(message)
+                            .font(.DS.sans(size: 14, weight: .regular))
+                            .foregroundStyle(cardForeground.secondary)
+                            .lineLimit(5)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    if !workoutEntries.isEmpty || workoutActivity != nil || workoutDurationSeconds != nil {
+                        WorkoutSummaryView(
+                            entries: workoutEntries,
+                            accentColor: type.color,
+                            maxRows: 4,
+                            foreground: cardForeground,
+                            durationSeconds: workoutDurationSeconds,
+                            activity: workoutActivity == title ? nil : workoutActivity,
+                            effort: workoutEffort
+                        )
+                        .padding(.top, 2)
+                    }
+                    if isHealthImport {
+                        HealthImportChip(foreground: cardForeground)
+                    }
                 }
-                .foregroundStyle(Color.DS.ink.opacity(0.6))
+            }
+            if let noteId, let items = details?.checklist, !items.isEmpty {
+                ChecklistView(noteId: noteId, items: items, maxRows: 5, foreground: cardForeground)
+            }
+            TimelinePhotos(blocks: mediaBlocks, mediaTapHandler: mediaTapHandler)
+                .padding(.top, 4)
+            ForEach(mediaBlocks) { block in
+                if case .media(let payload, let size) = block.kind, payload.kind == .video {
+                    InlineMediaBlockView(payload: payload, size: size, mediaTapHandler: mediaTapHandler,
+                                         blockId: block.id)
+                }
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
     }
 
     // MARK: - Media scaffold (full-bleed media + caption-below)
@@ -439,6 +387,10 @@ struct NoteCard: View {
     /// present — sits on the `bg-2` surface beneath the image, padded.
     private func mediaScaffold(_ media: MediaPayload) -> some View {
         VStack(spacing: 0) {
+            TypeBadge(type: type, time: time)
+                .padding(.trailing, isPinned ? 42 : 0)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
             mediaImageRow(media)
             if let caption = media.caption, !caption.isEmpty {
                 Text(caption)
@@ -507,6 +459,9 @@ struct NoteCard: View {
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
         .onTapGesture { handleMediaTap(media) }
+        .accessibilityLabel(media.kind == .video ? "Play video" : "Open photo")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { handleMediaTap(media) }
         .onDisappear { stopInlineVideo() }
         .modifier(MatchedGeometryModifier(handler: mediaTapHandler, id: noteId ?? UUID()))
         .accessibilityLabel(media.kind == .video ? "Play video" : "Open photo")

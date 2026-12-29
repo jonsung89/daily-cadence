@@ -67,8 +67,13 @@ final class NoteDraftStore {
     /// Per-field title styling (font + color).
     var titleStyle: TextStyle? = nil
 
-    /// Selected note type — defaults to `.mood` for max generality.
     var selectedType: NoteType = .general
+    var details = NoteDetails()
+    /// The item just added. Its row takes the cursor once it's on screen;
+    /// asked any sooner, the request can be lost.
+    @ObservationIgnored var itemToFocus: UUID?
+    private var suggestedMeal: NoteDetails.Meal?
+    private var convertedLegacyList = false
 
     /// Optional per-note background (color swatch or photo).
     var background: MockNote.Background? = nil
@@ -134,7 +139,14 @@ final class NoteDraftStore {
 
     /// `true` when nothing in the draft differs from a brand-new one, so
     /// there's nothing to resume or to warn about discarding.
-    var isEmpty: Bool { snapshot == NoteDraftStore().snapshot }
+    var isEmpty: Bool {
+        var empty = NoteDraftStore().snapshot
+        if let suggestedMeal {
+            empty.type = .meal
+            empty.details = NoteDetails(meal: suggestedMeal)
+        }
+        return snapshot == empty
+    }
 
     /// Everything the user can change, as it would be saved. The editor
     /// takes one when it opens and compares it later to see whether anything
@@ -153,6 +165,7 @@ final class NoteDraftStore {
         var workoutDurationSeconds: Int?
         var workoutActivity: String?
         var workoutEffort: WorkoutEffort?
+        var details: NoteDetails?
     }
 
     var snapshot: Snapshot {
@@ -169,7 +182,8 @@ final class NoteDraftStore {
             workoutEntries: savedWorkoutEntries,
             workoutDurationSeconds: savedDuration,
             workoutActivity: workoutActivity,
-            workoutEffort: workoutEffort
+            workoutEffort: workoutEffort,
+            details: details.cleaned
         )
     }
 
@@ -190,6 +204,9 @@ final class NoteDraftStore {
         var workoutDurationSeconds: Int?
         var workoutActivity: String?
         var workoutEffort: WorkoutEffort?
+        var details: NoteDetails? = nil
+        var suggestedMeal: NoteDetails.Meal? = nil
+        var convertedLegacyList: Bool? = nil
     }
 
     var contents: Contents {
@@ -200,7 +217,9 @@ final class NoteDraftStore {
                 notificationOffsets: notificationOffsets, userEditedOffsets: userEditedOffsets,
                 repeatRule: repeatRule, tags: tags, workoutEntries: workoutEntries,
                 workoutDurationSeconds: workoutDurationSeconds,
-                workoutActivity: workoutActivity, workoutEffort: workoutEffort
+                workoutActivity: workoutActivity, workoutEffort: workoutEffort,
+                details: details, suggestedMeal: suggestedMeal,
+                convertedLegacyList: convertedLegacyList ? true : nil
             )
         }
         set {
@@ -219,6 +238,9 @@ final class NoteDraftStore {
             workoutDurationSeconds = newValue.workoutDurationSeconds
             workoutActivity = newValue.workoutActivity
             workoutEffort = newValue.workoutEffort
+            details = newValue.details ?? NoteDetails()
+            suggestedMeal = newValue.suggestedMeal
+            convertedLegacyList = newValue.convertedLegacyList ?? false
         }
     }
 
@@ -241,6 +263,46 @@ final class NoteDraftStore {
             || !bodyIsEmpty
             || !savedWorkoutEntries.isEmpty
             || workoutActivity != nil
+            || savedDetails != nil
+    }
+
+    private var savedDetails: NoteDetails? { details.saved(for: selectedType) }
+
+    var hasChecklist: Bool { details.checklist?.isEmpty == false }
+
+    var autoTitle: String? {
+        let saved = savedDetails
+        if let title = saved?.autoTitle(for: selectedType) { return title }
+        if let checklist = saved?.checklist, saved == NoteDetails(checklist: checklist),
+           savedBody.isEmpty, workoutEntries.isEmpty, workoutActivity == nil {
+            return "Checklist"
+        }
+        return nil
+    }
+
+    @discardableResult
+    func addChecklistItem(after id: UUID? = nil) -> UUID {
+        var items = details.checklist ?? []
+        let item = NoteDetails.ChecklistItem(text: "")
+        let index = id.flatMap { id in items.firstIndex { $0.id == id } }
+        items.insert(item, at: index.map { $0 + 1 } ?? items.endIndex)
+        details.checklist = items
+        itemToFocus = item.id
+        return item.id
+    }
+
+    func removeChecklistItem(id: UUID) {
+        details.checklist?.removeAll { $0.id == id }
+        if details.checklist?.isEmpty == true { details.checklist = nil }
+    }
+
+    func moveChecklistItem(id: UUID, before target: UUID) {
+        guard id != target, var items = details.checklist,
+              let from = items.firstIndex(where: { $0.id == id }),
+              let destination = items.firstIndex(where: { $0.id == target }) else { return }
+        let item = items.remove(at: from)
+        items.insert(item, at: from < destination ? destination - 1 : destination)
+        details.checklist = items
     }
 
     /// The note this draft saves as, or `nil` when there's nothing in it.
@@ -256,6 +318,7 @@ final class NoteDraftStore {
         note.occurredAt = occurredAt ?? original?.occurredAt ?? (original == nil ? defaultDate : nil)
         note.type = selectedType
         note.content = content(title: title, body: blocks, original: original?.content)
+        note.details = savedDetails
         note.background = background
         note.titleStyle = titleStyle
         note.notificationOffsets = notificationOffsets
@@ -306,10 +369,9 @@ final class NoteDraftStore {
         }
     }
 
-    /// Stat, list and quote notes have parts this editor doesn't show. They
-    /// keep them unless the user wrote a message, which only a text note can
-    /// hold.
+    /// Keep the legacy format when it can hold the edited content.
     private func content(title: String, body: [TextBlock], original: MockNote.Content?) -> MockNote.Content {
+        if convertedLegacyList { return .text(title: title, body: body) }
         if body.isEmpty {
             switch original {
             case .stat(_, let value, let sub): return .stat(title: title, value: value, sub: sub)
@@ -318,15 +380,27 @@ final class NoteDraftStore {
             default:                           break
             }
         }
-        return .text(title: title, body: body)
+        // Keep legacy values when details and a text body are added together.
+        var blocks = body
+        if savedDetails != nil {
+            switch original {
+            case .stat(_, let value, let sub):
+                let text = [value, sub].compactMap { $0 }.joined(separator: "\n")
+                blocks.insert(.paragraph(AttributedString(text)), at: 0)
+            case .list(_, let items):
+                blocks.insert(contentsOf: items.map { .paragraph(AttributedString($0)) }, at: 0)
+            default:
+                break
+            }
+        }
+        return .text(title: title, body: blocks)
     }
 
-    /// The typed title, or one made from the note itself: the first line of
-    /// the message (moved out of the body when it's short enough to be a
-    /// title), then the first photo or video, then the exercises.
+    /// Use the typed or structured title before taking one from the body.
     private func resolveTitle(takingFrom blocks: inout [TextBlock]) -> String {
         let typed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !typed.isEmpty { return typed }
+        if let autoTitle { return autoTitle }
 
         if let index = blocks.firstIndex(where: \.isParagraph),
            case .paragraph(var text) = blocks[index].kind {
@@ -371,6 +445,10 @@ final class NoteDraftStore {
         messageSize = 16
         titleStyle = nil
         selectedType = .general
+        details = NoteDetails()
+        itemToFocus = nil
+        suggestedMeal = nil
+        convertedLegacyList = false
         background = nil
         occurredAt = nil
         notificationOffsets = []
@@ -384,35 +462,19 @@ final class NoteDraftStore {
         workoutEffort = nil
     }
 
-    /// Phase F.1.0 — pre-populates the draft from an existing note for
-    /// the edit-mode flow. Only `.text` content is supported; other
-    /// variants are out of scope until those editors exist (today the
-    /// editor only creates `.text` notes, so existing notes from the
-    /// editor are always `.text`).
-    ///
-    /// Wipes any prior draft state — the user explicitly tapped a
-    /// note to edit, so prior new-note in-progress state is discarded.
-    /// (If draft recovery for new notes ever needs to coexist with
-    /// edits, swap to a per-instance store; right now only one editor
-    /// is presented at a time so the singleton works.)
-    /// Apply a `NoteDraftPreset` to a fresh draft.
-    ///
-    /// Used by entry points like the FAB → Reminder action to land the
-    /// user on the editor with sensible defaults pre-filled. Wipes any
-    /// prior draft state first (the user explicitly chose this entry
-    /// path; they don't want their unsaved Note text bleeding into a
-    /// new Reminder draft).
-    ///
-    /// `notificationOffsets` is seeded via `ReminderOffsetCascade` —
-    /// `userEditedOffsets` stays false so a subsequent schedule
-    /// adjustment in the editor re-suggests from the cascade. Tags,
-    /// repeat rule, body, etc. are left at clean defaults.
+    /// Starts a fresh draft with the defaults for this entry point.
     func applyPreset(_ preset: NoteDraftPreset) {
         clear()
         selectedType = preset.noteType
         occurredAt = preset.occurredAt
-        if let title = preset.titleSeed {
-            self.title = title
+        title = preset.titleSeed ?? ""
+        details = preset.details ?? NoteDetails()
+        tags = preset.tags ?? []
+        if let text = preset.bodyText {
+            body = [.paragraph(AttributedString(text))]
+        }
+        if preset.noteType == .meal, preset.titleSeed == nil, preset.tags == nil, preset.bodyText == nil {
+            suggestedMeal = preset.details?.meal
         }
         // Only future-scheduled presets seed reminder offsets; presets
         // without an explicit schedule (Workout) aren't reminders.
@@ -424,6 +486,7 @@ final class NoteDraftStore {
     func populate(from note: MockNote) {
         clear()
         selectedType = note.type
+        details = note.details ?? NoteDetails()
         background = note.background
         titleStyle = note.titleStyle
         occurredAt = note.occurredAt
@@ -455,18 +518,27 @@ final class NoteDraftStore {
             // resolve to the same paragraph and the trailer mirrors
             // the message — duplicate-text bug, regression of E.5.18b).
             ensureMediaParagraphInvariant()
-        case .stat(let title, _, _),
-             .list(let title, _):
-            // Other variants aren't authored by the current editor;
-            // reading them in lets the user re-categorize even if the
-            // structured fields aren't editable yet.
+        case .stat(let title, _, _):
             self.title = title
+        case .list(let title, let items):
+            self.title = title
+            // Keep the legacy list if conversion would alter its text or merge two lists.
+            if !note.unreadColumns.contains(.structuredData), !hasChecklist, !items.isEmpty,
+               items.count <= Int(UInt16.max), items.allSatisfy({
+                   !$0.isEmpty && $0 == $0.trimmingCharacters(in: .whitespacesAndNewlines)
+               }) {
+                convertedLegacyList = true
+                details.checklist = items.enumerated().map { index, text in
+                    .init(id: MockNote.itemId(noteId: note.id, index: index), text: text)
+                }
+            }
         case .quote(let text):
             self.title = text
         case .media:
             // Caller filters this out — see TimelineScreen.requestEdit.
             break
         }
+        if let autoTitle, title == autoTitle { title = "" }
     }
 
     // MARK: - Workout entry mutations (Beyond-MVP block)

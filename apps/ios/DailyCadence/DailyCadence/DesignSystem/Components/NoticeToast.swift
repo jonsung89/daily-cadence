@@ -6,13 +6,14 @@ extension View {
     ///
     /// - Parameter onView: Opens a day. Leave it out on screens where a note
     ///   landing on another day isn't news; only deletions show there.
-    func noticeToast(onView: ((Date) -> Void)? = nil) -> some View {
-        modifier(NoticeToast(onView: onView))
+    func noticeToast(onView: ((Date) -> Void)? = nil, aboveBottomBar: Bool = false) -> some View {
+        modifier(NoticeToast(onView: onView, aboveBottomBar: aboveBottomBar))
     }
 }
 
 private struct NoticeToast: ViewModifier {
     let onView: ((Date) -> Void)?
+    let aboveBottomBar: Bool
 
     @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverOn
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -28,14 +29,13 @@ private struct NoticeToast: ViewModifier {
             .overlay(alignment: .bottomLeading) {
                 if let notice {
                     toast(notice)
-                        // Clear of the add button.
                         .padding(.leading, 16)
-                        .padding(.trailing, 92)
-                        .padding(.bottom, 20)
+                        .padding(.trailing, aboveBottomBar ? 16 : 92)
+                        .padding(.bottom, aboveBottomBar ? 8 : 20)
                         .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 }
             }
-            .animation(.snappy, value: notice)
+            .animation(reduceMotion ? .easeOut(duration: 0.16) : .snappy(duration: 0.24), value: notice)
             .task(id: notice) {
                 guard let notice else { return }
                 AccessibilityNotification.Announcement(message(notice)).post()

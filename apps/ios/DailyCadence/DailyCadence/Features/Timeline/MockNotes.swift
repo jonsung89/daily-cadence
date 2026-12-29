@@ -120,6 +120,8 @@ struct MockNote: Identifiable, Hashable, Codable {
     /// note leaves a tombstone row so the session never re-imports.
     var healthImportUUID: String?
 
+    var details: NoteDetails?
+
     /// When the user pinned this note. `nil` = not pinned. Mirrors
     /// `notes.pinned_at`; `PinStore` is the live source the cards read.
     var pinnedAt: Date? = nil
@@ -244,6 +246,9 @@ struct MockNote: Identifiable, Hashable, Codable {
         }
         // Same class next time, but how hard it felt isn't known yet.
         next.workoutActivity = workoutActivity
+        var repeatedDetails = details?.resetForRepeat
+        repeatedDetails?.bookStatus = nil
+        next.details = repeatedDetails?.cleaned
         return next
     }
 
@@ -256,6 +261,14 @@ struct MockNote: Identifiable, Hashable, Codable {
         b[8] = (b[8] & 0x3F) | 0x80  // RFC 4122 variant
         return UUID(uuid: (b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
                            b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]))
+    }
+
+    /// Stable identity for a stored item that didn't have its own id.
+    static func itemId(noteId: UUID, index: Int) -> UUID {
+        var bytes = noteId.uuid
+        bytes.14 ^= UInt8(truncatingIfNeeded: (index + 1) >> 8)
+        bytes.15 ^= UInt8(truncatingIfNeeded: index + 1)
+        return UUID(uuid: bytes)
     }
 
     init(
@@ -275,7 +288,8 @@ struct MockNote: Identifiable, Hashable, Codable {
         workoutDurationSeconds: Int? = nil,
         workoutActivity: String? = nil,
         workoutEffort: WorkoutEffort? = nil,
-        healthImportUUID: String? = nil
+        healthImportUUID: String? = nil,
+        details: NoteDetails? = nil
     ) {
         self.id = id
         self.occurredAt = occurredAt
@@ -296,6 +310,7 @@ struct MockNote: Identifiable, Hashable, Codable {
         self.workoutActivity = workoutActivity
         self.workoutEffort = workoutEffort
         self.healthImportUUID = healthImportUUID
+        self.details = details
     }
 
     /// Display string for the timeline rail's left column. Locale-aware

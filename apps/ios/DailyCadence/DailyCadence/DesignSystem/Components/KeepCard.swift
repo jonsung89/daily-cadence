@@ -57,19 +57,19 @@ struct KeepCard: View {
     /// Adds "Go to day" to the menu, for screens that mix days.
     var onOpenDay: ((MockNote) -> Void)? = nil
     var showsActions: Bool = true
+    var onExpandStack: (() -> Void)? = nil
+
+    private var cardOpenAction: (() -> Void)? { onExpandStack ?? onTap }
 
     /// Maximum rendered height for any card in the Board grid. Tuned so a
     /// long-message text card or a tall portrait photo doesn't push the
     /// neighboring column off-screen.
     static let maxHeight: CGFloat = 480
 
-    /// Donates the "user has used the context menu" TipKit event so the
-    /// `CardActionsTip` discoverability hint disqualifies itself after
-    /// the user has actually tried Pin or Delete. Fire-and-forget — the
-    /// donation is async but doesn't need to block the action.
-    private static func donateContextMenuUse() {
-        Task { await CardActionsTip.userDidUseContextMenu.donate() }
-    }
+    @Environment(\.todayEditorNamespace) private var editorNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var completedFeedback = 0
+    @ScaledMetric(relativeTo: .body) private var moodSize: CGFloat = 22
 
     @State private var isMediaViewerPresented = false
 
@@ -109,14 +109,6 @@ struct KeepCard: View {
         }
     }
 
-    private var isCancelled: Bool {
-        if case .cancelled = reminderState { return true }
-        return false
-    }
-
-    /// Dynamic-contrast foreground palette: dark user swatches flip the
-    /// card's text to warm near-white (WCAG luminance pick). Type-tint
-    /// defaults keep ink.
     private var cardForeground: CardForeground {
         CardForeground.forBackground(note.resolvedBackgroundStyle, colorScheme: colorScheme)
     }
@@ -127,20 +119,10 @@ struct KeepCard: View {
                 mediaScaffold(media)
             } else {
                 textScaffold
-                    // Phase F.1.0 — tap a text card to edit. Media cards
-                    // keep their existing tap → MediaViewerScreen.
-                    .contentShape(Rectangle())
-                    .onTapGesture { onTap?() }
             }
         }
-        // Phase E.4.4 — `fixedSize(vertical: true)` forces the card to
-        // its INTRINSIC height even when the parent VStack column has
-        // spare vertical space to give. Without this, `.frame(maxHeight:)`
-        // alone reports a flexible-up-to-480 preferred size, and SwiftUI's
-        // VStack happily inflates short cards to fill the column —
-        // producing the "lots of empty space inside the card" bug.
         .fixedSize(horizontal: false, vertical: true)
-        .frame(maxHeight: Self.maxHeight)
+        .frame(maxHeight: note.details?.checklist?.isEmpty == false ? nil : Self.maxHeight)
         // Reminders v1 — leading 3pt bar with state-driven color.
         // Drawn before `clipShape` so the rounded corners trim its
         // top + bottom cleanly.
@@ -153,7 +135,6 @@ struct KeepCard: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .opacity(isCancelled ? 0.6 : 1.0)
         // Phase E.5.15 — pin glyph as **status indicator only**. Shown
         // only when the card *is* pinned (Apple Notes / Mail flag /
         // iMessage pinned-conversation pattern); tapping the visible
@@ -162,7 +143,9 @@ struct KeepCard: View {
         .overlay(alignment: .topTrailing) {
             if showsActions && isPinned {
                 PinButton(isPinned: true) {
-                    TimelineStore.shared.togglePin(note.id)
+                    withAnimation(reduceMotion ? .easeOut(duration: 0.16) : .snappy(duration: 0.24)) {
+                        TimelineStore.shared.togglePin(note.id)
+                }
                 }
                 // For media cards the photo can render under the icon;
                 // a thin material backdrop keeps the glyph readable
@@ -175,12 +158,15 @@ struct KeepCard: View {
                         .frame(width: 28, height: 28)
                 )
                 .padding(2)
-                .transition(.scale.combined(with: .opacity))
+                .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
             }
         }
-        .animation(.easeOut(duration: 0.18), value: isPinned)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(onTap != nil || note.isMediaNote ? .isButton : [])
+        .animation(reduceMotion ? .easeOut(duration: 0.16) : .snappy(duration: 0.22), value: isPinned)
+        .sensoryFeedback(.success, trigger: completedFeedback)
+        .todayEditorSource(
+            .board(note.id),
+            in: onTap != nil && onExpandStack == nil && !note.isMediaNote ? editorNamespace : nil
+        )
         // Fallback presentation for surfaces that don't pass a
         // `mediaTapHandler` (previews, non-Timeline). When the handler
         // is set, the parent owns presentation + native zoom transition
@@ -193,8 +179,10 @@ struct KeepCard: View {
         .contextMenu {
             if showsActions {
                 Button {
-                    TimelineStore.shared.togglePin(note.id)
-                    Self.donateContextMenuUse()
+                    withAnimation(reduceMotion ? .easeOut(duration: 0.16) : .snappy(duration: 0.24)) {
+                        TimelineStore.shared.togglePin(note.id)
+                    }
+                    CardActionsTip.usedCardActions()
                 } label: {
                     Label(isPinned ? "Unpin" : "Pin", systemImage: isPinned ? "pin.slash" : "pin")
                 }
@@ -206,7 +194,7 @@ struct KeepCard: View {
                 if note.isMediaNote, let onRequestEditMediaDetails {
                     Button {
                         onRequestEditMediaDetails(note)
-                        Self.donateContextMenuUse()
+                        CardActionsTip.usedCardActions()
                     } label: {
                         Label("Edit details", systemImage: "text.bubble")
                     }
@@ -218,20 +206,23 @@ struct KeepCard: View {
                     if state.isResolved {
                         Button {
                             TimelineStore.shared.clearReminderResolution(noteId: note.id)
-                            Self.donateContextMenuUse()
+                            CardActionsTip.usedCardActions()
                         } label: {
                             Label(state.restoreLabel, systemImage: "arrow.uturn.backward")
                         }
                     } else {
                         Button {
-                            TimelineStore.shared.markCompleted(noteId: note.id)
-                            Self.donateContextMenuUse()
+                            withAnimation(reduceMotion ? .easeOut(duration: 0.16) : .snappy(duration: 0.24)) {
+                                TimelineStore.shared.markCompleted(noteId: note.id)
+                                completedFeedback += 1
+                            }
+                            CardActionsTip.usedCardActions()
                         } label: {
                             Label("Mark done", systemImage: "checkmark.circle")
                         }
                         Button(role: .destructive) {
                             TimelineStore.shared.markCancelled(noteId: note.id)
-                            Self.donateContextMenuUse()
+                            CardActionsTip.usedCardActions()
                         } label: {
                             Label("Cancel", systemImage: "xmark.circle")
                         }
@@ -240,7 +231,7 @@ struct KeepCard: View {
                 if let onRequestDelete {
                     Button(role: .destructive) {
                         onRequestDelete(note)
-                        Self.donateContextMenuUse()
+                        CardActionsTip.usedCardActions()
                     } label: {
                         Label("Delete", systemImage: "trash")
                     }
@@ -257,13 +248,20 @@ struct KeepCard: View {
                 ReminderHeaderRow(
                     state: state,
                     repeatRule: note.repeatRule,
-                    size: .condensed
+                    size: .condensed,
+                    foreground: cardForeground
                 )
                 .padding(.bottom, 4)
+                .padding(.trailing, showsActions && isPinned ? 34 : 0)
             } else {
                 head
+                    .padding(.trailing, showsActions && isPinned ? 34 : 0)
             }
-            contentView
+            if case .text = note.content {
+                contentView
+            } else {
+                CardOpenArea(action: onExpandStack) { contentView }
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
@@ -293,14 +291,10 @@ struct KeepCard: View {
 
             switch style {
             case .none:
-                // Phase E.5.22 — type-default tint with scheme-aware
-                // opacity. Light: 0.333 (soft pastel over cream). Dark:
-                // 0.18 (just a hint over the dark surface — matches
-                // Notion / Bear / Apple Notes dark-mode card patterns
-                // and avoids the muddy look from saturated tint over
-                // dark bg2).
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(note.type.color.opacity(NoteType.defaultTintOpacity(for: colorScheme)))
+                    .fill(note.type.color.tintedCardSurface(
+                        opacity: NoteType.defaultTintOpacity(for: colorScheme), colorScheme: colorScheme
+                    ))
             case .color(let swatch):
                 // Phase E.5.20 — user-picked swatches render at FULL
                 // opacity (WYSIWYG). The picker shows the swatch at full
@@ -326,15 +320,6 @@ struct KeepCard: View {
     }
 
     private var head: some View {
-        // Phase E.5.14 — bumped from 7pt dot / 9pt label to 9pt / 11pt
-        // so the type indicator reads as a clear "header" on the card.
-        //
-        // **Phase E.5.22b — neutral label on tinted bg.** With the
-        // bumped default tint opacity (0.6 light / 0.9 dark) the card
-        // body fills with the type's color; rendering the label in the
-        // same color makes it disappear. Switched to `Color.DS.ink`
-        // (auto-adapts dark↔light) for high contrast against any
-        // saturation. The colored DOT still carries identity.
         HStack(spacing: 7) {
             Circle()
                 .fill(note.type.color)
@@ -343,7 +328,7 @@ struct KeepCard: View {
                 .font(.DS.sans(size: 11, weight: .bold))
                 .tracking(0.88)  // 0.08em at 11pt
                 .textCase(.uppercase)
-                .foregroundStyle(Color.DS.ink)
+                .foregroundStyle(cardForeground.primary)
         }
         .padding(.bottom, 4)
     }
@@ -377,29 +362,46 @@ struct KeepCard: View {
     /// rhythm reads cleanly.
     private func textContent(title: String, body: [TextBlock]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                // Keep-scale typography (Jon, 2026-07-22): 16pt title /
-                // 14pt body matches Google Keep's grid cards; the prior
-                // 14/12 read cramped and strained on tinted surfaces.
-                .font(note.titleStyle.resolvedFont(defaultFontId: "inter", size: 16, weight: .semibold))
-                .foregroundStyle(note.titleStyle.resolvedColor(default: cardForeground.primary))
-                .lineSpacing(16 * 0.3)
+            CardOpenArea(action: cardOpenAction) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        if note.type == .mood, let mood = note.details?.mood {
+                            MoodFace(mood: mood, size: moodSize)
+                                .accessibilityHidden(true)
+                        }
+                        Text(title.isEmpty ? note.type.title : title)
+                            .font(note.titleStyle.resolvedFont(defaultFontId: "inter", size: 16, weight: .semibold))
+                            .foregroundStyle(note.titleStyle.resolvedColor(default: cardForeground.primary))
+                    }
+                    if let summary = note.details?.summary(for: note.type, title: title) {
+                        Text(summary)
+                            .font(.DS.small)
+                            .foregroundStyle(cardForeground.secondary)
+                    }
+                }
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
             ForEach(body) { block in
                 bodyBlockView(block)
+            }
+            if let items = note.details?.checklist, !items.isEmpty {
+                ChecklistView(noteId: note.id, items: items, maxRows: 4,
+                              foreground: cardForeground, isInteractive: showsActions)
             }
             // Beyond-MVP — structured exercise log. Lower row cap than
             // the timeline card: Board cells are half-width.
             if note.hasWorkoutDetails {
-                WorkoutSummaryView(
-                    entries: note.workoutEntries,
-                    accentColor: note.type.color,
-                    maxRows: 3,
-                    foreground: cardForeground,
-                    durationSeconds: note.workoutDurationSeconds,
-                    activity: note.workoutActivity == title ? nil : note.workoutActivity,
-                    effort: note.workoutEffort
-                )
+                CardOpenArea(action: cardOpenAction) {
+                    WorkoutSummaryView(
+                        entries: note.workoutEntries,
+                        accentColor: note.type.color,
+                        maxRows: 3,
+                        foreground: cardForeground,
+                        durationSeconds: note.workoutDurationSeconds,
+                        activity: note.workoutActivity == title ? nil : note.workoutActivity,
+                        effort: note.workoutEffort
+                    )
+                }
                 .padding(.top, 2)
             }
             if note.healthImportUUID != nil {
@@ -414,16 +416,12 @@ struct KeepCard: View {
         switch block.kind {
         case .paragraph(let text):
             if !text.characters.isEmpty {
-                Text(text)
-                    .font(.DS.sans(size: 14, weight: .regular))
-                    // Phase E.5.22b — secondary body text on tinted cards.
-                    // Bumped from `fg2` (warm gray) to `ink @ 0.75` so the
-                    // text reads against saturated card bgs in both modes
-                    // without being as loud as the title's full ink.
-                    // 2026-07-22: 12pt → 14pt for the Keep type scale.
-                    .foregroundStyle(cardForeground.secondary)
-                    .lineSpacing(14 * 0.5)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                CardOpenArea(action: cardOpenAction) {
+                    Text(text)
+                        .font(.DS.sans(size: 14, weight: .regular))
+                        .foregroundStyle(cardForeground.secondary)
+                        .lineSpacing(7)
+                }
             }
         case .media(let payload, let size):
             // Phase F.1.1b'.zoom — route inline-block taps through the
@@ -446,16 +444,16 @@ struct KeepCard: View {
         VStack(alignment: .leading, spacing: 0) {
             Text(title)
                 .font(.DS.sans(size: 14, weight: .semibold))
-                .foregroundStyle(Color.DS.ink)
+                .foregroundStyle(cardForeground.primary)
             Text(value)
                 .font(.DS.serif(size: 24, weight: .bold))
                 .tracking(-0.24)
-                .foregroundStyle(Color.DS.ink)
+                .foregroundStyle(cardForeground.primary)
                 .padding(.top, 2)
             if let sub {
                 Text(sub)
                     .font(.DS.sans(size: 12, weight: .regular))
-                    .foregroundStyle(Color.DS.ink.opacity(0.7))
+                    .foregroundStyle(cardForeground.secondary)
                     .padding(.top, 2)
             }
         }
@@ -465,7 +463,7 @@ struct KeepCard: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(.DS.sans(size: 14, weight: .semibold))
-                .foregroundStyle(Color.DS.ink)
+                .foregroundStyle(cardForeground.primary)
                 .padding(.bottom, 2)
             ForEach(items, id: \.self) { item in
                 HStack(spacing: 6) {
@@ -474,11 +472,11 @@ struct KeepCard: View {
                     // the tinted card bg in both light + dark modes.
                     // Border-token grays blended into the saturated fills.
                     RoundedRectangle(cornerRadius: 3, style: .continuous)
-                        .strokeBorder(Color.DS.ink.opacity(0.5), lineWidth: 1.5)
+                        .strokeBorder(cardForeground.primary.opacity(0.5), lineWidth: 1.5)
                         .frame(width: 12, height: 12)
                     Text(item)
                         .font(.DS.sans(size: 12, weight: .regular))
-                        .foregroundStyle(Color.DS.ink)
+                        .foregroundStyle(cardForeground.primary)
                 }
             }
         }
@@ -488,7 +486,7 @@ struct KeepCard: View {
         Text("\u{201C}\(text)\u{201D}")
             .font(.DS.serif(size: 14, weight: .regular))
             .italic()
-            .foregroundStyle(Color.DS.ink)
+            .foregroundStyle(cardForeground.primary)
             .lineSpacing(14 * 0.4)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 4)
@@ -576,7 +574,10 @@ struct KeepCard: View {
         .aspectRatio(media.aspectRatio, contentMode: .fit)
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
-        .onTapGesture { handleMediaTap(media) }
+        .onTapGesture { openMediaOrStack(media) }
+        .accessibilityLabel(onExpandStack != nil ? "Expand stack" : (media.kind == .video ? "Play video" : "Open photo"))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { openMediaOrStack(media) }
         .onDisappear { stopInlineVideo() }
         .modifier(MatchedGeometryModifier(handler: mediaTapHandler, id: note.id))
         .accessibilityLabel(media.kind == .video ? "Play video" : "Open photo")
@@ -590,6 +591,14 @@ struct KeepCard: View {
     ///
     /// Phase F.1.2.inlinevideo — for video media, first tap starts inline
     /// muted playback; subsequent tap opens fullscreen.
+    private func openMediaOrStack(_ media: MediaPayload) {
+        if let onExpandStack {
+            onExpandStack()
+        } else {
+            handleMediaTap(media)
+        }
+    }
+
     private func handleMediaTap(_ media: MediaPayload) {
         if media.kind == .video, !isInlinePlaying {
             startInlineVideo(media)

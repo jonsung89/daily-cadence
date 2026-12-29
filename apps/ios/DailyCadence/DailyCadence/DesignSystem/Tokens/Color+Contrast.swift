@@ -25,44 +25,52 @@ extension UIColor {
         let lighter = max(l1, l2), darker = min(l1, l2)
         return (lighter + 0.05) / (darker + 0.05)
     }
+}
 
-    /// True when light (near-white) text reads better on this color
-    /// than dark ink does.
-    var prefersLightForeground: Bool {
-        let ink = UIColor(hex: 0x2C2620)        // Color.DS.ink light value
-        let cream = UIColor(hex: 0xF7F4EF)      // near bg-1 light
-        return contrastRatio(against: cream) > contrastRatio(against: ink)
+extension Color {
+    func tintedCardSurface(opacity: Double, colorScheme: ColorScheme) -> Color {
+        let trait = UITraitCollection(userInterfaceStyle: colorScheme == .dark ? .dark : .light)
+        let pigment = UIColor(self).resolvedColor(with: trait)
+        let surface = UIColor(Color.DS.bg2).resolvedColor(with: trait)
+        let weight = CGFloat(opacity)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0
+        var baseR: CGFloat = 0, baseG: CGFloat = 0, baseB: CGFloat = 0
+        guard pigment.getRed(&r, green: &g, blue: &b, alpha: nil),
+              surface.getRed(&baseR, green: &baseG, blue: &baseB, alpha: nil) else {
+            return Color.DS.bg2
+        }
+        return Color(.sRGB, red: Double(baseR + (r - baseR) * weight),
+                     green: Double(baseG + (g - baseG) * weight),
+                     blue: Double(baseB + (b - baseB) * weight))
     }
 }
 
-/// Per-card foreground palette derived from the card's effective
-/// background. `standard` keeps the design-system ink; `light` swaps to
-/// warm near-white for dark swatches.
+/// Foreground colors shared by card titles, labels, and secondary text.
 struct CardForeground {
-    let primary: Color      // titles, exercise names
-    let secondary: Color    // body text
-    let tertiary: Color     // captions, aggregates
+    let primary: Color
+    let secondary: Color
+    let tertiary: Color
 
     static let standard = CardForeground(
         primary: Color.DS.ink,
-        secondary: Color.DS.ink.opacity(0.75),
-        tertiary: Color.DS.ink.opacity(0.7)
+        secondary: Color.DS.ink.opacity(0.92),
+        tertiary: Color.DS.ink.opacity(0.90)
     )
 
-    static let light = CardForeground(
-        primary: Color(hex: 0xF9F6F1),
-        secondary: Color(hex: 0xF9F6F1).opacity(0.85),
-        tertiary: Color(hex: 0xF9F6F1).opacity(0.75)
-    )
-
-    /// Foreground palette for a card background style, resolved in the
-    /// given color scheme. Only full-opacity user swatches can go dark
-    /// enough to need the light palette; type-tint defaults and image
-    /// backgrounds (which carry their own gradient scrim) keep ink.
     static func forBackground(_ style: NoteBackgroundStyle, colorScheme: ColorScheme) -> CardForeground {
         guard case .color(let swatch) = style else { return .standard }
         let trait = UITraitCollection(userInterfaceStyle: colorScheme == .dark ? .dark : .light)
-        let resolved = UIColor(swatch.color()).resolvedColor(with: trait)
-        return resolved.prefersLightForeground ? .light : .standard
+        let background = UIColor(swatch.color()).resolvedColor(with: trait)
+        let ink = UIColor(Color.DS.ink).resolvedColor(with: trait)
+        let blackRatio = background.contrastRatio(against: .black)
+        let whiteRatio = background.contrastRatio(against: .white)
+        let inkRatio = background.contrastRatio(against: ink)
+        let readable: Color
+        if inkRatio >= max(4.5, max(blackRatio, whiteRatio) * 0.8) {
+            readable = Color.DS.ink
+        } else {
+            readable = blackRatio >= whiteRatio ? .black : .white
+        }
+        return CardForeground(primary: readable, secondary: readable, tertiary: readable)
     }
 }

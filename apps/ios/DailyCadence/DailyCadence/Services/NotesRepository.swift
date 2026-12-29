@@ -159,7 +159,9 @@ final class NotesRepository {
         var notes: [DeletedNote] = []
         for row in rows {
             // Emptied by `deleteForever`, and only there for the importer.
-            if row.title == nil, row.body.isEmpty, case .healthImport? = row.structured_data { continue }
+            if row.title == nil, row.body.isEmpty,
+               let data = row.structured_data, case .healthImport = data.payload,
+               data.details == nil, !data.isUnread { continue }
             guard let deletedAt = row.deleted_at, let note = await decode(row, backgrounds: backgrounds) else { continue }
             notes.append(DeletedNote(note: note, deletedAt: deletedAt))
         }
@@ -343,8 +345,11 @@ final class NotesRepository {
     /// it alone when `onlyIfMissing` is set.
     func insert(_ note: MockNote, userId: UUID, onlyIfMissing: Bool = false) async throws {
         let payload = try await encode(note, userId: userId)
+        var newRow = payload
+        // A fresh row has no unread data to overwrite.
+        newRow.unreadColumns.remove(.structuredData)
         do {
-            try await client.from("notes").insert(payload).execute()
+            try await client.from("notes").insert(newRow).execute()
             log.info("Inserted note: id=\(note.id) type=\(note.type.rawValue)")
         } catch let error as PostgrestError where error.code == Self.duplicateKeyCode {
             log.info("Note \(note.id) already exists (onlyIfMissing=\(onlyIfMissing))")
@@ -597,7 +602,7 @@ final class NotesRepository {
         }
         let title: String?
         var body: [BodyBlockDTO] = []
-        let structuredData: StructuredDataDTO?
+        let structuredPayload: StructuredDataDTO.Payload?
 
         switch note.content {
         case .text(let t, let blocks):
@@ -612,7 +617,7 @@ final class NotesRepository {
             // user logs exercises on it; losing it would import the same
             // session again.
             if note.hasWorkoutDetails {
-                structuredData = .workout(
+                structuredPayload = .workout(
                     entries: note.workoutEntries,
                     durationSeconds: note.workoutDurationSeconds,
                     activity: note.workoutActivity,
@@ -620,28 +625,28 @@ final class NotesRepository {
                     healthUUID: note.healthImportUUID
                 )
             } else if let hkUUID = note.healthImportUUID {
-                structuredData = .healthImport(uuid: hkUUID)
+                structuredPayload = .healthImport(uuid: hkUUID)
             } else {
-                structuredData = nil
+                structuredPayload = note.details == nil ? nil : .details
             }
         case .stat(let t, let value, let sub):
             title = t.isEmpty ? nil : t
-            structuredData = .stat(value: value, sub: sub)
+            structuredPayload = .stat(value: value, sub: sub)
         case .list(let t, let items):
             title = t.isEmpty ? nil : t
-            structuredData = .list(items: items)
+            structuredPayload = .list(items: items)
         case .quote(let text):
             title = nil
-            structuredData = .quote(text: text)
+            structuredPayload = .quote(text: text)
         case .media(let payload):
-            // Standalone media note — body holds a single media block,
-            // no title (caption serves as the visual content), no
-            // structured_data.
+            // Standalone media has one body block and uses its caption as the title.
             title = nil
-            structuredData = nil
+            structuredPayload = note.details == nil ? nil : .details
             let dto = try await encodeMediaBlock(payload, userId: userId, size: nil)
             body = [dto]
         }
+
+        let structuredData = structuredPayload.map { StructuredDataDTO(payload: $0, details: note.details) }
 
         // Phase F.1.2.bgpersist — encode the note's background. Image
         // backgrounds upload bytes to the `note-backgrounds` Storage
@@ -926,19 +931,19 @@ final class NotesRepository {
         var workoutActivity: String? = nil
         var workoutEffort: WorkoutEffort? = nil
         var healthImportUUID: String? = nil
-        if case .workout(let entries, let durationSeconds, let activity, let effort, let hkUUID)? = row.structured_data {
+        if case .workout(let entries, let durationSeconds, let activity, let effort, let hkUUID)? = row.structured_data?.payload {
             workoutEntries = entries
             workoutDuration = durationSeconds
             workoutActivity = activity
             workoutEffort = effort
             healthImportUUID = hkUUID
         }
-        if case .healthImport(let uuid)? = row.structured_data {
+        if case .healthImport(let uuid)? = row.structured_data?.payload {
             healthImportUUID = uuid
         }
 
         let content: MockNote.Content
-        if let sd = row.structured_data, sd.isContentVariant {
+        if let sd = row.structured_data?.payload, sd.isContentVariant {
             switch sd {
             case .stat(let value, let sub):
                 content = .stat(title: row.title ?? "", value: value, sub: sub)
@@ -946,7 +951,7 @@ final class NotesRepository {
                 content = .list(title: row.title ?? "", items: items)
             case .quote(let text):
                 content = .quote(text: text)
-            case .workout, .healthImport, .unknown:
+            case .workout, .healthImport, .details, .unknown:
                 // Not content variants — handled above / ignored. The
                 // guard on `isContentVariant` means we never land here;
                 // the cases exist to keep the switch exhaustive.
@@ -955,8 +960,7 @@ final class NotesRepository {
         } else if type == .media,
                   case let .media(media)? = row.body.first,
                   row.body.count == 1 {
-            // Standalone media note: body has exactly one media block,
-            // structured_data is null, type slug is "media".
+            // Standalone media has exactly one body block and the media type.
             content = .media(media.toPayload())
         } else {
             // Default: text variant, body blocks → paragraph + inline
@@ -965,7 +969,7 @@ final class NotesRepository {
             // Block ids are derived from the row, not random, so the same
             // note fetched twice compares equal and doesn't redraw.
             let blocks: [TextBlock] = row.body.enumerated().map { index, dto in
-                let id = Self.blockId(noteId: row.id, index: index)
+                let id = MockNote.itemId(noteId: row.id, index: index)
                 switch dto {
                 case .paragraph(let text):
                     return TextBlock(id: id, kind: .paragraph(AttributedString(text)))
@@ -985,7 +989,7 @@ final class NotesRepository {
 
         var unread: Set<MockNote.UnreadColumn> = []
         if row.background_id != nil, background == nil { unread.insert(.background) }
-        if row.structured_data == .unknown { unread.insert(.structuredData) }
+        if row.structured_data?.isUnread == true { unread.insert(.structuredData) }
         if let rule = row.repeat_rule, rule.value == nil { unread.insert(.repeatRule) }
 
         var note = MockNote(
@@ -1005,7 +1009,8 @@ final class NotesRepository {
             workoutDurationSeconds: workoutDuration,
             workoutActivity: workoutActivity,
             workoutEffort: workoutEffort,
-            healthImportUUID: healthImportUUID
+            healthImportUUID: healthImportUUID,
+            details: row.structured_data?.details
         )
         note.pinnedAt = row.pinned_at
         note.unreadColumns = unread
@@ -1021,15 +1026,6 @@ private extension MockNote {
             return nil
         }
         return payloads.flatMap { [$0.ref, $0.posterRef, $0.thumbnailRef] }.compactMap { $0?.path }
-    }
-}
-
-private extension NotesRepository {
-    static func blockId(noteId: UUID, index: Int) -> UUID {
-        var bytes = noteId.uuid
-        bytes.14 ^= UInt8(truncatingIfNeeded: (index + 1) >> 8)
-        bytes.15 ^= UInt8(truncatingIfNeeded: index + 1)
-        return UUID(uuid: bytes)
     }
 }
 
@@ -1135,8 +1131,8 @@ private struct NoteRowWrite: Encodable {
     /// Always an array: the column is `not null default '{}'`.
     let tags: [String]
     let recurred_from_id: UUID?
-    /// Columns this device couldn't read, so mustn't clear.
-    let unreadColumns: Set<MockNote.UnreadColumn>
+    /// Columns this device couldn't read, so mustn't clear on an existing row.
+    var unreadColumns: Set<MockNote.UnreadColumn>
 
     private enum CodingKeys: String, CodingKey {
         case id, user_id, type_id, title, body, structured_data, occurred_at, title_style
@@ -1154,7 +1150,9 @@ private struct NoteRowWrite: Encodable {
         try c.encode(type_id, forKey: .type_id)
         try c.encode(title, forKey: .title)
         try c.encode(body, forKey: .body)
-        try encode(structured_data, .structured_data, unless: .structuredData)
+        if !unreadColumns.contains(.structuredData) {
+            try c.encode(structured_data, forKey: .structured_data)
+        }
         try c.encode(occurred_at, forKey: .occurred_at)
         try c.encode(title_style, forKey: .title_style)
         try encode(background_id, .background_id, unless: .background)
@@ -1262,68 +1260,80 @@ private struct MediaBlockDTO: Codable, Hashable {
     }
 }
 
-/// `structured_data jsonb` shape. `kind` discriminator (matching the
-/// schema's `kind` vocab for JSONB).
-///
-/// Two families:
-/// - **Content variants** (`stat` / `list` / `quote`) — the structured
-///   data IS the note's content; `MockNote.Content` mirrors it.
-/// - **Sidecar variants** (`workout`) — structured data that rides
-///   alongside normal text content (`{"kind": "workout", "entries":
-///   [...]}` per migration 20260722000001).
-///
-/// `unknown` absorbs kinds added by future clients so an old build
-/// degrades to "text note without the structured extras" instead of
-/// failing the whole day's fetch (the row decode would otherwise throw
-/// out of `fetchForDay`).
-private enum StructuredDataDTO: Codable, Hashable {
-    case stat(value: String, sub: String?)
-    case list(items: [String])
-    case quote(text: String)
-    case workout(
-        entries: [WorkoutEntry], durationSeconds: Int?, activity: String?, effort: WorkoutEffort?, healthUUID: String?
-    )
-    case healthImport(uuid: String)
-    case unknown
+/// The structured payload and optional details share a JSON object.
+private struct StructuredDataDTO: Codable, Hashable {
+    enum Payload: Hashable {
+        case stat(value: String, sub: String?)
+        case list(items: [String])
+        case quote(text: String)
+        case workout(
+            entries: [WorkoutEntry], durationSeconds: Int?, activity: String?, effort: WorkoutEffort?, healthUUID: String?
+        )
+        case healthImport(uuid: String)
+        case details
+        case unknown
 
-    /// True for the variants that map to a `MockNote.Content` case.
-    var isContentVariant: Bool {
-        switch self {
-        case .stat, .list, .quote:                return true
-        case .workout, .healthImport, .unknown:   return false
+        var isContentVariant: Bool {
+            switch self {
+            case .stat, .list, .quote: return true
+            case .workout, .healthImport, .details, .unknown: return false
+            }
         }
     }
 
+    let payload: Payload
+    let details: NoteDetails?
+    let isUnread: Bool
+
+    init(payload: Payload, details: NoteDetails?) {
+        self.payload = payload
+        self.details = details
+        self.isUnread = false
+    }
+
     private enum CodingKeys: String, CodingKey {
-        case kind, value, sub, items, text, entries, activity, effort
+        case kind, value, sub, items, text, entries, activity, effort, details
         case durationSeconds = "duration_s"
         case hkUUID = "hk_uuid"
     }
 
     private enum Kind: String, Codable {
-        case stat, list, quote, workout
+        case stat, list, quote, workout, details
         case healthImport = "health_import"
     }
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        guard let kind = try? c.decode(Kind.self, forKey: .kind) else {
-            // Forward-compat: a kind this build doesn't know about.
-            self = .unknown
+        guard let c = try? decoder.container(keyedBy: CodingKeys.self),
+              let kind = try? c.decode(Kind.self, forKey: .kind) else {
+            payload = .unknown
+            details = nil
+            isUnread = true
             return
         }
+        // Keep the recognized payload visible even if a newer detail value can't be read.
+        let unreadDetails: Bool
+        do {
+            details = try c.decodeIfPresent(NoteDetails.self, forKey: .details)
+            unreadDetails = false
+        } catch {
+            details = nil
+            unreadDetails = true
+        }
+        isUnread = unreadDetails || (kind == .details && details == nil)
         switch kind {
+        case .details:
+            payload = isUnread ? .unknown : .details
         case .stat:
-            self = .stat(
+            payload = .stat(
                 value: try c.decode(String.self, forKey: .value),
                 sub: try c.decodeIfPresent(String.self, forKey: .sub)
             )
         case .list:
-            self = .list(items: try c.decode([String].self, forKey: .items))
+            payload = .list(items: try c.decode([String].self, forKey: .items))
         case .quote:
-            self = .quote(text: try c.decode(String.self, forKey: .text))
+            payload = .quote(text: try c.decode(String.self, forKey: .text))
         case .workout:
-            self = .workout(
+            payload = .workout(
                 entries: try c.decodeIfPresent([WorkoutEntry].self, forKey: .entries) ?? [],
                 durationSeconds: try c.decodeIfPresent(Int.self, forKey: .durationSeconds),
                 activity: try c.decodeIfPresent(String.self, forKey: .activity),
@@ -1332,13 +1342,16 @@ private enum StructuredDataDTO: Codable, Hashable {
                 healthUUID: try c.decodeIfPresent(String.self, forKey: .hkUUID)
             )
         case .healthImport:
-            self = .healthImport(uuid: try c.decodeIfPresent(String.self, forKey: .hkUUID) ?? "")
+            payload = .healthImport(uuid: try c.decodeIfPresent(String.self, forKey: .hkUUID) ?? "")
         }
     }
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
-        switch self {
+        try c.encodeIfPresent(details, forKey: .details)
+        switch payload {
+        case .details:
+            try c.encode(Kind.details, forKey: .kind)
         case .stat(let value, let sub):
             try c.encode(Kind.stat, forKey: .kind)
             try c.encode(value, forKey: .value)

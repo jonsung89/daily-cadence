@@ -142,11 +142,10 @@ final class WorkoutFlowUITests: XCTestCase {
         // Timeline should show the workout summary from the card: the
         // exercise row with its top set, and the aggregate line whose
         // trailing figure is VOLUME (225 lb × 5 reps = 1,125 lb).
-        let exerciseRow = app.staticTexts["UITest Squat"].firstMatch
-        XCTAssertTrue(exerciseRow.waitForExistence(timeout: 10), "Card should list the exercise")
-        let topSet = app.staticTexts["225 lb × 5"].firstMatch
-        XCTAssertTrue(topSet.waitForExistence(timeout: 3), "Card should show the top set")
-        let summaryRow = app.staticTexts["1 exercise · 1 set"].firstMatch
-        XCTAssertTrue(summaryRow.waitForExistence(timeout: 3), "Card should render the aggregate line")
+        // The card is one button, so its label carries all of its text.
+        let card = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "UITest Squat")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10), "Card should list the exercise")
+        XCTAssertTrue(card.label.contains("225 lb × 5"), "Card should show the top set, got: \(card.label)")
+        XCTAssertTrue(card.label.contains("1 exercise · 1 set"), "Card should show the totals, got: \(card.label)")
     }
 }

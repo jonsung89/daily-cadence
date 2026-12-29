@@ -215,6 +215,120 @@ struct NoteSyncTests {
         #expect(read.workoutActivity == "Hot yoga" && read.workoutEffort == .hard && read.workoutDurationSeconds == 3600)
     }
 
+    @Test(arguments: ["details", "workout", "health_import"])
+    func noteDetailsRoundTripThroughTheRepository(kind: String) async throws {
+        let server = StubServer()
+        let store = makeStore(server)
+        let repository = NotesRepository(client: server.client)
+        let details = NoteDetails(
+            mood: .good, feelings: ["Calm"], meal: .lunch, sleepMinutes: 420, sleepQuality: .good,
+            author: "Ada", pagesRead: 14, bookStatus: .reading, checklist: [.init(text: "Pack", isDone: true)]
+        )
+        let note = MockNote(
+            occurredAt: .now, type: kind == "workout" ? .workout : .mood,
+            content: .text(title: "Details", message: AttributedString("Body")),
+            workoutActivity: kind == "workout" ? "Yoga" : nil,
+            healthImportUUID: kind == "details" ? nil : "hk-1", details: details
+        )
+        store.add(note)
+        try await server.settle(store)
+
+        let structured = try #require(server.row(note.id)?["structured_data"] as? [String: Any])
+        #expect(structured["kind"] as? String == kind)
+        #expect(structured["details"] is [String: Any])
+        #expect(structured["hk_uuid"] as? String == note.healthImportUUID)
+        let fetched = try #require(try await repository.fetchForDay(userId: userId, day: .now).first)
+        #expect(fetched.details == details && fetched.unreadColumns.isEmpty)
+        #expect(fetched.healthImportUUID == note.healthImportUUID && fetched.workoutActivity == note.workoutActivity)
+        #expect(fetched.timelineMessage == note.timelineMessage)
+
+        var edited = fetched
+        edited.details = nil
+        store.update(edited)
+        try await server.settle(store)
+        let after = try #require(try await repository.fetchForDay(userId: userId, day: .now).first)
+        #expect(after.details == nil && after.healthImportUUID == note.healthImportUUID)
+        #expect(after.workoutActivity == note.workoutActivity)
+    }
+
+    @Test func detailsRoundTripAlongsideLegacyContent() async throws {
+        let server = StubServer()
+        let store = makeStore(server)
+        let repository = NotesRepository(client: server.client)
+        let details = NoteDetails(checklist: [.init(text: "Check")])
+        let variants: [MockNote.Content] = [
+            .stat(title: "Distance", value: "4 km", sub: "Trail"), .list(title: "Gear", items: ["Hat", "Boots"]),
+            .quote(text: "Keep walking"),
+        ]
+        let notes = variants.map {
+            MockNote(occurredAt: .now, type: .general, content: $0, details: details)
+        }
+        for note in notes { store.add(note) }
+        try await server.settle(store)
+
+        let fetched = try await repository.fetchForDay(userId: userId, day: .now)
+        for note in notes {
+            let read = try #require(fetched.first { $0.id == note.id })
+            #expect(read.content == note.content && read.details == details)
+        }
+    }
+
+    @Test(arguments: ["future_kind", "details", "workout", "health_import"])
+    func unreadDetailsSurviveALaterSave(kind: String) async throws {
+        let server = StubServer()
+        let store = makeStore(server)
+        let repository = NotesRepository(client: server.client)
+        let note = MockNote(occurredAt: .now, type: .general, content: .text(title: "Before"))
+        store.add(note)
+        try await server.settle(store)
+
+        let unreadPayload: [String: Any] = [
+            "kind": kind, "activity": "Yoga", "hk_uuid": "hk-future", "details": ["mood": 99],
+        ]
+        server.set(note.id, "structured_data", unreadPayload)
+        let fetched = try #require(try await repository.fetchForDay(userId: userId, day: .now).first)
+        #expect(fetched.timelineTitle == "Before" && fetched.details == nil)
+        #expect(fetched.unreadColumns.contains(.structuredData))
+        #expect(fetched.workoutActivity == (kind == "workout" ? "Yoga" : nil))
+        let carriesHealthId = kind == "workout" || kind == "health_import"
+        #expect(fetched.healthImportUUID == (carriesHealthId ? "hk-future" : nil))
+
+        var edited = fetched
+        edited.content = .text(title: "After")
+        edited.details = NoteDetails(checklist: [.init(text: "Pack")])
+        store.update(edited)
+        try await server.settle(store)
+
+        let patch = try #require(server.requests.last(where: { $0.method == "PATCH" })).json
+        #expect(patch["structured_data"] == nil)
+        #expect(server.row(note.id)?["title"] as? String == "After")
+        let preserved = try #require(server.row(note.id)?["structured_data"] as? [String: Any])
+        #expect(preserved["kind"] as? String == kind)
+        #expect((preserved["details"] as? [String: Int])?["mood"] == 99)
+    }
+
+    @Test func twoQuickChecklistTapsBothReachTheSavedNote() async throws {
+        let server = StubServer()
+        let store = makeStore(server)
+        let first = NoteDetails.ChecklistItem(text: "Keys")
+        let second = NoteDetails.ChecklistItem(text: "Wallet")
+        let note = MockNote(
+            occurredAt: .now, type: .general, content: .text(title: "Pack"),
+            details: NoteDetails(checklist: [first, second])
+        )
+        store.add(note)
+        try await server.settle(store)
+
+        store.toggleChecklistItem(noteId: note.id, itemId: first.id)
+        store.toggleChecklistItem(noteId: note.id, itemId: second.id)
+        #expect(store.notes.first?.details?.checklist?.map(\.isDone) == [true, true])
+        store.toggleChecklistItem(noteId: note.id, itemId: first.id)
+        #expect(store.notes.first?.details?.checklist?.map(\.isDone) == [false, true])
+        try await server.settle(store)
+        let fetched = try #require(try await NotesRepository(client: server.client).fetchForDay(userId: userId, day: .now).first)
+        #expect(fetched.details?.checklist?.map(\.isDone) == [false, true])
+    }
+
     // MARK: - Failed and overlapping saves
 
     @Test func aNoteThatCannotBeSavedIsKeptAndSentLater() async throws {

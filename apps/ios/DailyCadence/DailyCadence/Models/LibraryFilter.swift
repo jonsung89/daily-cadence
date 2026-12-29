@@ -65,6 +65,12 @@ struct LibraryFilter: Equatable {
         var parts = [note.timelineTitle, note.type.title]
         if let message = note.timelineMessage { parts.append(String(message.characters)) }
         parts += note.tags
+        if let details = note.details {
+            parts += details.checklist?.map(\.text) ?? []
+            parts += details.feelings ?? []
+            if let author = details.author { parts.append(author) }
+            if let summary = details.summary(for: note.type, title: note.timelineTitle) { parts.append(summary) }
+        }
         parts += note.textBodyBlocks.compactMap { block in
             if case .media(let payload, _) = block.kind { return payload.caption }
             return nil

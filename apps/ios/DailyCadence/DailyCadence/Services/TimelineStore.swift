@@ -437,6 +437,7 @@ final class TimelineStore {
     func add(_ note: MockNote) {
         let note = ExerciseStore.shared.withCurrentIds(note)
         show(note)
+        lastAddedNoteId = note.id
         log.info("Added note locally: type=\(note.type.rawValue)")
         record(note.id) {
             $0.note = note
@@ -444,6 +445,9 @@ final class TimelineStore {
         }
         announceIfElsewhere(note)
     }
+
+    /// The note most recently added on this phone.
+    private(set) var lastAddedNoteId: UUID?
 
     /// Replaces a note with `updated`, moving it to another day if its date
     /// changed. Works for any note, whichever day is on screen.
@@ -471,6 +475,17 @@ final class TimelineStore {
             }
         }
         if previous.flatMap(day(of:)) != day(of: updated) { announceIfElsewhere(updated) }
+    }
+
+    func toggleChecklistItem(noteId: UUID, itemId: UUID) {
+        let pending = outbox.changes[noteId]
+        guard pending?.isDeletion != true,
+              var note = findLoadedNote(by: noteId) ?? pending?.applied(to: nil),
+              var checklist = note.details?.checklist,
+              let index = checklist.firstIndex(where: { $0.id == itemId }) else { return }
+        checklist[index].isDone.toggle()
+        note.details?.checklist = checklist
+        update(note)
     }
 
     /// An exercise added here turned out to be on the server already, under
