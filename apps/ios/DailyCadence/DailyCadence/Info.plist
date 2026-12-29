@@ -325,7 +325,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>DailyCadence uses the camera so you can capture a photo or video for a note without leaving the app.</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>DailyCadence reads your steps, workouts, sleep, and heart data from Apple Health to show them on your Progress dashboard alongside what you log. Data from WHOOP, Oura, and Apple Watch appears automatically once they sync to Health.</string>
+	<string>DailyCadence reads your steps, workouts, sleep, and heart data from Apple Health to show them on your Progress page and to add heart rate and calories to the workouts you log. Those numbers are saved with your notes. Data from WHOOP, Oura, and Apple Watch appears automatically once they sync to Health.</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>DailyCadence does not write to your health data. This permission is only exercised by development builds to seed sample data in the iOS Simulator.</string>
 	<key>NSMicrophoneUsageDescription</key>

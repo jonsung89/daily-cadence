@@ -53,6 +53,7 @@ struct DashboardScreen: View {
                 healthGate
 
                 if health.connection == .connected {
+                    if health.needsHeartRate { heartRateCard }
                     statGrid
                     workoutsCard
                     healthFooter
@@ -449,13 +450,13 @@ struct DashboardScreen: View {
 
     @ViewBuilder
     private var workoutsCard: some View {
-        let sessions = scope == .today ? health.todayWorkouts : health.weekWorkouts
+        let sessions = health.weekSessions.filter { scope == .week || Calendar.current.isDateInToday($0.start) }
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 SectionLabel(scope == .today ? "Workouts today" : "Workouts this week")
                 Spacer()
                 if scope == .week, !sessions.isEmpty {
-                    let minutes = sessions.reduce(0) { $0 + $1.durationMinutes }
+                    let minutes = sessions.reduce(0) { $0 + ($1.summary.minutes ?? 0) }
                     Text("\(sessions.count) · \(minutes) min")
                         .font(.DS.sans(size: 12, weight: .regular))
                         .foregroundStyle(Color.DS.fg2)
@@ -487,7 +488,7 @@ struct DashboardScreen: View {
         .background(cardSurface)
     }
 
-    private func workoutRow(_ workout: HealthWorkout) -> some View {
+    private func workoutRow(_ workout: HealthSession) -> some View {
         HStack(spacing: 10) {
             Image(systemName: workout.systemImage)
                 .font(.system(size: 14, weight: .semibold))
@@ -512,16 +513,30 @@ struct DashboardScreen: View {
         .padding(.vertical, 7)
     }
 
-    private func workoutSubtitle(_ workout: HealthWorkout) -> String {
-        var parts = ["\(workout.durationMinutes) min"]
-        if let kcal = workout.energyKcal { parts.append("\(Int(kcal.rounded())) kcal") }
-        if let meters = workout.distanceMeters, meters > 100 {
-            let usesMiles = Locale.current.measurementSystem == .us
-            let v = usesMiles ? meters / 1609.344 : meters / 1000
-            parts.append(String(format: "%.1f %@", v, usesMiles ? "mi" : "km"))
-        }
-        parts.append(workout.sourceName)
+    private func workoutSubtitle(_ workout: HealthSession) -> String {
+        let summary = workout.summary
+        var parts = [summary.effortLine(showsLength: true)].compactMap(\.self)
+        if let bpm = summary.averageHeartRate { parts.append("\(bpm) bpm") }
+        parts.append(summary.source)
         return parts.joined(separator: " · ")
+    }
+
+    private var heartRateCard: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "heart.fill")
+                .foregroundStyle(Color.DS.sageDeep)
+            Text("Workouts can show your heart rate too.")
+                .font(.DS.sans(size: 14, weight: .regular))
+                .foregroundStyle(Color.DS.ink)
+            Spacer(minLength: 8)
+            Button("Allow") { Task { await health.connect() } }
+                .font(.DS.sans(size: 14, weight: .semibold))
+                .buttonStyle(.bordered)
+                .tint(Color.DS.sageDeep)
+                .accessibilityLabel("Allow heart rate from Apple Health")
+        }
+        .padding(14)
+        .background(cardSurface)
     }
 
     // MARK: - Progression mini-chart

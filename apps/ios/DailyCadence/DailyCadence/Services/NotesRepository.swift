@@ -111,6 +111,28 @@ final class NotesRepository {
         return notes
     }
 
+    /// The notes dated between `start` and `end`, oldest first. Background
+    /// photos aren't downloaded, as in `fetchAll`.
+    func fetchNotes(userId: UUID, from start: Date, to end: Date) async throws -> [MockNote] {
+        try await ensureNoteTypesLoaded()
+        async let colors = fetchColorBackgrounds()
+        let rows: [NoteRow] = try await fetchAllPages { from, to in
+            client.from("notes").select()
+                .eq("user_id", value: userId)
+                .is("deleted_at", value: nil)
+                .gte("occurred_at", value: start)
+                .lte("occurred_at", value: end)
+                .order("occurred_at").order("id")
+                .range(from: from, to: to)
+        }
+        let backgrounds = try await colors
+        var notes: [MockNote] = []
+        for row in rows {
+            if let note = await decode(row, backgrounds: backgrounds) { notes.append(note) }
+        }
+        return notes
+    }
+
     /// Every note, newest first, for Library. Background photos aren't
     /// downloaded (that's one request per note), so those notes come with
     /// `.background` in `unreadColumns`.

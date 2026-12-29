@@ -19,10 +19,15 @@ final class HealthStore {
     private(set) var week: [HealthDayMetrics] = []
     /// This week's workout sessions, newest first.
     private(set) var weekWorkouts: [HealthWorkout] = []
+    /// `weekWorkouts` with recordings of the same workout put together.
+    var weekSessions: [HealthSession] { HealthMatcher.sessions(from: weekWorkouts) }
+    /// Connected before the app could show heart rate, and not asked yet.
+    private(set) var needsHeartRate = false
     private(set) var isLoading = false
     private(set) var lastError: String?
     private(set) var lastRefreshed: Date? = nil
 
+    @ObservationIgnored private var refreshAgain = false
     private let source: HealthDataSource
     private let log = Logger(subsystem: "com.jonsung.DailyCadence", category: "HealthStore")
 
@@ -37,11 +42,6 @@ final class HealthStore {
         week.last(where: { Calendar.current.isDateInToday($0.day) })
     }
 
-    /// Workouts whose start falls on the current local day.
-    var todayWorkouts: [HealthWorkout] {
-        weekWorkouts.filter { Calendar.current.isDateInToday($0.start) }
-    }
-
     /// 7-day averages for the summary cards.
     var averageSleepHours: Double? { HealthMath.average(week.map(\.sleepHours)) }
     var averageSteps: Double? { HealthMath.average(week.map { $0.steps.map(Double.init) }) }
@@ -51,6 +51,7 @@ final class HealthStore {
     /// call on every dashboard appearance.
     func refreshConnection() async {
         connection = await source.connectionState()
+        needsHeartRate = connection == .connected ? await source.needsHeartRateRequest() : false
     }
 
     /// Presents the Health permission sheet, then pulls data.
@@ -65,13 +66,33 @@ final class HealthStore {
         await refresh()
     }
 
+    /// For the app opening and a workout being saved: whatever a watch, ring
+    /// or band has recorded finds its note without a visit to Progress.
+    func syncInBackground() {
+        guard !DevFlags.isUnitTesting else { return }
+        Task {
+            await refreshConnection()
+            await refresh()
+        }
+    }
+
     /// Pulls the last 7 days of metrics + workouts. No-op unless
     /// `connection == .connected`.
     func refresh() async {
         guard connection == .connected else { return }
-        if isLoading { return }
+        if isLoading {
+            // What this call is for may have changed since that one started.
+            refreshAgain = true
+            return
+        }
         isLoading = true
-        defer { isLoading = false }
+        defer {
+            isLoading = false
+            if refreshAgain {
+                refreshAgain = false
+                Task { await refresh() }
+            }
+        }
         do {
             let cal = Calendar.current
             let now = Date.now
@@ -85,11 +106,11 @@ final class HealthStore {
             lastRefreshed = now
             lastError = nil
             log.info("Health refresh: \(self.week.count) days, \(self.weekWorkouts.count) workouts")
-            // Auto-import new sessions as journal cards (dedupe by HK
-            // uuid; removed imports never return). Runs after the data
-            // lands so the dashboard never waits on inserts.
+            // Adds the sessions to the workouts they belong to, and the rest
+            // as cards. Runs after the data lands so the dashboard never
+            // waits on it.
             if let userId = AuthStore.shared.currentUserId {
-                await HealthAutoImporter.importNew(userId: userId, workouts: weekWorkouts)
+                await HealthAutoImporter.sync(userId: userId, workouts: weekWorkouts)
             }
         } catch {
             lastError = error.localizedDescription

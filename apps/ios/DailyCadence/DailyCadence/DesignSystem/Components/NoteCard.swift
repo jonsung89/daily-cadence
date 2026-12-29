@@ -359,7 +359,9 @@ struct NoteCard: View {
                         )
                         .padding(.top, 2)
                     }
-                    if isHealthImport {
+                    if let health = details?.health {
+                        HealthSummaryView(health: health, showsLength: workoutDurationSeconds == nil, foreground: cardForeground)
+                    } else if isHealthImport {
                         HealthImportChip(foreground: cardForeground)
                     }
                 }

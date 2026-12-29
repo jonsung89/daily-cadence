@@ -478,6 +478,7 @@ struct NoteEditorScreen: View {
             }
             // Keep a workout log available after changing the note's type.
             if draft.isWorkout {
+                WorkoutHealthSection(draft: draft, date: occurredAtForSave, noteId: editing?.id)
                 WorkoutLogSection(draft: draft, date: occurredAtForSave, noteId: editing?.id, isEnteringNumbers: $isEnteringNumbers)
             }
 
@@ -1066,6 +1067,10 @@ struct NoteEditorScreen: View {
                 TimelineStore.shared.add(note)
             } else {
                 TimelineStore.shared.update(note)
+            }
+            if note.type == .workout || note.hasWorkoutDetails {
+                HealthAutoImporter.removeCards(replacedBy: note)
+                HealthStore.shared.syncInBackground()
             }
         }
         clearSharedDraft()

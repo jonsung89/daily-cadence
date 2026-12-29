@@ -14,6 +14,10 @@ struct NoteDetails: Codable, Hashable {
     var pagesRead: Int?
     var bookStatus: BookStatus?
     var checklist: [ChecklistItem]?
+    /// What a watch, ring or band recorded during this workout.
+    var health: HealthSummary?
+    /// The user took the recorded numbers off. They aren't added again.
+    var healthHidden: Bool?
 
     enum Mood: Int, Codable, CaseIterable, Identifiable {
         case awful = 1, low, okay, good, great
@@ -72,6 +76,7 @@ struct NoteDetails: Codable, Hashable {
         if copy.author?.isEmpty == true { copy.author = nil }
         if (sleepMinutes ?? 0) <= 0 { copy.sleepMinutes = nil }
         if (pagesRead ?? 0) <= 0 { copy.pagesRead = nil }
+        if healthHidden == false { copy.healthHidden = nil }
         return copy == NoteDetails() ? nil : copy
     }
 
