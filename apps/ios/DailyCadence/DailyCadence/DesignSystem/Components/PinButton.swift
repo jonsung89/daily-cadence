@@ -13,10 +13,6 @@ import SwiftUI
 /// non-light/dark-flipping token) so the pin reads the same regardless
 /// of card background tint or theme.
 ///
-/// **Hit area.** The 13pt SF Symbol sits inside a 32pt frame so the tap
-/// target meets Apple HIG's 44pt minimum when combined with the card's
-/// existing edge padding. `.contentShape(Rectangle())` makes the empty
-/// padding tappable.
 struct PinButton: View {
     let isPinned: Bool
     let onToggle: () -> Void
@@ -27,7 +23,7 @@ struct PinButton: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(isPinned ? Color.DS.honey : Color.DS.fg2.opacity(0.45))
                 .rotationEffect(.degrees(isPinned ? 0 : -30))
-                .frame(width: 32, height: 32)
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

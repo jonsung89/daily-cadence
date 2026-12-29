@@ -41,6 +41,7 @@ struct StackedBoardView: View {
 
     @State private var expandedType: NoteType? = nil
     @Namespace private var stackNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -91,7 +92,7 @@ struct StackedBoardView: View {
     }
 
     private func toggle(_ type: NoteType) {
-        withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
+        withAnimation(reduceMotion ? .easeOut(duration: 0.16) : .snappy(duration: 0.28)) {
             expandedType = expandedType == type ? nil : type
         }
     }
@@ -123,91 +124,58 @@ private struct CollapsedStackCell: View {
         group.notes.count
     }
 
-    @ViewBuilder
     var body: some View {
-        // A single-card "stack" has nothing to expand into — render the
-        // fan without a tap handler so it doesn't pretend to be
-        // interactive.
-        if topNotes.count > 1 {
-            Button(action: onTap) { stackFan }
-                .buttonStyle(.plain)
-        } else {
-            stackFan
-        }
-    }
-
-    private var stackFan: some View {
-        // Newest card sits at the BOTTOM of the visual stack so the older
-        // layers peek out *above* it. Peeking-above stays visible regardless
-        // of whether the top card is taller than the cards beneath — peeking
-        // *below* would disappear behind a tall top card and the stack would
-        // look like a single card.
-        //
-        // **Phase E.5.27** — two coordinated changes:
-        //
-        // 1. `.padding(.top, depth × peek)` instead of `.offset(y: depth × 8)
-        //    + .padding(.bottom, topOffset)`. The previous form used a
-        //    visual-only offset that didn't participate in layout, so the
-        //    ZStack's reported frame ended at `max(card heights)` while the
-        //    newest card actually drew lower than that — and the cell
-        //    tacked on a `.padding(.bottom, ...)` to compensate. That
-        //    layout/visual mismatch is what `matchedGeometryEffect`
-        //    reads, so when one stack expanded the spring animation
-        //    propagated the warped frame into the opposite column and
-        //    cards over there shifted. Padding-top is layout-affecting:
-        //    the ZStack's frame now equals the newest card's true
-        //    visual bottom, anchors are accurate, and the cross-column
-        //    glitch goes away.
-        //
-        // 2. `peek` reduced from 8pt to 4pt per layer — the strip above
-        //    the newest's "header" was `(count − 1) × 8 = 16pt` for a
-        //    3-card stack and read as a visible gap before the newest's
-        //    content. At 4pt the strip drops to 4-8pt and reads as a
-        //    layered hint rather than a chunky gap. Older cards still
-        //    visibly peek; the rhythm is preserved.
-        let peek: CGFloat = 4
-        return ZStack(alignment: .top) {
+        ZStack(alignment: .top) {
             ForEach(Array(topNotes.enumerated()), id: \.element.id) { index, note in
-                // depth: how far behind the top card. 0 = oldest visible
-                // layer (highest in y), count-1 = newest (lowest in y).
-                let depth = topNotes.count - 1 - index
+                let isFront = index == 0
                 KeepCard(
                     note: note,
                     onRequestDelete: onRequestDelete.map { cb in { cb($0.id) } },
                     onTap: onRequestEdit.map { cb in { cb(note.id) } },
-                    mediaTapHandler: mediaTapHandler,
-                    onRequestEditMediaDetails: onRequestEditMediaDetails.map { cb in { cb($0.id) } }
+                    mediaTapHandler: isFront ? mediaTapHandler : nil,
+                    onRequestEditMediaDetails: onRequestEditMediaDetails.map { cb in { cb($0.id) } },
+                    showsActions: isFront,
+                    onExpandStack: totalCount > 1 ? onTap : nil
                 )
-                    .fixedSize(horizontal: false, vertical: true)
-                    .scaleEffect(1 - CGFloat(index) * 0.04)
-                    .padding(.top, CGFloat(depth) * peek)
-                    .opacity(1 - CGFloat(index) * 0.16)
-                    .zIndex(Double(topNotes.count - index))
-                    .matchedGeometryEffect(id: note.id, in: namespace, properties: .position)
+                .fixedSize(horizontal: false, vertical: true)
+                .scaleEffect(1 - CGFloat(index) * 0.04)
+                .padding(.top, CGFloat(topNotes.count - 1 - index) * 4)
+                .opacity(1 - CGFloat(index) * 0.16)
+                .zIndex(Double(topNotes.count - index))
+                .modifier(StackCardPosition(id: note.id, namespace: namespace))
+                .allowsHitTesting(isFront)
+                .accessibilityHidden(!isFront)
             }
-
         }
         .overlay(alignment: .topTrailing) {
-            // Phase E.5.23 — total-count badge in the upper-right corner
-            // when the stack has more than one card. Replaces the
-            // previous lower-right "+N hidden" badge with a single
-            // unambiguous count (Apple Notes / Photos folder pattern).
-            // Rendered as an overlay so it doesn't advertise an infinite
-            // vertical size back to the parent VStack column.
             if totalCount > 1 {
-                Text("\(totalCount)")
-                    .font(.DS.sans(size: 11, weight: .semibold))
-                    .foregroundStyle(Color.DS.ink.opacity(0.85))
-                    .frame(minWidth: 22, minHeight: 22)
-                    .padding(.horizontal, 6)
-                    .background(Capsule().fill(.ultraThinMaterial))
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(Color.DS.ink.opacity(0.12), lineWidth: 0.5)
-                    )
-                    .padding(8)
-                    .zIndex(Double(topNotes.count + 1))
+                Button(action: onTap) {
+                    Text("\(totalCount)")
+                        .font(.DS.sans(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.DS.ink)
+                        .padding(5)
+                        .background(.regularMaterial, in: .capsule)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Expand \(group.type.title) stack, \(totalCount) notes")
             }
+        }
+    }
+}
+
+private struct StackCardPosition: ViewModifier {
+    let id: UUID
+    let namespace: Namespace.ID
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        if reduceMotion {
+            content
+        } else {
+            content.matchedGeometryEffect(id: id, in: namespace, properties: .position)
         }
     }
 }
@@ -252,7 +220,7 @@ private struct ExpandedColumnSection: View {
                     // ZStack-clamped frame to its expanded twin and the
                     // text truncates to a single line.
                     .fixedSize(horizontal: false, vertical: true)
-                    .matchedGeometryEffect(id: note.id, in: namespace, properties: .position)
+                    .modifier(StackCardPosition(id: note.id, namespace: namespace))
             }
             HStack {
                 Spacer(minLength: 0)
@@ -262,7 +230,7 @@ private struct ExpandedColumnSection: View {
                         .font(.DS.sans(size: 11, weight: .semibold))
                         .foregroundStyle(Color.DS.fg2)
                         .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
+                        .frame(minHeight: 44)
                         .background(Capsule().fill(Color.DS.bg2))
                         .overlay(Capsule().stroke(Color.DS.border1, lineWidth: 1))
                 }

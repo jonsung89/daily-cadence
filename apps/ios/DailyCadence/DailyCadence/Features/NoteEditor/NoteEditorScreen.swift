@@ -2,34 +2,7 @@ import SwiftUI
 import PhotosUI
 import AVFoundation
 
-/// The Create / Edit Note sheet — Phases C through E.2.2.
-///
-/// Currently scoped to:
-/// - Horizontal type picker (one of the five default `NoteType`s)
-/// - Title field — plain `String`, autofocused on present, styled by the
-///   per-field `titleStyle: TextStyle?` (font + color apply uniformly)
-/// - Optional rich-text **message** — `AttributedString` with per-character
-///   runs (font + foregroundColor + size). Edited via SwiftUI's iOS 26
-///   `TextEditor(text:selection:)` API.
-/// - **Compact `StyleToolbar`** (Phase E.2.2) — always-visible icon bar
-///   above the keyboard with `Aa` font · `●` color · `↕` size · `🖼` bg
-///   buttons. Tapping a styling icon expands a single panel above the bar
-///   (~70pt) with the full picker; tapping `🖼` opens the existing
-///   `BackgroundPickerView` sheet (no inline panel — too much UI).
-/// - **Vertical size slider** floats on the canvas right edge only when
-///   the toolbar's Size panel is active.
-/// - Cancel / Save buttons in the nav bar.
-///
-/// **Draft recovery (Phase E.2.1).** All editor state lives on
-/// `NoteDraftStore.shared` rather than on this view. An accidental sheet
-/// dismissal (swipe-down / tap outside) leaves the draft intact, so the
-/// next FAB tap restores the user's in-progress note. Save and Cancel both
-/// `clear()` the store explicitly. Whatever is open when the app leaves the
-/// foreground, edits included, also goes to disk: see `DraftStorage`.
-///
-/// Saved notes go to `TimelineStore.shared`; the timeline re-renders
-/// automatically via Observation. The current wall-clock time is used as
-/// the note's `time` string. Date/time picking lands when backdating ships.
+/// Creates or edits a note, keeping in-progress changes available as a draft.
 struct NoteEditorScreen: View {
     @Environment(\.dismiss) private var dismiss
     /// Phase E.5.22 — drives the scheme-aware default-tint opacity in
@@ -37,6 +10,8 @@ struct NoteEditorScreen: View {
     /// dark-mode treatment.
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// When non-nil, the editor is opened in **edit mode** — pre-populated
     /// with this note's data on appear, and Save calls `TimelineStore.update`
@@ -122,7 +97,6 @@ struct NoteEditorScreen: View {
     }
 
     @State private var isBackgroundPickerPresented = false
-    /// On a workout, tags are in the bottom bar.
     @State private var isTagPickerPresented = false
     /// Which of the toolbar's three styling panels is currently expanded
     /// (font/color/size) — `nil` when collapsed. The size slider on the
@@ -189,8 +163,7 @@ struct NoteEditorScreen: View {
             // single source of vertical scroll.
             ScrollView(.vertical) {
                 VStack(spacing: 0) {
-                    typePicker
-                    Divider().background(Color.DS.border1)
+                    editorChips
                     form
                 }
             }
@@ -211,10 +184,10 @@ struct NoteEditorScreen: View {
                         )
                     )
                     .padding(.trailing, 4)
-                    .transition(.opacity.combined(with: .move(edge: .trailing)))
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .trailing)))
                 }
             }
-            .animation(.easeOut(duration: 0.18), value: expandedPanel)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: expandedPanel)
             .navigationTitle(navTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbarContent }
@@ -229,10 +202,10 @@ struct NoteEditorScreen: View {
                         onSelectFont: handleSelectFont,
                         onSelectColor: handleSelectColor,
                         expandedPanel: $expandedPanel,
-                        backgroundPreview: AnyView(backgroundIconPreview),
                         onTapBackground: { isBackgroundPickerPresented = true },
                         onTapInsertImage: { isImagePickerPresented = true },
-                        onTapTags: draft.isWorkout ? { isTagPickerPresented = true } : nil,
+                        onTapChecklist: addChecklistItem,
+                        onTapTags: { isTagPickerPresented = true },
                         hasTags: !draft.tags.isEmpty
                     )
                 }
@@ -249,7 +222,7 @@ struct NoteEditorScreen: View {
             .sheet(isPresented: $isTypePickerSheetPresented) {
                 NoteTypePickerSheet(
                     selectedType: draft.selectedType,
-                    onSelect: { picked in draft.selectedType = picked }
+                    onSelect: changeType
                 )
             }
             .photosPicker(
@@ -306,9 +279,8 @@ struct NoteEditorScreen: View {
         // it away has to go through Cancel once there's something in it.
         .interactiveDismissDisabled(isImporting || (preset != nil && isDirty) || resuming != nil)
         .onAppear {
-            // The keyboard would cover what's in a workout, new or saved. Its
-            // title is already filled in.
-            if !draft.isWorkout { focusedField = .title }
+            lastEditedField = showsTitleField ? .title : .message
+            if focusesTitleOnOpen { focusedField = .title }
             DraftStorage.shared.markOpened(draftId)
         }
         // iOS can close an app in the background without warning.
@@ -316,7 +288,9 @@ struct NoteEditorScreen: View {
             if phase != .active { storeDraft() }
         }
         .onChange(of: focusedField) { _, newValue in
-            if let newValue { lastEditedField = newValue }
+            if let newValue {
+                lastEditedField = newValue
+            }
         }
         // Phase F.1.0 — per-mode drag-to-dismiss semantics. Edit mode
         // autosaves (Apple Notes pattern); create mode keeps the draft
@@ -397,150 +371,158 @@ struct NoteEditorScreen: View {
         }
     }
 
-    /// 18pt-circle preview rendered into the toolbar's `🖼` icon. Tag
-    /// default = the type pigment dot; explicit color = swatch dot;
-    /// image = a thumbnail of the photo.
-    @ViewBuilder
-    private var backgroundIconPreview: some View {
-        switch resolvedPreviewStyle {
-        case .none:
-            Circle().fill(draft.selectedType.color)
-        case .color(let swatch):
-            Circle().fill(swatch.color())
-        case .image(let data, _, let cacheKey):
-            if let uiImage = BackgroundImageCache.shared.image(forKey: cacheKey, data: data) {
-                Image(uiImage: uiImage)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                Circle().fill(Color.DS.bg2)
-            }
-        }
-    }
-
-    // MARK: - Type picker (Phase F.1.2.picker — combo A+B)
-    //
-    // Compact horizontal pill showing the current selected type. Tap →
-    // presents `NoteTypePickerSheet` (searchable + flow-layout grid).
-    // The editor opens straight to writing; the user only interacts
-    // with the type picker when they explicitly want to change it.
-    // Apple Notes folder selector / Mail account selector pattern —
-    // small footprint (~32pt), unobtrusive, doesn't compete with the
-    // title field for visual priority. Scales to 7, 17, or 70 types
-    // without changing this UI.
-
-    private var typePicker: some View {
-        HStack {
-            Button {
-                isTypePickerSheetPresented = true
-            } label: {
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(draft.selectedType.color)
-                        .frame(width: 10, height: 10)
-                    Text(draft.selectedType.title)
-                        .font(.DS.sans(size: 13, weight: .medium))
-                        .foregroundStyle(Color.DS.ink)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Color.DS.fg2)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(
-                    Capsule().fill(Color.DS.bg2)
-                )
-                .overlay(
-                    Capsule().stroke(Color.DS.border1, lineWidth: 1)
-                )
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Note type: \(draft.selectedType.title). Double-tap to change.")
-            Spacer()
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-    }
-
-    // MARK: - Form
-
-    private var form: some View {
+    private var editorChips: some View {
         @Bindable var draft = draft
-        return VStack(alignment: .leading, spacing: 16) {
-            // Title field uses the user's titleStyle (or default Inter @ 22 semibold).
-            // `lineLimit(1...)` lets the title grow to as many lines as needed
-            // — outer ScrollView handles overflow.
-            TextField(
-                "",
-                text: $draft.title,
-                prompt: Text("Title")
-                    // Phase F.1.2.placeholder — `ink @ 0.4` reads as a
-                    // dynamic ghost against any canvas tint. The
-                    // previous default placeholder color (system
-                    // `secondaryLabel`) blended into warm tints like
-                    // book's coffee-brown.
-                    .foregroundColor(Color.DS.ink.opacity(0.4)),
-                axis: .vertical
-            )
-                .font(draft.titleStyle.resolvedFont(defaultFontId: "inter", size: 22, weight: .semibold))
-                .foregroundStyle(draft.titleStyle.resolvedColor(default: Color.DS.ink))
-                .lineLimit(1...)
-                .focused($focusedField, equals: .title)
-                .submitLabel(.next)
-
-            // A workout is about what was done, so that comes first and the
-            // writing goes below it.
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
+            typePicker
             if draft.isWorkout {
                 WorkoutTimeChip(start: occurredAtBinding, seconds: $draft.workoutDurationSeconds)
-                    .padding(.top, -8)
+            } else {
+                NoteTimeChip(date: occurredAtBinding)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 20)
+        .padding(.top, 4)
+    }
+
+    private var typePicker: some View {
+        Button {
+            isTypePickerSheetPresented = true
+        } label: {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(draft.selectedType.color)
+                    .frame(width: 9, height: 9)
+                Text(draft.selectedType.title)
+                    .font(.DS.sans(size: 13, weight: .medium))
+                    .foregroundStyle(Color.DS.ink)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Color.DS.fg2)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Color.DS.bg2.opacity(0.75), in: RoundedRectangle(cornerRadius: 18))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Note type, \(draft.selectedType.title)")
+        .accessibilityHint("Changes the note type")
+    }
+
+    private func changeType(_ type: NoteType) {
+        if type == .mood && draft.title.isEmpty && initialSnapshot.title.isEmpty {
+            if focusedField == .title { focusedField = nil }
+            if lastEditedField == .title { lastEditedField = .message }
+        }
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
+            draft.selectedType = type
+        }
+    }
+
+    private var showsTitleField: Bool {
+        draft.selectedType != .mood || !draft.title.isEmpty || !initialSnapshot.title.isEmpty
+    }
+
+    private var focusesTitleOnOpen: Bool {
+        !draft.isWorkout && ![NoteType.mood, .meal, .sleep].contains(draft.selectedType)
+    }
+
+    private var titlePrompt: String {
+        if let title = draft.autoTitle { return title }
+        switch draft.selectedType {
+        case .meal: return "What did you have?"
+        case .book: return "Book title"
+        default: return "Title"
+        }
+    }
+
+    private var bodyPrompt: String {
+        if draft.isWorkout || draft.selectedType == .mood || draft.selectedType == .sleep {
+            return "Add a note"
+        }
+        return draft.selectedType == .meal ? "What did you have?" : "What's on your mind?"
+    }
+
+    private var titleField: some View {
+        @Bindable var draft = draft
+        return TextField(
+            "Title",
+            text: $draft.title,
+            prompt: Text(titlePrompt).foregroundColor(Color.DS.ink.opacity(0.4)),
+            axis: .vertical
+        )
+        .font(draft.titleStyle.resolvedFont(defaultFontId: "inter", size: 22, weight: .semibold))
+        .foregroundStyle(draft.titleStyle.resolvedColor(default: Color.DS.ink))
+        .lineLimit(1...)
+        .frame(minHeight: 44)
+        .focused($focusedField, equals: .title)
+        .submitLabel(.next)
+        .accessibilityLabel(draft.selectedType == .book ? "Book title" : "Title")
+    }
+
+    private var form: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if draft.selectedType == .book {
+                titleField
+            }
+            typeDetails
+                .transition(.opacity)
+            if draft.selectedType != .book && showsTitleField {
+                titleField
+            }
+            // Keep a workout log available after changing the note's type.
+            if draft.isWorkout {
                 WorkoutLogSection(draft: draft, date: occurredAtForSave, noteId: editing?.id, isEnteringNumbers: $isEnteringNumbers)
-                    .padding(.top, -4)
             }
 
             messageEditor
-
             attachmentsStrip
+            if draft.hasMedia { trailerEditor }
 
-            // Phase E.5.18a — only render the trailing TextEditor once
-            // there are inline media blocks. Without media, `messageEditor`
-            // edits the only paragraph; both editors would be tied to
-            // the same block and confuse the user.
-            if draft.hasMedia {
-                trailerEditor
+            if draft.hasChecklist {
+                ChecklistSection(draft: draft)
             }
 
-            if !draft.isWorkout { occurredAtRow }
-
-            // Reminders v1 — slots are only meaningful when the note's
-            // `occurredAt` is in the future. Non-reminder notes (past
-            // dates / no schedule) keep their existing layout untouched.
-            // `occurredAtForSave`, not the picker's value: a note started
-            // while viewing next Friday is upcoming before its time is set.
             if occurredAtForSave > .now {
                 reminderSlots(occurredAt: occurredAtForSave)
             }
 
-            // Reminders v1 — auto-suggested tags from the title text.
-            // Single non-modal chip ("Suggested: #dental") above the
-            // tag input; tap adds, long-press dismisses for this draft.
-            // Spec §5.4.
-            if !suggestedTags.isEmpty {
-                tagSuggestionRow
-            }
-
-            // Tags — always present, not reminder-specific. Sits at the
-            // bottom so it stays the last metadata row regardless of
-            // whether the reminder slots are mounted.
-            // On a workout they're added from the bottom bar, and only take
-            // up room here once there are some.
-            if !draft.isWorkout || !draft.tags.isEmpty {
-                TagInput(tags: $draft.tags, noteType: draft.selectedType)
-            }
+            if !draft.tags.isEmpty { selectedTags }
+            let suggestions = suggestedTags
+            if !suggestions.isEmpty { tagSuggestionRow(suggestions) }
         }
         .padding(.horizontal, 20)
-        .padding(.top, 20)
+        .padding(.top, 10)
         .padding(.bottom, 16)
         .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    @ViewBuilder
+    private var typeDetails: some View {
+        @Bindable var draft = draft
+        switch draft.selectedType {
+        case .mood:
+            MoodNoteSection(details: $draft.details)
+        case .meal:
+            MealNoteSection(meal: $draft.details.meal) { isImagePickerPresented = true }
+        case .sleep:
+            SleepNoteSection(details: $draft.details, wake: occurredAtBinding)
+        case .book:
+            BookNoteSection(details: $draft.details)
+        default:
+            EmptyView()
+        }
+    }
+
+    private func addChecklistItem() {
+        expandedPanel = nil
+        draft.addChecklistItem()
     }
 
     /// "Type after the images" TextEditor (Phase E.5.18a). Bound to
@@ -565,11 +547,12 @@ struct NoteEditorScreen: View {
                 .scrollContentBackground(.hidden)
                 .scrollDisabled(true)
                 .focused($focusedField, equals: .trailer)
+                .accessibilityLabel("Additional note text")
                 // Mirrors the messageEditor's tight 40pt minHeight —
                 // empty-state placeholder still readable, no wasted
                 // reserved space below the photo when the user starts
                 // typing in the trailer.
-                .frame(minHeight: 40)
+                .frame(minHeight: 44)
         }
     }
 
@@ -640,7 +623,7 @@ struct NoteEditorScreen: View {
             }
             Divider()
             Button(role: .destructive) {
-                withAnimation(.easeOut(duration: 0.18)) {
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.18)) {
                     draft.removeBlock(id: blockId)
                 }
             } label: {
@@ -694,7 +677,7 @@ struct NoteEditorScreen: View {
                     } else {
                         // Video (or image whose data couldn't decode) —
                         // insert directly without cropping.
-                        withAnimation(.easeOut(duration: 0.2)) {
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
                             _ = draft.insertMedia(payload, size: .medium)
                         }
                     }
@@ -727,7 +710,7 @@ struct NoteEditorScreen: View {
                     range: range
                 )
                 await MainActor.run {
-                    withAnimation(.easeOut(duration: 0.2)) {
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
                         _ = draft.insertMedia(payload, size: .medium)
                     }
                 }
@@ -752,7 +735,7 @@ struct NoteEditorScreen: View {
         let croppedPayload = MediaImporter.croppedPayload(
             result.data, aspectRatio: result.aspectRatio, from: pending
         )
-        withAnimation(.easeOut(duration: 0.2)) {
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
             _ = draft.insertMedia(croppedPayload, size: .medium)
         }
         pendingCropPayload = nil
@@ -823,7 +806,7 @@ struct NoteEditorScreen: View {
             if draft.message.characters.isEmpty {
                 // TextEditor has no built-in placeholder API, so we overlay
                 // one that hides as soon as the user types anything.
-                Text(draft.isWorkout ? "Add a note" : "What's on your mind?")
+                Text(bodyPrompt)
                     .font(.DS.sans(size: 16, weight: .regular))
                     // `ink @ 0.4` reads as a ghost across light/dark
                     // schemes AND cuts through saturated type tints
@@ -839,13 +822,14 @@ struct NoteEditorScreen: View {
                 .scrollContentBackground(.hidden)  // let previewBackground show through
                 .scrollDisabled(true)               // outer ScrollView scrolls
                 .focused($focusedField, equals: .message)
+                .accessibilityLabel("Note text")
                 // Phase E.5.18 → E.5.18d — dropped from 160 → 60 → 40.
                 // 60pt still left ~25pt of empty space below a short
                 // typed message before the inline image, making the
                 // photo feel disconnected from the text. 40pt is tight
                 // enough to wrap one-line content while still leaving
                 // a clear tap target for the empty-state placeholder.
-                .frame(minHeight: 40)
+                .frame(minHeight: 44)
         }
     }
 
@@ -919,8 +903,14 @@ struct NoteEditorScreen: View {
         }
     }
 
+    /// Only the shared draft outlives this page. Emptying any other would show
+    /// as a blank note while the page slides away.
+    private func clearSharedDraft() {
+        if draft === NoteDraftStore.shared { draft.clear() }
+    }
+
     private func discard() {
-        draft.clear()
+        clearSharedDraft()
         didDiscard = true
         removeStoredDraft()
         dismiss()
@@ -1078,7 +1068,7 @@ struct NoteEditorScreen: View {
                 TimelineStore.shared.update(note)
             }
         }
-        draft.clear()
+        clearSharedDraft()
         didCommit = true
         removeStoredDraft()
         dismiss()
@@ -1134,44 +1124,6 @@ struct NoteEditorScreen: View {
         Binding(get: { occurredAtForSave }, set: { draft.occurredAt = $0 })
     }
 
-    /// Phase F.0.3 — date + time picker row at the bottom of the form.
-    /// Bound to `draft.occurredAt` via a computed binding that falls back
-    /// to `defaultOccurredAt`. SwiftUI's `.compact` style renders as a
-    /// single line that opens a popover with a calendar grid + time
-    /// wheels — Apple-standard daily picker.
-    private var occurredAtRow: some View {
-        @Bindable var draft = draft
-        return HStack(spacing: 10) {
-            Image(systemName: "clock")
-                .font(.system(size: 14, weight: .regular))
-                .foregroundStyle(Color.DS.ink.opacity(0.55))
-            Text("Time")
-                .font(.DS.body)
-                .foregroundStyle(Color.DS.ink)
-            Spacer(minLength: 8)
-            DatePicker(
-                "Time",
-                selection: occurredAtBinding,
-                displayedComponents: [.date, .hourAndMinute]
-            )
-            .datePickerStyle(.compact)
-            .labelsHidden()
-            // Keep the system pills' text in our ink token so the
-            // selected date/time reads against the surface below.
-            .tint(Color.DS.ink)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        // Keep-style flat metadata row: translucent surface, no border.
-        // (The old opaque bg2 + border boxes read as heavy against the
-        // canvas; the softened wash keeps pill contrast fine.)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.DS.bg2.opacity(0.55))
-        )
-        .padding(.top, 8)
-    }
-
     // MARK: - Tag auto-suggestion (Reminders v1, §5.4)
 
     /// Computed each body invocation — re-runs whenever the title,
@@ -1188,39 +1140,55 @@ struct NoteEditorScreen: View {
         ).filter { !draft.dismissedSuggestedTags.contains($0) }
     }
 
-    private var tagSuggestionRow: some View {
-        @Bindable var draft = draft
-        return HStack(spacing: 6) {
-            Image(systemName: "sparkle")
-                .font(.system(size: 11, weight: .regular))
-                .foregroundStyle(Color.DS.sageDeep)
-            Text("Suggested:")
-                .font(.DS.sans(size: 13, weight: .regular))
-                .foregroundStyle(Color.DS.ink.opacity(0.65))
-            ForEach(suggestedTags, id: \.self) { tag in
+    private var selectedTags: some View {
+        FlowLayout(spacing: 6, rowSpacing: 0, alignment: .leading) {
+            ForEach(draft.tags, id: \.self) { tag in
+                Button {
+                    draft.tags.removeAll { $0 == tag }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(Tag.display(tag))
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .semibold))
+                    }
+                    .font(.DS.caption)
+                    .foregroundStyle(Color.DS.ink)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.DS.bg2.opacity(0.8), in: Capsule())
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Remove tag \(Tag.display(tag))")
+            }
+        }
+    }
+
+    private func tagSuggestionRow(_ suggestions: [String]) -> some View {
+        FlowLayout(spacing: 6, rowSpacing: 0, alignment: .leading) {
+            Text("Suggested")
+                .font(.DS.caption)
+                .foregroundStyle(Color.DS.fg2)
+                .frame(minHeight: 44)
+            ForEach(suggestions, id: \.self) { tag in
                 Button {
                     addSuggestion(tag)
                 } label: {
-                    Text("#\(tag)")
-                        .font(.DS.sans(size: 13, weight: .semibold))
+                    Text(Tag.display(tag))
+                        .font(.DS.caption)
                         .foregroundStyle(Color.DS.sageDeep)
                         .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(
-                            Capsule().fill(Color.DS.sageDeep.opacity(0.12))
-                        )
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Add tag \(Tag.display(tag))")
-                .simultaneousGesture(
-                    LongPressGesture(minimumDuration: 0.4)
-                        .onEnded { _ in dismissSuggestion(tag) }
-                )
+                .contextMenu {
+                    Button("Dismiss suggestion") { dismissSuggestion(tag) }
+                }
             }
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 6)
     }
 
     private func addSuggestion(_ tag: String) {
@@ -1234,10 +1202,7 @@ struct NoteEditorScreen: View {
 
     // MARK: - Reminder slots (Reminders v1, Chunk 3)
 
-    /// Renders the offset chips + repeat row beneath the date+time
-    /// picker. The parent (`form`) only mounts this view when
-    /// `draft.occurredAt` is in the future, so we trust we have a
-    /// meaningful date here.
+    /// Alert offsets and recurrence for an upcoming note.
     private func reminderSlots(occurredAt: Date) -> some View {
         @Bindable var draft = draft
         return VStack(alignment: .leading, spacing: 8) {
@@ -1251,8 +1216,7 @@ struct NoteEditorScreen: View {
     }
 
     private var repeatRow: some View {
-        @Bindable var draft = draft
-        return Button {
+        Button {
             isRepeatPickerSheetPresented = true
         } label: {
             HStack(spacing: 10) {
@@ -1270,16 +1234,19 @@ struct NoteEditorScreen: View {
                     .font(.system(size: 12, weight: .regular))
                     .foregroundStyle(Color.DS.ink.opacity(0.5))
             }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.DS.bg2.opacity(0.55))
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.DS.bg2.opacity(0.55))
-        )
+        .accessibilityLabel("Repeat")
+        .accessibilityValue(draft.repeatRule?.displayLabel ?? "Doesn't repeat")
         .sheet(isPresented: $isRepeatPickerSheetPresented) {
+            @Bindable var draft = draft
             RepeatPickerSheet(rule: $draft.repeatRule)
         }
     }

@@ -39,33 +39,7 @@ enum StyleToolbarPanel: Hashable {
     case size
 }
 
-/// Always-visible style toolbar pinned above the keyboard inside
-/// `NoteEditorScreen`. **Phase E.2.2** redesigned this from a tall
-/// always-on tray (~150pt) to a compact icon bar (~48pt) plus an
-/// optional expanded panel (~70pt) — the canvas reclaims ~100pt when no
-/// picker is open, which matters a lot on smaller phones.
-///
-/// **Layout**
-/// ```
-/// ┌──────────────────────────────────────────────┐ ← optional expanded
-/// │ FONT · MESSAGE                               │   panel (~70pt) —
-/// │ [Default] [Inter] [Playfair] [New York] …    │   only when
-/// └──────────────────────────────────────────────┘   `expandedPanel != nil`
-/// │ [Aa] [●] [↕]                       [🖼]      │ ← always-on icon
-/// └──────────────────────────────────────────────┘   bar (~48pt)
-/// ```
-///
-/// **Interaction**
-/// - Tap `Aa` / `●` / `↕` → toggles its expanded panel (closes any other).
-/// - Tap `🖼` → opens the existing `BackgroundPickerView` sheet (no inline
-///   panel — too much UI for the bar with photo picker + opacity).
-/// - The size slider lives on the canvas right edge (Instagram-Story
-///   aesthetic, kept) but only renders when `expandedPanel == .size`.
-///
-/// **Active-target indication.** The "STYLING TITLE/MESSAGE" label moved
-/// into the expanded panel's header so the icon bar stays minimal. The
-/// cursor in the editor canvas already tells the user which field is
-/// focused, so the label is only useful when a picker is actually open.
+/// The editor actions and expandable text style controls.
 struct StyleToolbar: View {
     let activeField: NoteEditorField
     let currentFontId: String?
@@ -73,20 +47,13 @@ struct StyleToolbar: View {
     let onSelectFont: (String?) -> Void
     let onSelectColor: (String?) -> Void
     @Binding var expandedPanel: StyleToolbarPanel?
-    /// Caller-provided preview content for the Background icon — usually a
-    /// small swatch dot or photo thumbnail. The toolbar doesn't know about
-    /// `MockNote.Background`; the editor renders the right preview.
-    let backgroundPreview: AnyView
     let onTapBackground: () -> Void
-    /// Phase E.5.18 — `+image` button. Fires when the user taps it to
-    /// insert an inline media block into the note's body. Optional so
-    /// callers that don't support inline attachments can omit the icon.
-    let onTapInsertImage: (() -> Void)?
-    /// Set on a workout, where the bar is the one place for everything that
-    /// isn't the workout: photo, tags, text style, background. Font, color and
-    /// size then share the "Aa" button.
-    let onTapTags: (() -> Void)?
+    let onTapInsertImage: () -> Void
+    let onTapChecklist: () -> Void
+    let onTapTags: () -> Void
     let hasTags: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let fonts: [NoteFontDefinition]
     private let swatches: [Swatch]
@@ -99,10 +66,10 @@ struct StyleToolbar: View {
         onSelectFont: @escaping (String?) -> Void,
         onSelectColor: @escaping (String?) -> Void,
         expandedPanel: Binding<StyleToolbarPanel?>,
-        backgroundPreview: AnyView,
         onTapBackground: @escaping () -> Void,
-        onTapInsertImage: (() -> Void)? = nil,
-        onTapTags: (() -> Void)? = nil,
+        onTapInsertImage: @escaping () -> Void,
+        onTapChecklist: @escaping () -> Void,
+        onTapTags: @escaping () -> Void,
         hasTags: Bool = false,
         fontRepository: FontRepository = .shared,
         paletteRepository: PaletteRepository = .shared
@@ -113,9 +80,9 @@ struct StyleToolbar: View {
         self.onSelectFont = onSelectFont
         self.onSelectColor = onSelectColor
         self._expandedPanel = expandedPanel
-        self.backgroundPreview = backgroundPreview
         self.onTapBackground = onTapBackground
         self.onTapInsertImage = onTapInsertImage
+        self.onTapChecklist = onTapChecklist
         self.onTapTags = onTapTags
         self.hasTags = hasTags
         self.fonts = fontRepository.allFonts()
@@ -137,7 +104,7 @@ struct StyleToolbar: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 6)
                         .glassEffect(.regular, in: .rect(cornerRadius: 24, style: .continuous))
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 }
                 iconBar
                     .glassEffect(.regular, in: .rect(cornerRadius: 26, style: .continuous))
@@ -145,59 +112,22 @@ struct StyleToolbar: View {
         }
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
-        .animation(.easeOut(duration: 0.2), value: expandedPanel)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: expandedPanel)
     }
 
-    /// Reusable floating-pill background — iOS 26 "Liquid Glass" style.
-    ///
-    /// Layered look:
-    /// 1. **`.ultraThinMaterial` fill** — the translucent base that auto-
-    ///    adapts to light/dark and shows what's behind through frosted blur.
-    /// 2. **Inner rim highlight** — a top-to-bottom white gradient stroked
-    ///    on the edge that catches the "light" the way Apple's iOS 26 glass
-    ///    surfaces do (most visible on the upper edge). Without this the
-    ///    pill reads as a tinted rectangle rather than a glass surface.
-    /// 3. **Hairline outer border** — very subtle (`border1` @ 0.25)
-    ///    grounds the pill against any backdrop without competing with
-    ///    the rim highlight.
-    /// 4. **Soft drop shadow** — slight lift off the keyboard, also iOS 26.
-    // MARK: - Icon bar
-
     private var iconBar: some View {
-        // Phase E.5.19 — fits inside the floating pill with horizontal
-        // padding for icon-to-edge breathing room. Outer pill background
-        // is applied in `body`. Vertical padding compresses since the
-        // pill itself sits above the keyboard with its own spacing.
         HStack(spacing: 4) {
-            if let onTapTags {
-                Group {
-                    if onTapInsertImage != nil { insertImageIcon }
-                    plainIcon(hasTags ? "tag.fill" : "tag", label: "Tags", action: onTapTags)
-                    fontIcon
-                        .accessibilityLabel("Text style")
-                    plainIcon("paintpalette", label: "Background", action: onTapBackground)
-                }
-                .frame(maxWidth: .infinity)
-            } else {
-                fontIcon
-                colorIcon
-                sizeIcon
-                Spacer(minLength: 0)
-                if onTapInsertImage != nil {
-                    insertImageIcon
-                }
-                backgroundIcon
+            Group {
+                plainIcon("photo.badge.plus", label: "Add photo or video", action: onTapInsertImage)
+                plainIcon("checklist", label: "Add checklist item", action: onTapChecklist)
+                plainIcon(hasTags ? "tag.fill" : "tag", label: "Tags", action: onTapTags)
+                textStyleIcon
+                plainIcon("paintpalette", label: "Background", action: onTapBackground)
             }
+            .frame(maxWidth: .infinity)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-    }
-
-    /// Phase E.5.18 / E.5.19 — `+image` icon, bare on the floating
-    /// pill. Fires `onTapInsertImage` to start the inline-media
-    /// insertion flow (typically a PhotosPicker in the editor).
-    private var insertImageIcon: some View {
-        plainIcon("photo.badge.plus", label: "Insert image") { onTapInsertImage?() }
     }
 
     private func plainIcon(_ systemImage: String, label: String, action: @escaping () -> Void) -> some View {
@@ -205,17 +135,16 @@ struct StyleToolbar: View {
             Image(systemName: systemImage)
                 .font(.system(size: 18, weight: .regular))
                 .foregroundStyle(Color.DS.ink)
-                .frame(width: 44, height: 44)
+                .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
     }
 
-    private var fontIcon: some View {
-        // With tags in the bar this one button opens all three panels.
-        let isActive = onTapTags == nil ? expandedPanel == .font : expandedPanel != nil
-        return iconButton(isActive: isActive, action: { toggle(isActive ? expandedPanel ?? .font : .font) }) {
+    private var textStyleIcon: some View {
+        let isActive = expandedPanel != nil
+        return iconButton(isActive: isActive, action: { expandedPanel = isActive ? nil : .font }) {
             // Show "Aa" rendered in the user's current font so the icon
             // doubles as a live preview of the active choice.
             let def = currentFontId.flatMap { FontRepository.shared.font(id: $0) }
@@ -223,66 +152,7 @@ struct StyleToolbar: View {
                 .font(def?.font(size: 17).weight(.semibold) ?? .system(size: 17, weight: .semibold))
                 .foregroundStyle(isActive ? Color.DS.bg2 : Color.DS.ink)
         }
-        .accessibilityLabel("Font")
-    }
-
-    private var colorIcon: some View {
-        iconButton(isActive: expandedPanel == .color, action: { toggle(.color) }) {
-            ZStack {
-                let swatch = currentColorId.flatMap { PaletteRepository.shared.swatch(id: $0) }
-                Circle()
-                    .fill(swatch?.color() ?? Color.DS.bg1)
-                    .frame(width: 18, height: 18)
-                if swatch == nil {
-                    // Slash convention for "no color override," matching the
-                    // expanded color row's Default dot.
-                    Image(systemName: "line.diagonal")
-                        .font(.system(size: 16, weight: .regular))
-                        .foregroundStyle(expandedPanel == .color ? Color.DS.bg2 : Color.DS.fg2)
-                }
-                Circle()
-                    .strokeBorder(
-                        expandedPanel == .color ? Color.DS.bg2 : Color.DS.border1,
-                        lineWidth: 1
-                    )
-                    .frame(width: 20, height: 20)
-            }
-        }
-        .accessibilityLabel("Text color")
-    }
-
-    private var sizeIcon: some View {
-        iconButton(isActive: expandedPanel == .size, action: { toggle(.size) }) {
-            // Two stacked "A" glyphs imply scale — small over large is the
-            // common typographic affordance for "size."
-            HStack(alignment: .firstTextBaseline, spacing: 1) {
-                Text("A")
-                    .font(.system(size: 11, weight: .semibold))
-                Text("A")
-                    .font(.system(size: 17, weight: .semibold))
-            }
-            .foregroundStyle(expandedPanel == .size ? Color.DS.bg2 : Color.DS.ink)
-        }
-        .accessibilityLabel("Text size")
-    }
-
-    private var backgroundIcon: some View {
-        // Phase E.5.19 — bare on glass to match the other icons in the
-        // floating pill. The preview swatch/dot itself is the visual
-        // affordance; no surrounding chip.
-        Button(action: onTapBackground) {
-            backgroundPreview
-                .frame(width: 22, height: 22)
-                .clipShape(Circle())
-                .overlay(
-                    Circle()
-                        .strokeBorder(Color.DS.border1.opacity(0.6), lineWidth: 0.5)
-                )
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Background")
+        .accessibilityLabel("Text style")
     }
 
     /// Generic icon-bar button used for font / color / size.
@@ -311,23 +181,19 @@ struct StyleToolbar: View {
         .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 
-    private func toggle(_ panel: StyleToolbarPanel) {
-        expandedPanel = (expandedPanel == panel) ? nil : panel
-    }
-
     // MARK: - Expanded panel
 
     @ViewBuilder
     private func expandedPanelView(_ panel: StyleToolbarPanel) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             panelHeader(for: panel)
-            if onTapTags != nil {
-                Picker("Text style", selection: Binding(get: { panel }, set: { expandedPanel = $0 })) {
-                    ForEach([StyleToolbarPanel.font, .color, .size], id: \.self) { Text($0.headerLabel).tag($0) }
+            Picker("Text style", selection: Binding(get: { panel }, set: { expandedPanel = $0 })) {
+                ForEach([StyleToolbarPanel.font, .color, .size], id: \.self) {
+                    Text($0.headerLabel).tag($0)
                 }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 12)
             }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 12)
             switch panel {
             case .font:    fontRow
             case .color:   colorRow
@@ -542,10 +408,10 @@ private struct StyleToolbarPreviewHarness: View {
                 onSelectFont: { titleFontId = $0 },
                 onSelectColor: { titleColorId = $0 },
                 expandedPanel: $expanded,
-                backgroundPreview: AnyView(
-                    Circle().fill(Color.DS.sage)
-                ),
-                onTapBackground: {}
+                onTapBackground: {},
+                onTapInsertImage: {},
+                onTapChecklist: {},
+                onTapTags: {}
             )
         }
         .background(Color.DS.bg1)

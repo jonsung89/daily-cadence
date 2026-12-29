@@ -44,6 +44,7 @@ struct WorkoutTimeSheet: View {
     @Binding var seconds: Int?
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var end: Date { start.addingTimeInterval(TimeInterval(seconds ?? 0)) }
 
@@ -59,7 +60,7 @@ struct WorkoutTimeSheet: View {
                         ), displayedComponents: .hourAndMinute)
                     } else {
                         Button("Add end time") {
-                            withAnimation { seconds = WorkoutTime.suggestedSeconds(start: start) }
+                            withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { seconds = WorkoutTime.suggestedSeconds(start: start) }
                         }
                     }
                 } footer: {
@@ -79,7 +80,7 @@ struct WorkoutTimeSheet: View {
                 }
                 if seconds != nil {
                     Button("Remove end time", role: .destructive) {
-                        withAnimation { seconds = nil }
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { seconds = nil }
                     }
                 }
             }
@@ -100,7 +101,7 @@ struct WorkoutTimeSheet: View {
 
     @ViewBuilder
     private func lengthButton(_ length: Int) -> some View {
-        let button = Button(WorkoutTime.length(length)) { withAnimation { seconds = length } }
+        let button = Button(WorkoutTime.length(length)) { withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { seconds = length } }
             .controlSize(.regular)
             .frame(minHeight: 44)
         if seconds == length {

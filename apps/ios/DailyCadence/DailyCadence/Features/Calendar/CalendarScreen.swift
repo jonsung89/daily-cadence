@@ -1,26 +1,17 @@
 import SwiftUI
 
-/// Monthly overview of logged activity (wireframe Screen 6).
-///
-/// - Month grid with per-day pigment dots (one per note type present,
-///   capped at 4), day-mark emojis in the cell corner, and a sage ring
-///   on today — same visual language as the Today week strip.
-/// - Tap a day → jump to the Today tab at that date (works for empty
-///   days too: the timeline's empty state + FAB is the "create here"
-///   affordance).
-/// - Long-press a day → the shared day-mark emoji picker.
-/// - Arrows in the navigation bar or a horizontal swipe page months, the
-///   calendar button jumps to any month, and "Today" appears when another
-///   month is showing.
-///
-/// Data: `MonthSummaryStore` (stale-while-revalidate per month + ±1
-/// month prefetch) — one narrow query per month, nothing heavier.
 struct CalendarScreen: View {
     /// Host-provided navigation: land the user on the Today tab at
     /// this date. Mirrors `TimelineScreen.onOpenSettings`.
     var onOpenDay: (Date) -> Void = { _ in }
 
     @State private var displayedMonth = MonthGridModel.monthStart(containing: .now, calendar: .current)
+    @State private var selectedDay = Calendar.current.startOfDay(for: .now)
+    @State private var awaitsDefaultDay = false
+    @ScaledMetric(relativeTo: .body) private var cellHeight = 56.0
+    @Namespace private var selectionMarker
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     /// +1 when navigating forward (next month slides in from trailing),
     /// -1 backward. Drives the asymmetric slide transition.
     @State private var slideDirection: Int = 1
@@ -51,27 +42,42 @@ struct CalendarScreen: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 6)
 
-                legend
-                    .padding(.horizontal, 20)
-                    .padding(.top, 18)
+                ZStack(alignment: .topLeading) {
+                    CalendarDayPreview(day: selectedDay, onOpenDay: onOpenDay)
+                        .id(selectedDay)
+                        .transition(reduceMotion ? .opacity : .offset(y: 8).combined(with: .opacity))
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
             }
             .padding(.bottom, 24)
         }
         .background(Color.DS.bg1)
+        .sensoryFeedback(.selection, trigger: selectedDay)
+        .onChange(of: MonthSummaryStore.shared.byMonth[displayedMonth]) { _, summary in
+            guard awaitsDefaultDay, summary != nil else { return }
+            chooseDay(firstLoggedDay(in: displayedMonth) ?? displayedMonth)
+        }
         .task(id: MonthLoadKey(
             userId: AuthStore.shared.currentUserId,
             month: displayedMonth
         )) {
             guard let userId = AuthStore.shared.currentUserId else { return }
-            await MonthSummaryStore.shared.load(userId: userId, month: displayedMonth)
+            let month = displayedMonth
+            await MonthSummaryStore.shared.load(userId: userId, month: month)
+            guard !Task.isCancelled, displayedMonth == month else { return }
+            if awaitsDefaultDay, !MonthSummaryStore.shared.isLoading(month: month) {
+                chooseDay(firstLoggedDay(in: month) ?? month)
+            }
             // Warm the neighbors so swipes render instantly.
             await MonthSummaryStore.shared.prefetch(
                 userId: userId,
-                month: MonthGridModel.addMonths(-1, to: displayedMonth, calendar: cal)
+                month: MonthGridModel.addMonths(-1, to: month, calendar: cal)
             )
+            guard !Task.isCancelled else { return }
             await MonthSummaryStore.shared.prefetch(
                 userId: userId,
-                month: MonthGridModel.addMonths(1, to: displayedMonth, calendar: cal)
+                month: MonthGridModel.addMonths(1, to: month, calendar: cal)
             )
         }
         .sheet(isPresented: $isJumpPickerPresented) {
@@ -111,10 +117,14 @@ struct CalendarScreen: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        if !isDisplayingCurrentMonth {
+        if !cal.isDateInToday(selectedDay) {
             ToolbarItem(placement: .topBarLeading) {
                 Button("Today") {
-                    navigate(to: MonthGridModel.monthStart(containing: .now, calendar: cal))
+                    if isDisplayingCurrentMonth {
+                        chooseDay(cal.startOfDay(for: .now))
+                    } else {
+                        navigate(to: MonthGridModel.monthStart(containing: .now, calendar: cal))
+                    }
                 }
             }
         }
@@ -139,8 +149,40 @@ struct CalendarScreen: View {
     private func navigate(to month: Date) {
         guard month != displayedMonth else { return }
         slideDirection = month > displayedMonth ? 1 : -1
-        withAnimation(.snappy(duration: 0.32)) {
+        let today = cal.startOfDay(for: .now)
+        let containsToday = cal.isDate(today, equalTo: month, toGranularity: .month)
+        let firstLogged = containsToday ? nil : firstLoggedDay(in: month)
+        awaitsDefaultDay = !containsToday && firstLogged == nil && MonthSummaryStore.shared.byMonth[month] == nil
+        withAnimation(selectionAnimation) {
             displayedMonth = month
+            selectedDay = containsToday ? today : (firstLogged ?? month)
+        }
+    }
+
+    private var selectionAnimation: Animation {
+        reduceMotion ? .easeInOut(duration: 0.18) : .snappy(duration: 0.32)
+    }
+
+    private func firstLoggedDay(in month: Date) -> Date? {
+        MonthGridModel.cells(forMonthContaining: month, calendar: cal)
+            .compactMap { $0 }
+            .first { !loggedTypes(for: $0).isEmpty }
+    }
+
+    private func loggedTypes(for day: Date) -> Set<NoteType> {
+        let timeline = TimelineStore.shared
+        if day == timeline.selectedDate, timeline.hasLoaded || !timeline.notes.isEmpty {
+            return Set(timeline.notes.map(\.type))
+        }
+        if let notes = timeline.notesByDay[day] { return Set(notes.map(\.type)) }
+        return MonthSummaryStore.shared.types(for: day)
+    }
+
+    private func chooseDay(_ day: Date) {
+        awaitsDefaultDay = false
+        guard selectedDay != day else { return }
+        withAnimation(selectionAnimation) {
+            selectedDay = day
         }
     }
 
@@ -168,12 +210,12 @@ struct CalendarScreen: View {
                     if let day {
                         dayCell(day)
                     } else {
-                        Color.clear.frame(height: 56)
+                        Color.clear.frame(height: max(44, cellHeight))
                     }
                 }
             }
             .id(displayedMonth)
-            .transition(.asymmetric(
+            .transition(reduceMotion ? .opacity : .asymmetric(
                 insertion: .move(edge: slideDirection > 0 ? .trailing : .leading).combined(with: .opacity),
                 removal: .move(edge: slideDirection > 0 ? .leading : .trailing).combined(with: .opacity)
             ))
@@ -185,6 +227,8 @@ struct CalendarScreen: View {
                     .transition(.opacity)
             }
         }
+        // Room for the outline of the days at the edges.
+        .padding(1)
         .clipped()
         .contentShape(Rectangle())
         .gesture(monthSwipe)
@@ -207,25 +251,39 @@ struct CalendarScreen: View {
     private func dayCell(_ day: Date) -> some View {
         let normalized = cal.startOfDay(for: day)
         let isToday = cal.isDateInToday(day)
-        let types = MonthSummaryStore.shared.types(for: normalized)
+        let types = loggedTypes(for: normalized)
         let emoji = DayMarkStore.shared.emoji(for: normalized)
         let hasActivity = !types.isEmpty
+        let isSelected = selectedDay == normalized
 
         return Button {
-            onOpenDay(normalized)
+            chooseDay(normalized)
         } label: {
             VStack(spacing: 3) {
                 Text(day.formatted(.dateTime.day()))
-                    .font(.DS.sans(size: 14, weight: isToday ? .bold : .medium))
-                    .foregroundStyle(isToday ? Color.DS.sageDeep : Color.DS.ink.opacity(hasActivity ? 0.95 : 0.65))
+                    .font(.DS.sans(size: 14, weight: isSelected || isToday ? .bold : .medium))
+                    .foregroundStyle(isSelected || isToday ? Color.DS.sageDeep : Color.DS.ink.opacity(hasActivity ? 0.95 : 0.65))
                 dotsRow(types)
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 56)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(hasActivity ? Color.DS.bg2 : Color.clear)
-            )
+            .frame(height: max(44, cellHeight))
+            .background {
+                if isSelected {
+                    let fill = RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.DS.sageSoft)
+                    if reduceMotion {
+                        fill.transition(.opacity)
+                    } else {
+                        fill.matchedGeometryEffect(id: displayedMonth, in: selectionMarker)
+                    }
+                }
+            }
+            .background {
+                if hasActivity {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.DS.bg2)
+                }
+            }
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .stroke(
@@ -240,13 +298,14 @@ struct CalendarScreen: View {
                         .offset(x: 2, y: -3)
                 }
             }
-            .scaleEffect(pressingDay == normalized ? 0.92 : 1.0)
+            .scaleEffect(!reduceMotion && pressingDay == normalized ? 0.92 : 1.0)
             .animation(.easeOut(duration: 0.12), value: pressingDay == normalized)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(accessibilityLabel(for: day, types: types, emoji: emoji, isToday: isToday))
-        .accessibilityHint("Opens this day.")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityHint("Shows notes for this day.")
         .accessibilityAction(named: "Mark this day") { markPickerDay = normalized }
         .onLongPressGesture(minimumDuration: 0.35, maximumDistance: 50) {
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -284,33 +343,6 @@ struct CalendarScreen: View {
         }
         if let emoji { parts.append("Marked \(emoji)") }
         return parts.joined(separator: ". ")
-    }
-
-    // MARK: - Legend
-
-    /// Compact legend of the types actually present in the displayed
-    /// month — with 12 possible types, a full fixed legend is noise;
-    /// this reads as "what filled my month."
-    @ViewBuilder
-    private var legend: some View {
-        let monthData = MonthSummaryStore.shared.byMonth[displayedMonth] ?? [:]
-        let present = monthData.values.reduce(into: Set<NoteType>()) { $0.formUnion($1) }
-        let ordered = NoteType.allCases.filter(present.contains)
-        if !ordered.isEmpty {
-            FlowLayout(spacing: 12, rowSpacing: 8, alignment: .leading) {
-                ForEach(ordered) { type in
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(type.color)
-                            .frame(width: 6, height: 6)
-                        Text(type.title)
-                            .font(.DS.sans(size: 11, weight: .regular))
-                            .foregroundStyle(Color.DS.fg2)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
     }
 }
 

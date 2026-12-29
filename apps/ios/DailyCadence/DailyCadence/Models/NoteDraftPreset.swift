@@ -32,6 +32,61 @@ struct NoteDraftPreset: Hashable, Sendable {
     /// ("New reminder" / "New workout").
     let navTitle: String
 
+    let details: NoteDetails?
+    let bodyText: String?
+    let tags: [String]?
+
+    init(
+        noteType: NoteType, occurredAt: Date?, titleSeed: String?, navTitle: String,
+        details: NoteDetails? = nil, bodyText: String? = nil, tags: [String]? = nil
+    ) {
+        self.noteType = noteType
+        self.occurredAt = occurredAt
+        self.titleSeed = titleSeed
+        self.navTitle = navTitle
+        self.details = details
+        self.bodyText = bodyText
+        self.tags = tags
+    }
+
+    static func log(_ type: NoteType) -> NoteDraftPreset {
+        log(type, now: .now, calendar: .current)
+    }
+
+    static func log(_ type: NoteType, now: Date, calendar: Calendar = .current) -> NoteDraftPreset {
+        switch type {
+        case .workout:
+            return workout(now: now, calendar: calendar)
+        case .appointment:
+            return reminder
+        case .meal:
+            let meal: NoteDetails.Meal
+            switch calendar.component(.hour, from: now) {
+            case ..<11: meal = .breakfast
+            case 11..<15: meal = .lunch
+            case 17..<22: meal = .dinner
+            default: meal = .snack
+            }
+            return NoteDraftPreset(
+                noteType: .meal, occurredAt: nil, titleSeed: nil, navTitle: "Log meal",
+                details: NoteDetails(meal: meal)
+            )
+        case .general, .media:
+            return NoteDraftPreset(noteType: type, occurredAt: nil, titleSeed: nil, navTitle: "New note")
+        default:
+            return NoteDraftPreset(
+                noteType: type, occurredAt: nil, titleSeed: nil, navTitle: "Log \(type.title.lowercased())"
+            )
+        }
+    }
+
+    static func again(_ note: MockNote) -> NoteDraftPreset {
+        NoteDraftPreset(
+            noteType: note.type, occurredAt: nil, titleSeed: note.timelineTitle, navTitle: log(note.type).navTitle,
+            details: note.details?.resetForRepeat.cleaned, tags: note.tags
+        )
+    }
+
     /// FAB → Reminder preset. Appointment type, scheduled for
     /// **tomorrow at 9:00 AM** in the user's local calendar.
     /// `ReminderOffsetCascade` will fill `notificationOffsets`

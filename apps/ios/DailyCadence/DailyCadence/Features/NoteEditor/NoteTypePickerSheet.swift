@@ -20,7 +20,7 @@ import SwiftUI
 struct NoteTypePickerSheet: View {
     /// Currently-selected type — drives the highlighted cell so the
     /// user can see which one they're on without re-deriving it.
-    let selectedType: NoteType
+    let selectedType: NoteType?
     /// Fires once when the user taps a grid cell. Caller is responsible
     /// for committing into the draft / form state.
     let onSelect: (NoteType) -> Void
@@ -33,14 +33,22 @@ struct NoteTypePickerSheet: View {
             ScrollView {
                 FlowLayout(spacing: 12, rowSpacing: 12, alignment: .center) {
                     ForEach(filteredTypes) { type in
-                        TypeChip(
-                            type: type,
-                            isSelected: type == selectedType,
-                            action: {
-                                onSelect(type)
-                                dismiss()
+                        if let selectedType {
+                            TypeChip(type: type, isSelected: type == selectedType) { select(type) }
+                        } else {
+                            Button {
+                                select(type)
+                            } label: {
+                                Label(type.logTitle, systemImage: type.systemImage)
+                                    .font(.DS.label)
+                                    .foregroundStyle(Color.DS.ink)
+                                    .padding(.horizontal, 12)
+                                    .frame(minHeight: 44)
+                                    .background(Color.DS.bg2, in: Capsule())
                             }
-                        )
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(type.logTitle)
+                        }
                     }
                 }
                 .padding(.horizontal, 16)
@@ -72,6 +80,11 @@ struct NoteTypePickerSheet: View {
         .presentationDragIndicator(.visible)
     }
 
+    private func select(_ type: NoteType) {
+        onSelect(type)
+        dismiss()
+    }
+
     /// User-pickable types matched against the live query. `.media` is
     /// excluded — bare media notes are auto-tagged on save by
     /// `MediaNoteEditorScreen` (Phase E.5.10) and shouldn't be a manual
@@ -80,7 +93,10 @@ struct NoteTypePickerSheet: View {
         let pickable = NoteType.textEditorPickable
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return pickable }
-        return pickable.filter { $0.title.lowercased().contains(q) }
+        return pickable.filter {
+            let title = selectedType == nil ? $0.logTitle : $0.title
+            return title.lowercased().contains(q)
+        }
     }
 }
 
@@ -92,4 +108,8 @@ struct NoteTypePickerSheet: View {
                 onSelect: { _ in }
             )
         }
+}
+
+extension NoteType {
+    var logTitle: String { self == .appointment ? "Reminder" : title }
 }

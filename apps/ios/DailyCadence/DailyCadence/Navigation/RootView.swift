@@ -220,7 +220,7 @@ struct RootView: View {
         let todayView = AppPreferencesStore.shared.defaultTodayView
         return TabView(selection: $selection) {
             Tab(todayView.title, systemImage: todayView.systemImage, value: RootTab.today) {
-                TimelineScreen(onOpenSettings: { selection = .settings })
+                TimelineScreen()
                     .reportsCardFrames(for: .today)
             }
             // A day tapped in the calendar or on a chart opens on Today, also

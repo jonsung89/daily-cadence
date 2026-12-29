@@ -2,22 +2,24 @@ import SwiftUI
 import PhotosUI
 import TipKit
 
-/// The Daily Timeline — primary surface of DailyCadence.
-///
-/// Matches wireframe Screen 2 + the Timeline.jsx prototype in the design
-/// system's mobile UI kit:
-/// - Navigation bar: which day this is, Today, board layout, Settings
-/// - Big serif date with arrows, the week strip
-/// - Segmented view switcher (Timeline | Board)
-/// - Timeline view: vertical rail of `NoteCard`s connected by a sage-dotted line
-/// - Board view: 2-column Keep-style masonry of `KeepCard`s
-/// - Glass add button floating at bottom-right to open the note editor
 struct TimelineScreen: View {
-    /// Optional closure invoked when the top-bar gear is tapped.
-    /// `RootView` wires this to switch the active `RootTab` to
-    /// `.settings`. Optional + default-nil so previews and any tests
-    /// that instantiate `TimelineScreen()` directly keep compiling.
-    var onOpenSettings: (() -> Void)? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.layoutDirection) private var layoutDirection
+    @Namespace private var editorNamespace
+
+    @State private var isAddSheetPresented = false
+    @State private var addChoice: AddSheet.Choice?
+    @State private var isKeyboardVisible = false
+    @State private var deletedFeedback = 0
+    @State private var creationBaseline: Set<UUID>?
+    @State private var lastDay = TimelineStore.shared.selectedDate
+    @State private var arrivingDay: Date?
+    @State private var dayDirection: CGFloat = 1
+    @State private var mediaEditorSource: TodayEditorSource = .camera
+    @State private var cameraCapture: MediaNoteEditorScreen.InitialMedia?
+
+    private var zoomNamespace: Namespace.ID? { reduceMotion ? nil : editorNamespace }
 
     @State private var viewMode: TimelineViewMode = AppPreferencesStore.shared.defaultTodayView
     @State private var boardLayout: BoardLayoutMode = .cards
@@ -31,69 +33,34 @@ struct TimelineScreen: View {
         let id = UUID()
         var preset: NoteDraftPreset?
         var resuming: SavedDraft?
+        var source: TodayEditorSource?
     }
 
     /// One-shot guard for the `-devPresentWorkoutEditor` auto-present
     /// (DEBUG/UI-test only; DevFlags hard-returns false in Release).
     @State private var didAutoPresentWorkoutEditor = false
 
-    /// Drives the photo/video editor flow when the user picks
-    /// "Photo or video" from the FAB menu (Phase E.3).
     @State private var isMediaPickerPresented = false
     @State private var mediaPickerItem: PhotosPickerItem?
 
-    /// Phase F.1.1b'.camera — drives the camera capture flow when the
-    /// user picks "Take Photo or Video" from the FAB menu. The captured
-    /// asset (image OR video URL) seeds `pendingCapture`; the editor
-    /// opens with that as its initial source.
     @State private var isCameraPresented = false
 
-    /// Phase F.1.2.cameraflow — drives the media editor's presentation
-    /// via `.sheet(item:)`. When non-nil, SwiftUI presents the editor
-    /// with this initial source. Setting this to a fresh
-    /// `InitialMedia(source: ...)` is the ONLY way to open the editor —
-    /// no separate `isMediaEditorPresented` boolean. Data-driven
-    /// presentation eliminates the cover-dismiss / sheet-present race
-    /// that lost the captured photo on first-ever camera trips
-    /// (UIKit's modal stack rejected the simultaneous transition).
     @State private var pendingCapture: MediaNoteEditorScreen.InitialMedia?
-
-    /// The note id the user has asked to delete (Phase E.5.15). When
-    /// non-nil, drives the `.confirmationDialog`. The card's
-    /// `.contextMenu` Delete action sets this; user confirmation in
-    /// the dialog calls `TimelineStore.shared.delete(noteId:)`.
-    @State private var pendingDeleteId: UUID? = nil
-
-    /// Phase F.1.2.caption — id of the media note whose caption + time
-    /// the user is editing. When non-nil, presents `MediaDetailsEditSheet`.
-    /// On save, the sheet's callback reconstructs the `MockNote` with an
-    /// updated payload + occurredAt and forwards to `TimelineStore.update`.
+    @State private var pendingDeleteId: UUID?
     @State private var editingMediaDetailsNoteId: UUID? = nil
 
-    /// Phase F.1.0 — note the user has tapped to view+edit. When
-    /// non-nil, presents `NoteEditorScreen(editing:)` as a sheet.
-    /// Tapped from `NoteCard` / `KeepCard`'s `onTap` closures via
-    /// `requestEdit(_:)`, which also filters out non-text variants
-    /// (their editing flow isn't built yet).
-    @State private var editingNote: MockNote? = nil
-
-    /// First-launch discoverability hint for the long-press → context
-    /// menu affordance. Auto-dismisses the first time the user pins or
-    /// deletes a card via the menu (see `CardActionsTip`).
-    private let cardActionsTip = CardActionsTip()
-
-    /// Date picker sheet presentation. Tapping the header date column
-    /// opens a graphical `DatePicker` so the user can jump to any day.
+    @State private var editingNote: MockNote?
+    @State private var editSource: TodayEditorSource?
     @State private var isDatePickerPresented = false
+    @State private var isHeaderScrolledAway = false
+    /// A note just added here, to bring into view.
+    @State private var addedNoteId: UUID?
+    @State private var lastAddedBefore: UUID?
 
-    /// Phase F.1.1b'.zoom — media viewer state lives at `RootView` so
-    /// the viewer overlay can render above the tab bar. The handler
-    /// is injected through environment; cards read it directly.
     @Environment(\.mediaTapHandler) private var mediaTapHandler
 
-    /// Read-through to `TimelineStore.shared.notes`. Reading inside `body`
-    /// registers this view as an observer of the @Observable store, so any
-    /// `add(_:)` call re-renders the timeline automatically.
+    private let cardActionsTip = CardActionsTip()
+
     private var notes: [MockNote] { TimelineStore.shared.notes }
 
     /// `true` while the initial / day-switch fetch is in flight. Drives
@@ -101,8 +68,6 @@ struct TimelineScreen: View {
     private var isLoadingNotes: Bool {
         !TimelineStore.shared.hasLoaded && !TimelineStore.shared.loadFailed
     }
-
-    @State private var isHeaderScrolledAway = false
 
     /// Notes the user has pinned (Phase E.5.15). Reading
     /// `PinStore.shared.pinnedIds` inside `body` registers this view as
@@ -153,222 +118,133 @@ struct TimelineScreen: View {
         editingMediaDetailsNoteId = noteId
     }
 
-    /// Phase F.1.0 — closure passed to text cards' `onTap:` parameter.
-    /// Looks up the tapped note by id and arms the editor sheet for
-    /// edit mode. Filters to `.text` content only — `.stat` / `.list` /
-    /// `.quote` aren't authored by the current editor and `.media` will
-    /// open `MediaViewerScreen` separately when wired (today, media-card
-    /// taps still go through `NoteCard`'s internal viewer presenter).
-    private func requestEdit(_ noteId: UUID) {
+    private func requestEdit(_ noteId: UUID, source: TodayEditorSource? = nil) {
         guard let note = TimelineStore.shared.notes.first(where: { $0.id == noteId }),
               case .text = note.content else { return }
+        editSource = source ?? .board(noteId)
         // Only a note missing its background photo has anything to wait for.
-        guard note.unreadColumns.contains(.background) else { return editingNote = note }
-        Task { editingNote = await TimelineStore.shared.completeNote(note) }
+        if note.unreadColumns.contains(.background) {
+            Task { editingNote = await TimelineStore.shared.completeNote(note) }
+        } else {
+            editingNote = note
+        }
     }
 
-    /// Convenience: only fire `requestEdit` for text-shaped notes. Cards
-    /// with non-text content (stat/list/quote/media) get `nil` here so
-    /// `onTapGesture` on their text scaffold no-ops. Media cards retain
-    /// their internal media-viewer tap.
-    private func tapHandler(for note: MockNote) -> (() -> Void)? {
+    private func tapHandler(for note: MockNote, source: TodayEditorSource? = nil) -> (() -> Void)? {
         guard case .text = note.content else { return nil }
-        return { requestEdit(note.id) }
+        return { requestEdit(note.id, source: source) }
     }
 
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    header
-                        .padding(.horizontal, 20)
-                        .padding(.top, 4)
-                        .padding(.bottom, 12)
+            ScrollViewReader { scroller in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        header
+                            .padding(.horizontal, 16)
 
-                    segmentedToggle
-                        .padding(.horizontal, 20)
-                        .padding(.bottom, cardsOrderBarVisible ? 12 : 16)
+                        if cardsOrderBarVisible {
+                            resetOrderRow
+                                .padding(.horizontal, 16)
+                        }
 
-                    // Inline banner-style discoverability tip. `TipView`
-                    // (vs `.popoverTip`) avoids the popover-placement
-                    // squeeze — there's no good spot for a floating
-                    // arrow here: above the toggle clips into the safe
-                    // area, below it covers the first card. As an
-                    // inline row the tip takes its own dedicated slice
-                    // of the layout and auto-disappears when its rules
-                    // invalidate (after the user pins/deletes once).
-                    TipView(cardActionsTip)
-                        .tipBackground(Color.DS.bg2)
-                        .padding(.horizontal, 20)
-                        .padding(.bottom, 12)
+                        content
+                            .padding(.horizontal, 16)
+                            .simultaneousGesture(
+                                DragGesture(minimumDistance: 30)
+                                    .onEnded { value in
+                                        guard viewMode == .timeline || boardLayout != .grouped || notes.isEmpty else { return }
+                                        let dx = value.translation.width
+                                        let dy = value.translation.height
+                                        guard abs(dx) > abs(dy) * 1.5, abs(dx) > 60 else { return }
+                                        let forward = layoutDirection == .leftToRight ? dx < 0 : dx > 0
+                                        shiftDay(forward ? 1 : -1)
+                                    }
+                            )
+                            .id(TimelineStore.shared.selectedDate)
+                            .transition(.opacity)
 
-                    if cardsOrderBarVisible {
-                        resetOrderRow
-                            .padding(.horizontal, 20)
-                            .padding(.bottom, 12)
-                            .transition(.opacity.combined(with: .move(edge: .top)))
+                        if notes.count >= 3, creationBaseline == nil, editingNote == nil {
+                            TipView(cardActionsTip)
+                                .tipBackground(Color.DS.bg2)
+                                .padding(.horizontal, 16)
+                        }
                     }
-
-                    content
-                        .padding(.horizontal, horizontalPadding(for: viewMode))
-                        // Phase F.0.3 — horizontal swipe between days,
-                        // scoped to the DAY CONTENT only (2026-07-22).
-                        // It used to sit on the whole ScrollView, which
-                        // meant a week-strip swipe fired BOTH the
-                        // strip's week paging (+7) and this day shift
-                        // (+1) — the "Tue 22 → Thu 30" drift.
-                        // `simultaneous` keeps vertical scroll working;
-                        // the horizontal-dominance guard (1.5× vertical,
-                        // 60pt minimum) keeps casual scrolls from
-                        // registering.
-                        .simultaneousGesture(
-                            DragGesture(minimumDistance: 30, coordinateSpace: .local)
-                                .onEnded { value in
-                                    let dx = value.translation.width
-                                    let dy = value.translation.height
-                                    guard abs(dx) > abs(dy) * 1.5, abs(dx) > 60 else { return }
-                                    TimelineStore.shared.shiftSelectedDate(byDays: dx > 0 ? -1 : 1)
-                                }
-                        )
-                        // Phase F.1.2.pageflip — `.id(selectedDate)`
-                        // forces SwiftUI to treat each day's content
-                        // as a new view identity, which lets the
-                        // crossfade transition fire on day-switches
-                        // rather than animating individual cards in/
-                        // out. Combined with the ±7 day prefetch in
-                        // RootView, the new day's notes are usually
-                        // already cached by the time the transition
-                        // starts — so the user sees content fade in,
-                        // not the empty state flash.
-                        .id(TimelineStore.shared.selectedDate)
-                        .transition(.opacity)
-                        // Phase F.1.2.pageflip — the day-switch
-                        // crossfade, scoped to the CONTENT subtree
-                        // (was on the whole ScrollView, which also
-                        // animated the header's chevron layout).
-                        .animation(.easeInOut(duration: 0.28), value: TimelineStore.shared.selectedDate)
+                    .padding(.vertical, 6)
+                }
+                .onChange(of: addedNoteId) { _, id in
+                    guard let id else { return }
+                    addedNoteId = nil
+                    withAnimation(reduceMotion ? nil : .smooth) { scroller.scrollTo(id, anchor: .center) }
                 }
             }
-            // Phase E.5.3 — iOS 17+ `.contentMargins(.bottom, _:, for: .scrollContent)`
-            // reserves a bottom buffer in the scrollable content area so
-            // the persistent FAB never overlaps the last card. 120pt
-            // covers the FAB's 56pt frame + 16pt bottom padding + ~48pt
-            // breathing room for the shadow. This is the iOS-native
-            // pattern (Apple Mail, Reminders, Google Keep iOS all keep
-            // the FAB persistent and rely on content insets); the
-            // hide-on-scroll trick is more Material Design than UIKit.
-            .contentMargins(.bottom, 120, for: .scrollContent)
             .background(Color.DS.bg1)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { toolbar }
+            .toolbarVisibility(.hidden, for: .navigationBar)
             // The big date is about this tall.
             .onScrollGeometryChange(for: Bool.self) {
-                $0.contentOffset.y + $0.contentInsets.top > 44
+                $0.contentOffset.y + $0.contentInsets.top > 48
             } action: { _, isPast in
-                isHeaderScrolledAway = isPast
+                withAnimation(.easeOut(duration: 0.18)) { isHeaderScrolledAway = isPast }
             }
-            // Phase F.0.3 — thin animated indeterminate progress bar at
-            // the very top of the timeline while the day fetch is in
-            // flight. Replaces the prior redacted-skeleton approach,
-            // which flashed in/out on every short day-switch and felt
-            // noisy. The bar transitions opacity smoothly and doesn't
-            // reorganize the layout when it appears or disappears.
+            .overlay(alignment: .top) {
+                if isHeaderScrolledAway { scrolledDate.transition(.opacity) }
+            }
+            .noticeToast(onView: selectDay, aboveBottomBar: true)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                captureBar
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 6)
+                    .background {
+                        // Cards fade out behind the bar, so its text stays readable.
+                        LinearGradient(
+                            stops: [.init(color: Color.DS.bg1.opacity(0), location: 0),
+                                    .init(color: Color.DS.bg1.opacity(0.9), location: 0.35),
+                                    .init(color: Color.DS.bg1, location: 1)],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                        .padding(.top, -20)
+                        .ignoresSafeArea(edges: .bottom)
+                        .allowsHitTesting(false)
+                    }
+                    .opacity(isKeyboardVisible ? 0 : 1)
+                    .allowsHitTesting(!isKeyboardVisible)
+                    .accessibilityHidden(isKeyboardVisible)
+            }
             .overlay(alignment: .top) {
                 if isLoadingNotes {
                     LoadingBar()
                         .transition(.opacity)
                 }
             }
-            .animation(.easeOut(duration: 0.2), value: isLoadingNotes)
+            .animation(.easeOut(duration: 0.18), value: isLoadingNotes)
             .animation(.easeOut(duration: 0.18), value: viewMode)
             .animation(.easeOut(duration: 0.18), value: boardLayout)
         }
-        // Phase F.1.1b'.zoom — viewer overlay lives at `RootView` so
-        // its z-order is above the TabBar. Cards pull the tap handler
-        // from `EnvironmentValues.mediaTapHandler` (injected by
-        // RootView).
-        .overlay(alignment: .bottomTrailing) {
-            // Menu attached directly to the FAB — popup anchors to the
-            // button itself rather than sliding up from the screen
-            // bottom (the prior `.confirmationDialog` placement felt
-            // disconnected from a bottom-right FAB). On iOS 26 the Menu
-            // gets the standard glass-styled popover.
-            //
-            // FAB stays persistent; the ScrollView's `.contentMargins`
-            // reserves a 120pt bottom buffer so the last card never
-            // ends up underneath the button. The viewer overlay (at
-            // RootView level) z-covers the FAB while presented — no
-            // explicit hide-on-present plumbing needed.
-            // SwiftUI's `Menu` anchored to a bottom-trailing FAB opens
-            // upward and orders items closest-to-anchor first (so the
-            // last-declared item renders at the visual TOP of the
-            // popup). Text Note is the more frequent action — putting
-            // it last in source places it on top, matching Apple Mail's
-            // compose menu ordering.
-            Menu {
-                // Source order is bottom-to-top in the popup (SwiftUI
-                // anchors the menu above the FAB and renders
-                // last-declared closest to the visual top — closest to
-                // the anchor for thumb travel). Frequency-first:
-                // camera at the bottom of source = bottom of popup;
-                // Text Note at top of popup = primary action.
-                if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                    Button {
-                        isCameraPresented = true
-                    } label: {
-                        Label("Camera", systemImage: "camera")
-                    }
-                }
-                Button {
-                    isMediaPickerPresented = true
-                } label: {
-                    Label("Gallery", systemImage: "photo.on.rectangle")
-                }
-                // Beyond-MVP — FAB Workout action. Pre-fills workout
-                // type + a time-of-day title so the first act in the
-                // editor is "Add exercise."
-                Button {
-                    newNote = NewNoteRequest(preset: .workout())
-                } label: {
-                    Label("Workout", systemImage: "dumbbell")
-                }
-                // Reminders v1, Chunk 5 — FAB Reminder action. Sits
-                // between Workout and Note in source so it renders
-                // *just below* Note in the popup (popup is built from
-                // the bottom up, so source-last = popup-top).
-                Button {
-                    newNote = NewNoteRequest(preset: .reminder)
-                } label: {
-                    Label("Reminder", systemImage: "bell")
-                }
-                Button {
-                    newNote = NewNoteRequest()
-                } label: {
-                    Label("Note", systemImage: "note.text")
-                }
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 22, weight: .semibold))
-                    // Light on sage, dark on the lighter sage of dark mode.
-                    .foregroundStyle(Color.DS.bg1)
-                    .frame(width: 42, height: 42)
-            }
-            .menuStyle(.button)
-            .buttonStyle(.glassProminent)
-            .buttonBorderShape(.circle)
-            .tint(Color.DS.sage)
-            .accessibilityLabel("Add a note")
-            .padding(.trailing, 20)
-            .padding(.bottom, 16)
+        .environment(\.todayEditorNamespace, zoomNamespace)
+        .onChange(of: AppPreferencesStore.shared.defaultTodayView) { _, mode in
+            viewMode = mode
         }
-        .noticeToast(onView: { TimelineStore.shared.selectDate($0) })
+        .onChange(of: TimelineStore.shared.selectedDate) { _, date in
+            prepareDayArrival(date)
+        }
+        .sensoryFeedback(.success, trigger: TimelineStore.shared.lastAddedNoteId)
+        .sensoryFeedback(.impact(weight: .light), trigger: deletedFeedback)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            isKeyboardVisible = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            isKeyboardVisible = false
+        }
+        .sheet(isPresented: $isAddSheetPresented, onDismiss: openAddChoice) {
+            AddSheet { addChoice = $0 }
+        }
         // Dev/UI-test entry: present the Workout editor directly (see
         // DevFlags.presentWorkoutEditor).
         .task {
             if DevFlags.presentWorkoutEditor, !didAutoPresentWorkoutEditor {
                 didAutoPresentWorkoutEditor = true
-                newNote = NewNoteRequest(preset: .workout())
+                openNewNote(preset: .workout())
             }
         }
         .photosPicker(
@@ -384,45 +260,42 @@ struct TimelineScreen: View {
             // .sheet(item:) binding below presents the editor with that
             // data. No separate isPresented boolean to coordinate.
             if let newItem {
+                beginCreation()
                 pendingCapture = MediaNoteEditorScreen.InitialMedia(source: .pickerItem(newItem))
             }
         }
-        // Phase F.1.1b'.camera — full-screen UIImagePickerController for
-        // direct camera capture. On accept, just set pendingCapture; the
-        // .sheet(item:) binding presents the editor automatically once
-        // the cover finishes dismissing. SwiftUI handles the timing —
-        // no manual onDismiss-defer dance needed.
-        .fullScreenCover(isPresented: $isCameraPresented) {
+        .fullScreenCover(isPresented: $isCameraPresented, onDismiss: {
+            pendingCapture = cameraCapture
+            cameraCapture = nil
+            if pendingCapture == nil { finishCreation() }
+        }) {
             CameraPicker { capture in
-                isCameraPresented = false
-                guard let capture else { return }
                 switch capture {
                 case .image(let image):
-                    pendingCapture = MediaNoteEditorScreen.InitialMedia(source: .cameraImage(image))
+                    cameraCapture = MediaNoteEditorScreen.InitialMedia(source: .cameraImage(image))
                 case .video(let url):
-                    pendingCapture = MediaNoteEditorScreen.InitialMedia(source: .cameraVideoURL(url))
+                    cameraCapture = MediaNoteEditorScreen.InitialMedia(source: .cameraVideoURL(url))
+                case nil:
+                    break
                 }
+                isCameraPresented = false
             }
             .ignoresSafeArea()
         }
-        .sheet(item: $newNote) { request in
+        .sheet(item: $newNote, onDismiss: finishCreation) { request in
             NoteEditorScreen(preset: request.preset, resuming: request.resuming)
+                .todayEditorDestination(request.source, in: zoomNamespace)
         }
-        // Phase F.1.0 — edit-mode editor, presented when the user taps a
-        // text card. Uses `.sheet(item:)` so the binding clears when the
-        // user dismisses, which is also our autosave trigger via
-        // `NoteEditorScreen.onDisappear`.
         .sheet(item: $editingNote) { note in
             NoteEditorScreen(editing: note)
+                .todayEditorDestination(editSource, in: zoomNamespace)
         }
-        // Phase F.1.2.cameraflow — data-driven media-editor presentation
-        // via .sheet(item:) replaces the boolean toggling that lost the
-        // first camera capture. Setting `pendingCapture = InitialMedia(...)`
-        // anywhere presents this sheet exactly once with that source.
-        // `mediaPickerItem` cleanup also lives here so a re-pick of the
-        // same Photos asset re-fires onChange.
-        .sheet(item: $pendingCapture, onDismiss: { mediaPickerItem = nil }) { capture in
+        .sheet(item: $pendingCapture, onDismiss: {
+            mediaPickerItem = nil
+            finishCreation()
+        }) { capture in
             MediaNoteEditorScreen(initialMedia: capture)
+                .todayEditorDestination(mediaEditorSource, in: zoomNamespace)
         }
         // Phase F.1.2.caption — long-press → "Edit details" sheet for
         // media notes. Light-weight: caption field + date+time picker +
@@ -453,7 +326,7 @@ struct TimelineScreen: View {
             DatePickerSheet(
                 selection: TimelineStore.shared.selectedDate,
                 onSelect: { picked in
-                    TimelineStore.shared.selectDate(picked)
+                    selectDay(picked)
                     isDatePickerPresented = false
                 },
                 onDismiss: { isDatePickerPresented = false }
@@ -472,9 +345,11 @@ struct TimelineScreen: View {
             presenting: pendingDeleteId
         ) { id in
             Button("Delete", role: .destructive) {
-                withAnimation(.easeOut(duration: 0.2)) {
+                withAnimation(reduceMotion ? .easeOut(duration: 0.16) : .snappy(duration: 0.24)) {
                     TimelineStore.shared.delete(noteId: id)
+                    deletedFeedback += 1
                 }
+                CardActionsTip.usedCardActions()
                 pendingDeleteId = nil
             }
             Button("Keep", role: .cancel) {
@@ -487,77 +362,82 @@ struct TimelineScreen: View {
 
     // MARK: - Header
 
-    /// The day being shown: arrows for the days beside it, a tap on the date
-    /// for any other day, and the week below. The controls for the screen as
-    /// a whole are in the navigation bar.
     private var header: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 0) {
-                chevronButton(.left)
-
+        VStack(alignment: .leading, spacing: 6) {
+            let row = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                : AnyLayout(HStackLayout(alignment: .center, spacing: 6))
+            row {
                 Button {
                     isDatePickerPresented = true
                 } label: {
-                    Text(dateTitle)
-                        .font(.DS.serif(size: 28, weight: .bold))
-                        .tracking(-0.56)  // -0.02em at 28pt
-                        .foregroundStyle(Color.DS.ink)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        // The date snaps to the new day. Animating it would
-                        // drag the arrow beside it along.
-                        .contentTransition(.identity)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(dayOfWeek)
+                            .font(.DS.sans(size: 11, weight: .bold))
+                            .tracking(0.88)
+                            .textCase(.uppercase)
+                            .foregroundStyle(Color.DS.fg2)
+                        Text(dateTitle)
+                            .font(.DS.serif(size: 28, weight: .bold))
+                            .foregroundStyle(Color.DS.ink)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(TimelineStore.shared.selectedDate.formatted(date: .complete, time: .omitted))
                 .accessibilityHint("Opens a calendar to pick another day.")
                 .accessibilityAddTraits(.isHeader)
+                .accessibilityAction(named: Text("Previous day")) { shiftDay(-1) }
+                .accessibilityAction(named: Text("Next day")) { shiftDay(1) }
 
-                chevronButton(.right)
+                HStack(spacing: 6) {
+                    if !TimelineStore.shared.isViewingToday {
+                        Button {
+                            selectDay(TimelineStore.shared.currentDay)
+                        } label: {
+                            Text("Today")
+                                .padding(.horizontal, 8)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Jump to today")
+                    }
+                    if viewMode == .board { boardSubModeMenu }
+                    Button {
+                        viewMode = viewMode == .timeline ? .board : .timeline
+                    } label: {
+                        Image(systemName: viewMode == .timeline ? "square.grid.2x2" : "list.bullet")
+                            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .accessibilityLabel(viewMode == .timeline ? "Show board" : "Show timeline")
+                }
             }
-            // The arrow's glyph lines up with the content below, not its
-            // larger touch area.
-            .padding(.leading, -16)
-
             weekStrip
-                .padding(.top, 6)
         }
     }
 
-    @ToolbarContentBuilder
-    private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) {
-            // Which day this is, and the date once the big one has
-            // scrolled away.
-            Text(isHeaderScrolledAway ? shortDate : dayOfWeek)
-                .font(.DS.sans(size: isHeaderScrolledAway ? 15 : 11, weight: .bold))
-                .tracking(isHeaderScrolledAway ? 0 : 0.88)
-                .textCase(isHeaderScrolledAway ? nil : .uppercase)
-                .foregroundStyle(isHeaderScrolledAway ? Color.DS.ink : Color.DS.fg2)
-                .fixedSize()
-                .accessibilityHidden(true)
-        }
-        .sharedBackgroundVisibility(.hidden)
-
-        if !TimelineStore.shared.isViewingToday {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("Today") { TimelineStore.shared.goToToday() }
-                    .accessibilityLabel("Jump to today")
-            }
-            ToolbarSpacer(.fixed, placement: .topBarTrailing)
-        }
-        if viewMode == .board {
-            ToolbarItem(placement: .topBarTrailing) { boardSubModeMenu }
-        }
-        ToolbarItem(placement: .topBarTrailing) {
-            Button("Settings", systemImage: "gearshape", action: openSettings)
+    private func shiftDay(_ days: Int) {
+        if let date = Calendar.current.date(byAdding: .day, value: days, to: TimelineStore.shared.selectedDate) {
+            selectDay(date)
         }
     }
 
-    private var shortDate: String {
-        TimelineStore.shared.selectedDate.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+    private func selectDay(_ date: Date) {
+        prepareDayArrival(Calendar.current.startOfDay(for: date))
+        withAnimation(.easeOut(duration: 0.16)) { TimelineStore.shared.selectDate(date) }
+    }
+
+    private func prepareDayArrival(_ date: Date) {
+        guard date != lastDay else { return }
+        let direction: CGFloat = date > lastDay ? 1 : -1
+        dayDirection = layoutDirection == .leftToRight ? direction : -direction
+        arrivingDay = date
+        lastDay = date
     }
 
     /// Wraps `WeekStripView` with bindings to the live stores.
@@ -573,28 +453,9 @@ struct TimelineScreen: View {
             selectedDay: TimelineStore.shared.selectedDate,
             currentDay: TimelineStore.shared.currentDay,
             filledDays: WeekStripStore.shared.daysWithNotes,
-            onTap: { tapped in
-                TimelineStore.shared.selectDate(tapped)
-            },
+            onTap: selectDay,
             dayMarks: DayMarkStore.shared.marks
         )
-    }
-
-    private enum ChevronDirection { case left, right }
-
-    @ViewBuilder
-    private func chevronButton(_ direction: ChevronDirection) -> some View {
-        Button {
-            TimelineStore.shared.shiftSelectedDate(byDays: direction == .left ? -1 : 1)
-        } label: {
-            Image(systemName: direction == .left ? "chevron.left" : "chevron.right")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Color.DS.fg2)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(direction == .left ? "Previous day" : "Next day")
     }
 
     /// Top-right Menu picker for the Board sub-mode (Cards / Stack /
@@ -610,7 +471,11 @@ struct TimelineScreen: View {
             }
         } label: {
             Image(systemName: boardLayout.systemImage)
+                .frame(width: 44, height: 44)
         }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .circle)
         .accessibilityLabel("Board layout")
         .accessibilityValue(boardLayout.title)
     }
@@ -639,25 +504,6 @@ struct TimelineScreen: View {
         TimelineStore.shared.selectedDate.formatted(.dateTime.month(.wide).day())
     }
 
-    // MARK: - Segmented toggles
-
-    private var segmentedToggle: some View {
-        Picker("View", selection: $viewMode) {
-            ForEach(orderedViewModes) { Text($0.title).tag($0) }
-        }
-        .pickerStyle(.segmented)
-    }
-
-    /// Order the Timeline / Board segments so the user's chosen default
-    /// sits in the first (leftmost) slot — Phase E.5.4. The non-default
-    /// view follows. Reading `AppPreferencesStore.shared.defaultTodayView`
-    /// inside `body` registers the screen as an observer, so flipping
-    /// the default in Settings re-orders the toggle live.
-    private var orderedViewModes: [TimelineViewMode] {
-        let defaultMode = AppPreferencesStore.shared.defaultTodayView
-        return [defaultMode] + TimelineViewMode.allCases.filter { $0 != defaultMode }
-    }
-
     // MARK: - Content
 
     @ViewBuilder
@@ -668,14 +514,10 @@ struct TimelineScreen: View {
                 banner(status, icon: "icloud.slash", action: "Try again") { TimelineStore.shared.retry() }
                     .padding(.horizontal, viewMode == .timeline ? 12 : 8)
             }
-            if let draft = DraftStorage.shared.unfinished.first {
-                banner(unfinishedMessage(draft), icon: "square.and.pencil", action: "Continue") { resume(draft) }
-                    .padding(.horizontal, viewMode == .timeline ? 12 : 8)
-            }
             if !notes.isEmpty {
                 switch viewMode {
                 case .timeline: timelineContent
-                case .board:    boardContent
+                case .board: boardContent
                 }
             } else if store.loadFailed {
                 loadFailedState
@@ -687,6 +529,8 @@ struct TimelineScreen: View {
                 Color.clear.frame(height: 1)
             }
         }
+        .animation(reduceMotion ? .easeOut(duration: 0.16) : .snappy(duration: 0.28),
+                   value: localInsertions)
     }
 
     /// What the user should know about notes that haven't reached the server
@@ -703,18 +547,6 @@ struct TimelineScreen: View {
         case 1: return "1 change hasn't synced yet. It's safe on this iPhone."
         case let count: return "\(count) changes haven't synced yet. They're safe on this iPhone."
         }
-    }
-
-    /// A note that was still open when iOS closed the app.
-    private func unfinishedMessage(_ draft: SavedDraft) -> String {
-        let title = draft.contents.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        return title.isEmpty ? "You have an unfinished note." : "You didn't finish \u{201C}\(title)\u{201D}."
-    }
-
-    private func resume(_ draft: SavedDraft) {
-        // The plain note is already back in the shared draft.
-        newNote = draft.id == DraftStorage.sharedDraftId
-            ? NewNoteRequest() : NewNoteRequest(resuming: draft)
     }
 
     private func banner(
@@ -744,16 +576,7 @@ struct TimelineScreen: View {
         }
     }
 
-    /// Timeline view + Pinned section above it.
-    ///
-    /// Unlike Board (where pinned notes are *removed* from the sub-mode
-    /// content below to avoid duplicates), Timeline deliberately shows
-    /// pinned notes in **both** places: surfaced at the top for quick
-    /// access, AND retained in their natural chronological slot in the
-    /// rail. The chronological rail is the timeline's whole point —
-    /// ripping a note out of its time slot would distort the day's
-    /// shape — so the Pinned section here is a lightweight quick-access
-    /// shelf, not a re-categorization.
+    /// A pinned note stays in its chronological position as well.
     @ViewBuilder
     private var timelineContent: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -764,11 +587,7 @@ struct TimelineScreen: View {
         }
     }
 
-    /// Dispatches Board rendering based on `boardLayout`. The Pinned
-    /// section sits at the top when any note is pinned; the sub-mode-
-    /// specific layout below it sees only the unpinned subset, so a
-    /// pinned note appears exactly once on Board (unlike Timeline,
-    /// where it deliberately appears in both the shelf and the rail).
+    /// Board layouts receive only the unpinned notes below the shelf.
     @ViewBuilder
     private var boardContent: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -792,32 +611,7 @@ struct TimelineScreen: View {
         }
     }
 
-    /// The "Pinned" section rendered at the top of every view (Phase
-    /// E.5.15 introduced it on Board; later expanded to Timeline so the
-    /// affordance is consistent across the whole Today screen).
-    ///
-    /// **Layout-per-mode.** For Timeline / Cards / Stack the pinned
-    /// cards render in a 2-col masonry — pinned notes are the user's
-    /// "important now" list, and a flat masonry surfaces them clearly
-    /// without the per-type stacking abstraction (you want pinned items
-    /// immediately readable, not collapsed into a pile). For Group the
-    /// pinned cards render in a horizontal scroll rail to match Group's
-    /// all-rails visual rhythm.
-    ///
-    /// **Duplication semantics differ by mode.** Board sub-modes
-    /// (Cards / Stack / Group) feed `unpinnedNotes` into their content
-    /// below the section, so a pinned note appears *once* — in the
-    /// shelf only. Timeline feeds the full chronological list into the
-    /// rail below, so a pinned note appears *twice* — in the shelf AND
-    /// in its natural time slot. Pulling pinned items out of the rail
-    /// would distort the day's chronological shape, which is the
-    /// timeline's whole point.
-    ///
-    /// **Drag-to-reorder is intentionally not wired** for the pinned
-    /// section in Phase 1 — pinned items keep chronological order. To
-    /// rearrange pinned items the user can unpin and re-pin in the
-    /// desired order. (Apple Notes' pinned section behaves the same
-    /// way — sorted automatically, not user-reorderable.)
+    /// Board shows pinned notes only here. Timeline also keeps their chronological cards.
     @ViewBuilder
     private var pinnedSection: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -837,22 +631,16 @@ struct TimelineScreen: View {
             }
             .padding(.horizontal, 4)
 
-            // Rail variant only on Board / Group — Timeline always uses
-            // masonry. Without the `viewMode == .board` guard, switching
-            // from Board+Group to Timeline would leak the rail layout
-            // onto the Timeline pinned shelf because `boardLayout` state
-            // persists across mode toggles.
-            if viewMode == .board && boardLayout == .grouped {
+            if viewMode == .timeline {
+                ForEach(pinnedNotes) { note in
+                    // The chronological copy owns the shared viewer frame for this note.
+                    timelineCard(note, source: .pinned(note.id), mediaHandler: nil)
+                }
+            } else if boardLayout == .grouped {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .top, spacing: 10) {
                         ForEach(pinnedNotes) { note in
-                            KeepCard(
-                                note: note,
-                                onRequestDelete: { requestDelete($0.id) },
-                                onTap: tapHandler(for: note),
-                                mediaTapHandler: mediaTapHandler,
-                                onRequestEditMediaDetails: { requestEditMediaDetails($0.id) }
-                            )
+                            pinnedBoardCard(note)
                                 .containerRelativeFrame(.horizontal, alignment: .leading) { width, _ in
                                     width * 0.55
                                 }
@@ -862,17 +650,20 @@ struct TimelineScreen: View {
                 }
                 .scrollTargetBehavior(.viewAligned)
             } else {
-                KeepGrid(items: pinnedNotes) { note in
-                    KeepCard(
-                                note: note,
-                                onRequestDelete: { requestDelete($0.id) },
-                                onTap: tapHandler(for: note),
-                                onRequestEditMediaDetails: { requestEditMediaDetails($0.id) }
-                            )
-                }
+                KeepGrid(items: pinnedNotes) { note in pinnedBoardCard(note) }
             }
         }
         .padding(.bottom, 4)
+    }
+
+    private func pinnedBoardCard(_ note: MockNote) -> some View {
+        KeepCard(
+            note: note,
+            onRequestDelete: { requestDelete($0.id) },
+            onTap: tapHandler(for: note),
+            mediaTapHandler: mediaTapHandler,
+            onRequestEditMediaDetails: { requestEditMediaDetails($0.id) }
+        )
     }
 
     /// Cards-layout 2-col masonry, pure SwiftUI.
@@ -886,7 +677,7 @@ struct TimelineScreen: View {
         CardsBoardView(
             notes: CardsViewOrderStore.shared.sorted(unpinnedNotes),
             onRequestDelete: requestDelete,
-            onRequestEdit: requestEdit,
+            onRequestEdit: { requestEdit($0) },
             mediaTapHandler: mediaTapHandler,
             onRequestEditMediaDetails: requestEditMediaDetails
         )
@@ -897,6 +688,7 @@ struct TimelineScreen: View {
     private var cardsOrderBarVisible: Bool {
         viewMode == .board
             && boardLayout == .cards
+            && !unpinnedNotes.isEmpty
             && CardsViewOrderStore.shared.hasCustomOrder
     }
 
@@ -918,7 +710,7 @@ struct TimelineScreen: View {
                 }
                 .foregroundStyle(Color.DS.fg2)
                 .padding(.horizontal, 12)
-                .padding(.vertical, 6)
+                .frame(minHeight: 44)
                 .background(
                     Capsule(style: .continuous).fill(Color.DS.bg2)
                 )
@@ -928,14 +720,7 @@ struct TimelineScreen: View {
                 )
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Reset Free order to chronological")
-        }
-    }
-
-    private func horizontalPadding(for mode: TimelineViewMode) -> CGFloat {
-        switch mode {
-        case .timeline: return 8    // timeline items carry their own left gutter
-        case .board:    return 12   // matches `KeepGrid.spacing` for uniform rhythm
+            .accessibilityLabel("Reset card order to chronological")
         }
     }
 
@@ -968,12 +753,12 @@ struct TimelineScreen: View {
                         HStack(alignment: .top, spacing: 10) {
                             ForEach(group.notes) { note in
                                 KeepCard(
-                                note: note,
-                                onRequestDelete: { requestDelete($0.id) },
-                                onTap: tapHandler(for: note),
-                                mediaTapHandler: mediaTapHandler,
-                                onRequestEditMediaDetails: { requestEditMediaDetails($0.id) }
-                            )
+                                    note: note,
+                                    onRequestDelete: { requestDelete($0.id) },
+                                    onTap: tapHandler(for: note),
+                                    mediaTapHandler: mediaTapHandler,
+                                    onRequestEditMediaDetails: { requestEditMediaDetails($0.id) }
+                                )
                                     // ~55% of the visible scroll width:
                                     // shows ~2 cards with a peek of the
                                     // next so the user knows the rail
@@ -1005,7 +790,7 @@ struct TimelineScreen: View {
                 .font(.DS.sans(size: 11, weight: .bold))
                 .tracking(0.88)  // 0.08em at 11pt
                 .textCase(.uppercase)
-                .foregroundStyle(type.color)
+                .foregroundStyle(Color.DS.ink)
             Text("\(count)")
                 .font(.DS.sans(size: 11, weight: .medium))
                 .foregroundStyle(Color.DS.fg2)
@@ -1026,115 +811,68 @@ struct TimelineScreen: View {
         }
     }
 
-    /// One precomputed model per timeline row. Built in a single pass
-    /// BEFORE the ForEach so row closures never subscript the ambient
-    /// `notes` array — an index captured by a row closure can outlive
-    /// an array swap during day navigation (week-strip paging crashed
-    /// exactly there: `notes[index]` on a freshly shortened day).
-    private struct TimelineRowModel: Identifiable {
-        let note: MockNote
-        let showsHourHeader: Bool
-        let headerRailHidden: Bool
-        let lineStyle: TimelineLineStyle
-        var id: UUID { note.id }
-    }
-
-    private var timelineRows: [TimelineRowModel] {
-        let cal = Calendar.current
-        let count = notes.count
-
-        func sameHour(_ a: Int, _ b: Int) -> Bool {
-            guard a >= 0, b < count,
-                  let da = notes[a].occurredAt,
-                  let db = notes[b].occurredAt
-            else { return false }
-            return cal.isDate(da, equalTo: db, toGranularity: .hour)
-        }
-
-        return notes.enumerated().map { index, note in
-            // Rail segments are scoped to the HOUR GROUP — the line
-            // breaks at each header so groups read as distinct
-            // segments under their "9 AM" label.
-            let firstOfGroup = !sameHour(index - 1, index)
-            let lastOfGroup = !sameHour(index, index + 1)
-            let style: TimelineLineStyle = {
-                switch (firstOfGroup, lastOfGroup) {
-                case (true, true):   return .dotOnly
-                case (true, false):  return .belowDotOnly
-                case (false, true):  return .aboveDotOnly
-                case (false, false): return .full
-                }
-            }()
-            return TimelineRowModel(
-                note: note,
-                showsHourHeader: firstOfGroup && note.occurredAt != nil,
-                headerRailHidden: index == 0,
-                lineStyle: style
-            )
-        }
-    }
-
     private var timelineView: some View {
-        VStack(spacing: 0) {
-            ForEach(timelineRows) { row in
-                let note = row.note
-                if row.showsHourHeader, let date = note.occurredAt {
-                    TimelineHourHeader(date: date)
-                }
-                TimelineItem(
-                    occurredAt: note.occurredAt,
-                    type: note.type,
-                    lineStyle: row.lineStyle,
-                    reminderState: ReminderState.resolve(note),
-                    compactTime: true
-                ) {
-                    NoteCard(
-                        type: note.type,
-                        title: note.timelineTitle,
-                        message: note.timelineMessage,
-                        background: note.resolvedBackgroundStyle,
-                        titleStyle: note.titleStyle,
-                        media: note.mediaPayload,
-                        noteId: note.id,
-                        onRequestDelete: requestDelete,
-                        onTap: tapHandler(for: note),
-                        mediaTapHandler: mediaTapHandler,
-                        onRequestEditMediaDetails: requestEditMediaDetails,
-                        occurredAt: note.occurredAt,
-                        notificationOffsets: note.notificationOffsets,
-                        repeatRule: note.repeatRule,
-                        completedAt: note.completedAt,
-                        cancelledAt: note.cancelledAt,
-                        workoutEntries: note.workoutEntries,
-                        workoutDurationSeconds: note.workoutDurationSeconds,
-                        workoutActivity: note.workoutActivity,
-                        workoutEffort: note.workoutEffort,
-                        isHealthImport: note.healthImportUUID != nil,
-                        inlinePhotoCount: note.textBodyBlocks.filter { $0.mediaKind == .image }.count,
-                        inlineVideoCount: note.textBodyBlocks.filter { $0.mediaKind == .video }.count
-                    )
-                }
+        LazyVStack(spacing: 8) {
+            ForEach(Array(notes.enumerated()), id: \.element.id) { index, note in
+                timelineCard(note, source: .timeline(note.id), mediaHandler: mediaTapHandler)
+                    .modifier(DayCardArrival(
+                        day: TimelineStore.shared.selectedDate,
+                        shouldAnimate: arrivingDay == TimelineStore.shared.selectedDate
+                            && index < 6 && !localInsertions.contains(note.id),
+                        direction: dayDirection,
+                        delay: Double(min(index, 5)) * 0.02
+                    ))
+                    .scrollTransition(.interactive) { [reduceMotion] card, phase in
+                        card.scaleEffect(reduceMotion || phase.isIdentity ? 1 : 0.985)
+                            .opacity(reduceMotion || phase.isIdentity ? 1 : 0.96)
+                    }
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.97).combined(with: .opacity))
             }
         }
     }
 
-
-    // MARK: - Empty state
+    private func timelineCard(_ note: MockNote, source: TodayEditorSource,
+                              mediaHandler: MediaTapHandler?) -> some View {
+        NoteCard(
+            type: note.type,
+            title: note.timelineTitle,
+            message: note.timelineMessage,
+            time: note.occurredAt?.formatted(date: .omitted, time: .shortened),
+            background: note.resolvedBackgroundStyle,
+            titleStyle: note.titleStyle,
+            media: note.mediaPayload,
+            noteId: note.id,
+            onRequestDelete: requestDelete,
+            onTap: tapHandler(for: note, source: source),
+            mediaTapHandler: mediaHandler,
+            onRequestEditMediaDetails: requestEditMediaDetails,
+            occurredAt: note.occurredAt,
+            notificationOffsets: note.notificationOffsets,
+            repeatRule: note.repeatRule,
+            completedAt: note.completedAt,
+            cancelledAt: note.cancelledAt,
+            workoutEntries: note.workoutEntries,
+            workoutDurationSeconds: note.workoutDurationSeconds,
+            workoutActivity: note.workoutActivity,
+            workoutEffort: note.workoutEffort,
+            isHealthImport: note.healthImportUUID != nil,
+            details: note.details,
+            mediaBlocks: note.textBodyBlocks.filter(\.isMedia)
+        )
+        .todayEditorSource(source, in: zoomNamespace)
+    }
 
     private var emptyState: some View {
-        ContentUnavailableView {
-            Label {
-                Text("Nothing yet").font(.DS.h3)
-            } icon: {
-                Image(systemName: "sun.horizon").fontWeight(.light)
-            }
-        } description: {
-            Text(TimelineStore.shared.isViewingToday
-                 ? "Tap + to add the first note of your day."
-                 : "Tap + to add a note to this day.")
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Nothing yet")
+                .font(.DS.h3)
+                .foregroundStyle(Color.DS.ink)
+            Text("Write a few words, log something, or add a photo.")
                 .font(.DS.small)
+                .foregroundStyle(Color.DS.fg2)
         }
-        .padding(.top, 24)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 12)
     }
 
     private var loadFailedState: some View {
@@ -1151,13 +889,214 @@ struct TimelineScreen: View {
             Button("Try again") { TimelineStore.shared.retry() }
                 .buttonStyle(.bordered)
         }
-        .padding(.top, 24)
+        .padding(.top, 12)
     }
 
-    // MARK: - Actions
+    /// Keeps the day in view, and the clock readable, once the big date has
+    /// scrolled away.
+    private var scrolledDate: some View {
+        Button {
+            isDatePickerPresented = true
+        } label: {
+            Text(TimelineStore.shared.selectedDate.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))
+                .font(.DS.sans(size: 15, weight: .semibold))
+                .foregroundStyle(Color.DS.ink)
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // The big date above says the same and takes the same action.
+        .accessibilityHidden(true)
+        .background {
+            LinearGradient(
+                stops: [.init(color: Color.DS.bg1, location: 0),
+                        .init(color: Color.DS.bg1, location: 0.8),
+                        .init(color: Color.DS.bg1.opacity(0), location: 1)],
+                startPoint: .top, endPoint: .bottom
+            )
+            .padding(.bottom, -16)
+            .ignoresSafeArea(edges: .top)
+            .allowsHitTesting(false)
+        }
+    }
 
-    private func openSettings() {
-        onOpenSettings?()
+    // MARK: - Quick capture
+
+    private var captureBar: some View {
+        HStack(spacing: 8) {
+            Group {
+                if let draft = DraftStorage.shared.unfinished.first {
+                    Button {
+                        openNewNote(resuming: draft.id == DraftStorage.sharedDraftId ? nil : draft,
+                                    source: .write)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "square.and.pencil")
+                            Text(draftTitle(draft))
+                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Text("Continue")
+                                .fontWeight(.semibold)
+                        }
+                        .font(.DS.small)
+                        .foregroundStyle(Color.DS.ink)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 48)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Continue draft: \(draftTitle(draft))")
+                    .todayEditorSource(.write, in: zoomNamespace)
+                } else {
+                    let row = dynamicTypeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+                    row {
+                        Button {
+                            openNewNote(source: .write)
+                        } label: {
+                            Text("What's on your mind?")
+                                .font(.DS.small)
+                                .foregroundStyle(Color.DS.ink)
+                                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                                .padding(.leading, 14)
+                                .padding(.trailing, dynamicTypeSize.isAccessibilitySize ? 14 : 0)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("What's on your mind? Write a note")
+                        .todayEditorSource(.write, in: zoomNamespace)
+
+                        HStack(spacing: 0) {
+                            cameraMenu
+                            Button {
+                                openNewNote(preset: .log(.mood), source: .mood)
+                            } label: {
+                                Image(systemName: "face.smiling")
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Log a mood")
+                            .todayEditorSource(.mood, in: zoomNamespace)
+                        }
+                    }
+                }
+            }
+            .foregroundStyle(Color.DS.ink)
+            .glassEffect(.regular.interactive(), in: .capsule)
+
+            Button {
+                isAddSheetPresented = true
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(Color.DS.bg1)
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.glassProminent)
+            .buttonBorderShape(.circle)
+            .tint(Color.DS.sage)
+            .accessibilityLabel("Add a note")
+            .todayEditorSource(.add, in: zoomNamespace)
+        }
+    }
+
+    private var cameraMenu: some View {
+        Menu {
+            if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                Button("Camera", systemImage: "camera") { openCamera(source: .camera) }
+            }
+            Button("Gallery", systemImage: "photo.on.rectangle") { openGallery(source: .camera) }
+        } label: {
+            Image(systemName: "camera")
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .accessibilityLabel("Add a photo or video")
+        .todayEditorSource(.camera, in: zoomNamespace)
+    }
+
+    private func draftTitle(_ draft: SavedDraft) -> String {
+        let title = draft.contents.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.isEmpty ? "Unfinished note" : title
+    }
+
+    private func openNewNote(preset: NoteDraftPreset? = nil, resuming: SavedDraft? = nil,
+                             source: TodayEditorSource? = nil) {
+        beginCreation()
+        newNote = NewNoteRequest(preset: preset, resuming: resuming, source: source)
+    }
+
+    private func openGallery(source: TodayEditorSource) {
+        mediaEditorSource = source
+        isMediaPickerPresented = true
+    }
+
+    private func openCamera(source: TodayEditorSource) {
+        guard UIImagePickerController.isSourceTypeAvailable(.camera) else { return }
+        mediaEditorSource = source
+        beginCreation()
+        isCameraPresented = true
+    }
+
+    private func openAddChoice() {
+        let choice = addChoice
+        addChoice = nil
+        switch choice {
+        case .write: openNewNote(source: .add)
+        case .log(let type): openNewNote(preset: .log(type), source: .add)
+        case .again(let note): openNewNote(preset: .again(note), source: .add)
+        case .gallery: openGallery(source: .add)
+        case .camera: openCamera(source: .add)
+        case nil: break
+        }
+    }
+
+    // The editor writes to the local outbox synchronously on save.
+    private var localInsertions: Set<UUID> {
+        guard let creationBaseline else { return [] }
+        return TimelineStore.shared.unsentNoteIds.subtracting(creationBaseline)
+    }
+
+    private func beginCreation() {
+        creationBaseline = TimelineStore.shared.unsentNoteIds
+        lastAddedBefore = TimelineStore.shared.lastAddedNoteId
+    }
+
+    private func finishCreation() {
+        creationBaseline = nil
+        let added = TimelineStore.shared.lastAddedNoteId
+        if added != lastAddedBefore { addedNoteId = added }
+    }
+}
+
+private struct DayCardArrival: ViewModifier {
+    let day: Date
+    let shouldAnimate: Bool
+    let direction: CGFloat
+    let delay: Double
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hasArrived = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(!shouldAnimate || hasArrived ? 1 : 0)
+            .offset(x: shouldAnimate && !hasArrived && !reduceMotion ? direction * 12 : 0)
+            .task(id: day) {
+                guard shouldAnimate else {
+                    hasArrived = true
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(16))
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeOut(duration: 0.20).delay(reduceMotion ? 0 : delay)) {
+                    hasArrived = true
+                }
+            }
     }
 }
 
