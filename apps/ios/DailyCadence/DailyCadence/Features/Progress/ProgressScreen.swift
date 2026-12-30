@@ -15,6 +15,8 @@ struct ProgressScreen: View {
         let topic: ProgressTopic
         let value: String
         let detail: String
+        /// What its history opens on.
+        var span = LookBack.Span.month
         var id: ProgressTopic { topic }
     }
 
@@ -72,7 +74,16 @@ struct ProgressScreen: View {
         return ProgressTopic.allCases.compactMap { topic in
             if topic == .books { return books }
             let days = store.days(topic, health: year)
-            guard let comparison = LookBack.compare(days, isCount: topic.isCount, includesToday: topic.includesToday, today: today) else { return nil }
+            guard let comparison = LookBack.compare(days, isCount: topic.isCount, includesToday: topic.includesToday, today: today) else {
+                // Nothing this month, but its history is still worth opening.
+                guard let latest = LookBack.latest(days, includesToday: topic.includesToday, today: today) else { return nil }
+                let value = switch topic {
+                case .writing: "0 of 30"
+                case .workouts: "0 in 30 days"
+                default: "Nothing lately"
+                }
+                return Tile(topic: topic, value: value, detail: "Last entry in \(latest.day.formatted(.dateTime.month(.wide).year()))", span: latest.span)
+            }
             switch topic {
             case .mood:
                 let since = Calendar.current.date(byAdding: .day, value: -LookBack.window, to: today) ?? today
@@ -97,12 +108,15 @@ struct ProgressScreen: View {
             return Tile(topic: .books, value: "\(finished) this year", detail: before > 0 ? "\(before) by this time last year" : "Finished so far")
         }
         let reading = LookBack.reading(notes, since: calendar.date(byAdding: .month, value: -3, to: now) ?? now)
-        return reading.first.map { Tile(topic: .books, value: "Reading", detail: $0.title) }
+        if let book = reading.first { return Tile(topic: .books, value: "Reading", detail: book.title) }
+        // Finished later last year than it is now.
+        let all = LookBack.finished(notes, in: lastStart..<start).count
+        return all > 0 ? Tile(topic: .books, value: "0 this year", detail: "\(all) last year") : nil
     }
 
     private func tile(_ tile: Tile) -> some View {
         NavigationLink {
-            TopicScreen(topic: tile.topic, onOpenDay: onOpenDay)
+            TopicScreen(topic: tile.topic, span: tile.span, onOpenDay: onOpenDay)
         } label: {
             VStack(alignment: .leading, spacing: 4) {
                 Label(tile.topic.title, systemImage: tile.topic.symbol)

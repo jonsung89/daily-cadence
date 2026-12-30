@@ -105,6 +105,16 @@ enum LookBack {
         return Comparison(now: total(now), before: isEnough ? total(before) : nil)
     }
 
+    /// The latest day there is within the last year, and the shortest stretch
+    /// that shows it. For something that hasn't been logged in a while.
+    static func latest(_ days: Days, includesToday: Bool = true, today: Date, calendar: Calendar = .current) -> (day: Date, span: Span)? {
+        let end = calendar.startOfDay(for: today)
+        let past = days.filter { includesToday ? $0.key <= end : $0.key < end }
+        guard let day = past.keys.max(),
+              let span = Span.allCases.first(where: { !bars(past, span: $0, isCount: true, today: end, calendar: calendar).isEmpty }) else { return nil }
+        return (day, span)
+    }
+
     // MARK: Mood
 
     /// "Mostly good" when most days were, or the average when they weren't.

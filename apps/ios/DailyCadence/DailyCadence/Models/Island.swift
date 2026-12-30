@@ -113,22 +113,29 @@ struct Island: Codable, Hashable, Identifiable {
     /// - Parameters:
     ///   - counts: Days done per goal since `start`.
     ///   - goals: The goals there are, oldest first. One that was deleted
-    ///     keeps its tree and flowers.
-    mutating func update(counts: [UUID: Int], goals: [Goal]) {
+    ///     keeps its tree and flowers, and gets them if it was done.
+    ///   - earlier: Last year's plots, for how a deleted goal looked.
+    mutating func update(counts: [UUID: Int], goals: [Goal], earlier: [Plot] = []) {
         guard !isFinished else { return }
-        for goal in goals where !plots.contains(where: { $0.goalId == goal.id }) {
-            let used = Set(plots.map(\.flower)), usual = Self.colors[goal.color] ?? ("#f2c64b", "#e8b04a")
+        func add(_ goalId: UUID, _ usual: (String, String)) {
+            guard !plots.contains(where: { $0.goalId == goalId }) else { return }
+            let used = Set(plots.map(\.flower))
             let flower = used.contains(usual.0) ? Self.spare.first { !used.contains($0) } ?? usual.0 : usual.0
-            plots.append(Plot(goalId: goal.id, flower: flower, fruit: usual.1))
+            plots.append(Plot(goalId: goalId, flower: flower, fruit: usual.1))
         }
-        let known = Set(goals.map(\.id))
+        let usual = ("#f2c64b", "#e8b04a"), known = Set(goals.map(\.id))
+        for goal in goals { add(goal.id, Self.colors[goal.color] ?? usual) }
+        // The same order on every iPhone.
+        let gone = counts.filter { $0.value > 0 && !known.contains($0.key) }.keys.sorted { $0.uuidString < $1.uuidString }
+        for goalId in gone { add(goalId, earlier.first { $0.goalId == goalId }.map { ($0.flower, $0.fruit) } ?? usual) }
         for i in plots.indices {
             let count = counts[plots[i].goalId] ?? 0
             while plots[i].tasks < count {
                 plots[i].tasks += 1
                 order.append(i)
             }
-            guard known.contains(plots[i].goalId) else { continue }
+            // A deleted goal nothing is known about keeps what it has.
+            guard known.contains(plots[i].goalId) || counts[plots[i].goalId] != nil else { continue }
             while plots[i].tasks > count, let last = order.lastIndex(of: i) {
                 plots[i].tasks -= 1
                 order.remove(at: last)

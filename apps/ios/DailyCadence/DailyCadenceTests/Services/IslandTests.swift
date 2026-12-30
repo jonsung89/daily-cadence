@@ -70,6 +70,16 @@ struct IslandTests {
         #expect(island.plots.map(\.tasks) == [3, 4])
     }
 
+    @Test func aGoalDeletedBeforeTheIslandBeganStillGrowsIt() {
+        let run = goal("Run"), read = goal("Read", .dusk)
+        var old = island()
+        old.update(counts: [run.id: 3, read.id: 1], goals: [run, read])
+        var new = island()
+        new.update(counts: [run.id: 2, read.id: 1], goals: [read], earlier: old.plots)
+        #expect(new.tasks == 3 && new.plots.map(\.goalId) == [read.id, run.id])
+        #expect(new.plots[1].flower == old.plots[0].flower && new.plots[1].fruit == old.plots[0].fruit)
+    }
+
     @Test func uncheckingTakesBackTheLatestFlowerOfThatGoal() {
         let run = goal("Run"), read = goal("Read", .dusk)
         var island = island()
@@ -304,6 +314,26 @@ struct IslandStoreTests {
         #expect(store.islands[0].isFinished)
         #expect(store.current?.look == old.look && store.current?.hasLook == true)
         #expect(store.current?.built.isEmpty == true)
+    }
+
+    @Test func aGoalDeletedInJanuaryCountsForTheNewYearOnly() async {
+        let (store, goals) = make()
+        await store.load(userId: user)
+        // This year stands in for the new one, so its days can be done.
+        let today = CalendarDay.today, january = CalendarDay("\(today.year)-01-01")!
+        let run = goal("Run")
+        goals.save(run)
+        store.refresh(today: january.adding(-60))
+        goals.checkOff(run.id, on: january.adding(-3))
+        goals.checkOff(run.id, on: january)
+        store.refresh(today: january)
+        #expect(store.current?.tasks == 2)
+        goals.delete(run.id)
+        store.refresh(today: january)
+        store.sail(today: january)
+        #expect(store.islands.map(\.year) == [today.year - 1, today.year])
+        #expect(store.islands.map(\.tasks) == [1, 1])
+        #expect(store.islands[1].plots.first?.flower == store.islands[0].plots.first?.flower)
     }
 
     @Test func forgetsEverythingWhenTheAccountIsDeleted() async {

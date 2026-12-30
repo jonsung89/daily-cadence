@@ -59,8 +59,13 @@ struct TopicScreen: View {
     let topic: ProgressTopic
     let onOpenDay: (Date) -> Void
 
-    @State private var span: LookBack.Span = .month
+    @State private var span: LookBack.Span
     @State private var touched: Date?
+
+    init(topic: ProgressTopic, span: LookBack.Span = .month, onOpenDay: @escaping (Date) -> Void) {
+        (self.topic, self.onOpenDay) = (topic, onOpenDay)
+        _span = State(initialValue: span)
+    }
 
     var body: some View {
         ScrollView {
@@ -85,7 +90,7 @@ struct TopicScreen: View {
         Picker("Show", selection: $span) { ForEach(LookBack.Span.allCases) { Text($0.title).tag($0) } }
             .pickerStyle(.segmented)
         VStack(alignment: .leading, spacing: 12) {
-            headline(days, bars, comparison)
+            if !bars.isEmpty { headline(days, bars, comparison) }
             if bars.isEmpty {
                 Text("Nothing in this stretch.").font(.DS.small).foregroundStyle(Color.DS.fg2).frame(maxWidth: .infinity, minHeight: 180)
             } else {

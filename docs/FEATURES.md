@@ -735,7 +735,7 @@ One island per person per year, shared by every goal.
 - **The little person** has body, face, hair, clothes and extras, changeable anytime. They water, hammer and do other things that depend on the weather and time of day.
 - **Sky:** day, night and season follow the phone's clock and time zone. Weather is made up from the date. No location is used.
 - Tap a tree, a build or the person for details. Pinch to zoom, drag to turn. VoiceOver reads a description. Reduce Motion keeps the camera and person still.
-- **A new year:** look back at the old one (tasks, busiest month, per goal, what was built), then start a new island. Old islands can still be visited. One begun in December is for the year ahead.
+- **A new year:** look back at the old one (tasks, busiest month, per goal, what was built), then start a new island. Old islands can still be visited. One begun in December is for the year ahead. What was done for a goal counts on the island of that year, even if the goal is deleted.
 - Settings → Goals → **Show my island** hides it. It keeps growing.
 
 ---
@@ -747,7 +747,7 @@ One island per person per year, shared by every goal.
 Looks back, with or without a goal. It only shows what's been logged, so someone who never lifts doesn't see Strength.
 
 - **Strength:** the six most recently logged exercises as chips (it remembers the last pick), the best set of the last four weeks it was done, the change since the start of the last year, and a line chart. A lighter day doesn't read as a step back. **All exercises** is a searchable list.
-- **Tiles**, the last 30 days next to the 30 before: sleep, steps, workouts, mood, books, days you wrote, resting heart rate, active energy. Averages are compared only with 5 or more days in both months. Steps and energy leave out today.
+- **Tiles**, the last 30 days next to the 30 before: sleep, steps, workouts, mood, books, days you wrote, resting heart rate, active energy. Averages are compared only with 5 or more days in both months. Steps and energy leave out today. Something logged in the last year but not in the last 30 days keeps its tile, which says when the last entry was and opens on the shortest stretch that shows it.
 - **Each tile opens a history:** Month (days), 3 months (weeks) or Year (months). Touch the chart for one bar.
 - **Mood pattern:** one line such as "Usually better on days you work out", from the last 90 days. It needs 6 days with and 6 without, and half a step of difference on the five-step scale.
 - **Books** count once a note says Finished, by year.

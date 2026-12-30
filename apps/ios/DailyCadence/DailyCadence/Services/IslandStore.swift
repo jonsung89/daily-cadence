@@ -67,10 +67,15 @@ final class IslandStore {
         }
         guard var island = current else { return }
         let before = island, wasBuilding = island.build?.item
-        island.update(counts: store.counts(from: island.start), goals: store.goals)
+        grow(&island)
         guard island != before else { return }
         if let wasBuilding, island.build == nil { justBuilt = wasBuilding }
         save(island)
+    }
+
+    private func grow(_ island: inout Island) {
+        let store = goals(), year = island.year
+        island.update(counts: store.counts(from: island.start), goals: store.goals, earlier: islands.last { $0.year < year }?.plots ?? [])
     }
 
     private static func name(for userId: UUID, year: Int) -> String { Island.names[Island.seed(for: userId, year: year) % Island.names.count] }
@@ -132,7 +137,7 @@ final class IslandStore {
         save(old)
         var island = Island(year: next, start: start, name: Self.name(for: userId, year: next), seed: Island.seed(for: userId, year: next))
         (island.look, island.hasLook) = (old.look, old.hasLook)
-        island.update(counts: store.counts(from: start), goals: store.goals)
+        grow(&island)
         islands.append(island)
         save(island)
     }
@@ -191,8 +196,7 @@ final class IslandStore {
     /// What the user changed here wins. If nothing was, the server's copy does.
     private func join(_ mine: Island, _ other: Island) -> Island {
         var island = edited.contains(mine.year) ? mine.joined(with: other) : other.joined(with: mine)
-        let store = goals()
-        if island.year == current?.year, store.hasLoaded { island.update(counts: store.counts(from: island.start), goals: store.goals) }
+        if island.year == current?.year, goals().hasLoaded { grow(&island) }
         return island
     }
 

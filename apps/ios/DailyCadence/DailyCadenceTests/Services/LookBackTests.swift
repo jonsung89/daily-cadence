@@ -38,6 +38,18 @@ struct LookBackTests {
         #expect(LookBack.compare([day(0): 2, day(-29): 1, day(-30): 4], isCount: true, today: today, calendar: calendar) == .init(now: 3, before: 4))
     }
 
+    @Test func findsHistoryWithNothingLately() {
+        func latest(_ days: LookBack.Days, includesToday: Bool = true) -> (day: Date, span: LookBack.Span)? {
+            LookBack.latest(days, includesToday: includesToday, today: today, calendar: calendar)
+        }
+        let spring: LookBack.Days = [day(-240): 1, day(-250): 1]
+        #expect(LookBack.compare(spring, isCount: true, today: today, calendar: calendar) == nil)
+        #expect(latest(spring)?.day == day(-240) && latest(spring)?.span == .year)
+        #expect(latest([day(-45): 7])?.span == .threeMonths)
+        #expect(latest([day(-500): 7]) == nil, "Older than the longest chart")
+        #expect(latest([day(0): 200], includesToday: false) == nil)
+    }
+
     @Test func leavesOutADayThatIsNotOver() {
         let steps: LookBack.Days = [day(0): 200, day(-1): 8000, day(-2): 6000]
         #expect(LookBack.compare(steps, isCount: false, includesToday: false, today: today, calendar: calendar)?.now == 7000)
