@@ -59,6 +59,14 @@ struct Goal: Identifiable, Hashable, Codable {
         return PlanMaker.isRace(preset: preset, name: name) ? "Race day" : "The day you planned for"
     }
 
+    /// The goal as it's saved: picked days only count while "Pick the days"
+    /// is on.
+    func onSetDays(_ usesSetDays: Bool) -> Goal {
+        var goal = self
+        if !usesSetDays { goal.weekdays = [] }
+        return goal
+    }
+
     /// Days a week to aim for.
     var target: Int { weekdays.isEmpty ? timesPerWeek : weekdays.count }
 

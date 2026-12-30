@@ -133,15 +133,20 @@ struct GoalForm: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            // How long a plan's steps are depends on how many days there are.
+            .disabled(usesSetDays && goal.weekdays.isEmpty)
             if goal.plan != nil {
                 Button("Remove plan", role: .destructive) { withAnimation { goal.plan = nil } }
             }
         }
         .listRowBackground(Color.DS.bg2)
         .navigationDestination(isPresented: $isPlanning) {
-            PlanQuestionsScreen(goal: goal) { planned in
+            PlanQuestionsScreen(goal: goal.onSetDays(usesSetDays)) { planned in
+                let picked = goal.weekdays
                 if planned.reminderMinutes != goal.reminderMinutes, let minutes = planned.reminderMinutes { reminderMinutes = minutes }
                 goal = planned
+                // Still there when switching back to picked days.
+                goal.weekdays = picked
                 isPlanning = false
             }
         }
@@ -188,10 +193,8 @@ struct GoalForm: View {
     }
 
     private var summary: String {
-        var shown = goal
-        if !usesSetDays { shown.weekdays = [] }
-        if usesSetDays, shown.weekdays.isEmpty { return "Pick at least one day." }
-        return shown.schedule()
+        if usesSetDays, goal.weekdays.isEmpty { return "Pick at least one day." }
+        return goal.onSetDays(usesSetDays).schedule()
     }
 
     // MARK: - Reminder
@@ -234,8 +237,7 @@ struct GoalForm: View {
 
     private func save() {
         guard canSave else { return }
-        var saved = goal
-        if !usesSetDays { saved.weekdays = [] }
+        let saved = goal.onSetDays(usesSetDays)
         GoalStore.shared.save(saved)
         if saved.reminderMinutes != nil {
             Task {

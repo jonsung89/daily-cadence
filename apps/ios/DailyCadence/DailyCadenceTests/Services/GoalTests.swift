@@ -267,6 +267,52 @@ struct GoalStoreTests {
         #expect(store.total(goal.id) == 2 && store.isDone(goal.id, on: old))
     }
 
+    // MARK: Before the goals are here
+
+    @Test func aNoteFromBeforeTheGoalsLoadedCountsOnceTheyHave() async throws {
+        let goal = runGoal, store = makeStore(), note = run(), dinner = run("Dinner", type: .meal)
+        server.goals[goal.id] = goal
+        store.noteSaved(note)
+        store.noteSaved(dinner)
+        await store.load(userId: userId)
+        #expect(store.completion(goal.id, on: .today)?.noteId == note.id)
+        try await settle(store)
+        #expect(server.days[goal.id]?[.today]?.noteId == note.id)
+    }
+
+    @Test func notesFromBeforeTheGoalsLoadedSurviveReopeningAndDeleting() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let goal = runGoal, note = run(), yesterday = CalendarDay.today.adding(-1), gone = run(at: yesterday.date())
+        server.goals[goal.id] = goal
+        server.days[goal.id] = [yesterday: GoalCompletion(goalId: goal.id, day: yesterday, noteId: gone.id, byHand: false)]
+        server.isOffline = true
+        let store = makeStore(root: root)
+        await store.load(userId: userId)
+        store.noteSaved(note)
+        store.noteRemoved(gone)
+        store.resetForUserChange()
+        store.flush()
+
+        server.isOffline = false
+        let reopened = makeStore(root: root)
+        await reopened.load(userId: userId)
+        try await settle(reopened)
+        #expect(server.days[goal.id]?.keys.sorted() == [.today])
+        #expect(server.days[goal.id]?[.today]?.noteId == note.id)
+    }
+
+    @Test func loadingDoesNotUndoAChoiceOrCountForANewerGoal() async throws {
+        let store = makeStore(), goal = runGoal, note = run()
+        store.save(goal)
+        store.noteSaved(note, choices: [goal.id: false])
+        let newer = Goal(name: "Jog", counts: [.run])
+        store.save(newer)
+        try await settle(store)
+        await store.load(userId: userId)
+        #expect(!store.isDone(goal.id, on: .today) && !store.isDone(newer.id, on: .today))
+    }
+
     // MARK: Days from before what's been fetched
 
     /// A goal done four months ago by `note`, known here only as a count.
@@ -447,6 +493,12 @@ struct GoalModelTests {
         #expect(!GoalSource.run.matches(note("Running late", .general)))
         #expect(GoalSource.walk.matches(note("Walked the river loop", .activity)))
         #expect(!GoalSource.walk.matches(note("Easy run", .workout)))
+    }
+
+    @Test func pickedDaysAreOnlyUsedWhileTheyAreOn() {
+        let goal = Goal(name: "Read", timesPerWeek: 5, weekdays: [2, 4])
+        #expect(goal.onSetDays(true).target == 2)
+        #expect(goal.onSetDays(false).target == 5 && goal.onSetDays(false).weekdays.isEmpty)
     }
 
     @Test func aWorkoutFromAppleHealthIsAWorkout() {

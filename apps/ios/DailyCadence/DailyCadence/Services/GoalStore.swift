@@ -61,6 +61,25 @@ final class GoalStore {
         var movedTo: CalendarDay?
     }
     @ObservationIgnored private var detachments: [Detachment] = []
+    /// What counting needs to know about a note.
+    private struct NoteFacts: Codable {
+        let id: UUID
+        /// The day it's on.
+        let day: CalendarDay?
+        /// The day it counts for.
+        let happened: CalendarDay?
+        let sources: Set<GoalSource>
+    }
+    /// Notes added, changed or deleted before the goals were fetched. They're
+    /// gone through again for goals that weren't here then.
+    private struct EarlyNote: Codable {
+        let note: NoteFacts
+        var previous: NoteFacts?
+        var isRemoved = false
+        let known: Set<UUID>
+        let at: Date
+    }
+    @ObservationIgnored private var earlyNotes: [EarlyNote] = []
     @ObservationIgnored private var isSettling = false
     /// Goes up with every change and every confirmed send.
     @ObservationIgnored private var revision = 0
@@ -227,9 +246,9 @@ final class GoalStore {
     /// first time. Otherwise fixing a typo would bring back a goal the user
     /// had turned off for it.
     func noteSaved(_ note: MockNote, replacing previous: MockNote? = nil, choices: [UUID: Bool] = [:], now: Date = .now) {
-        guard !goals.isEmpty else { return }
-        let day = happenedDay(note, now: now)
-        let oldDay = previous?.occurredAt.map { CalendarDay($0) }
+        let note = facts(note, now: now), previous = previous.map { facts($0, now: now) }
+        remember(EarlyNote(note: note, previous: previous, known: Set(goals.map(\.id)), at: now))
+        let day = note.happened
         if previous == nil {
             // Back from Recently Deleted before anyone looked.
             detachments.removeAll { $0.noteId == note.id && $0.key.day == day }
@@ -239,38 +258,71 @@ final class GoalStore {
             }
         }
 
-        for goal in goals {
-            let wasCounted = oldDay.map { completion(goal.id, on: $0)?.noteId == note.id } ?? false
-            if let oldDay, wasCounted, oldDay != day {
-                detach(note.id, from: goal, on: oldDay)
-                if let day { attach(note.id, to: goal, on: day) }
-            } else if let oldDay, oldDay != day, mayBeCounted(goal.id, on: oldDay) {
-                let stillCounts = choices[goal.id] ?? (goal.counts(note) || !(previous.map(goal.counts) ?? false))
-                detachLater(note.id, from: goal, on: oldDay, movedTo: stillCounts ? day : nil)
-            }
-            switch choices[goal.id] {
-            case true?:
-                if let day { attach(note.id, to: goal, on: day) }
-            case false?:
-                if let day { detach(note.id, from: goal, on: day) }
-            case nil:
-                // Moved off a day another note had already counted for.
-                let wasTaken = oldDay.map { old in old != day && completion(goal.id, on: old)?.noteId.map { $0 != note.id } ?? false } ?? false
-                let matched = previous.map { happenedDay($0, now: now) != nil && goal.counts($0) } ?? false
-                if goal.counts(note), !matched || wasTaken {
-                    guard let day, !goal.isPaused, day >= CalendarDay(goal.createdAt) else { continue }
-                    attach(note.id, to: goal, on: day)
-                } else if matched, !goal.counts(note), let day {
-                    detach(note.id, from: goal, on: day)
-                }
+        for goal in goals { count(note, replacing: previous, for: goal, choice: choices[goal.id]) }
+    }
+
+    private func count(_ note: NoteFacts, replacing previous: NoteFacts?, for goal: Goal, choice: Bool? = nil) {
+        let day = note.happened, oldDay = previous?.day
+        let counts = !goal.counts.isDisjoint(with: note.sources)
+        let couldCount = previous.map { !goal.counts.isDisjoint(with: $0.sources) } ?? false
+        let wasCounted = oldDay.map { completion(goal.id, on: $0)?.noteId == note.id } ?? false
+        if let oldDay, wasCounted, oldDay != day {
+            detach(note.id, from: goal, on: oldDay)
+            if let day { attach(note.id, to: goal, on: day) }
+        } else if let oldDay, oldDay != day, mayBeCounted(goal.id, on: oldDay) {
+            let stillCounts = choice ?? (counts || !couldCount)
+            detachLater(note.id, from: goal, on: oldDay, movedTo: stillCounts ? day : nil)
+        }
+        switch choice {
+        case true?:
+            if let day { attach(note.id, to: goal, on: day) }
+        case false?:
+            if let day { detach(note.id, from: goal, on: day) }
+        case nil:
+            // Moved off a day another note had already counted for.
+            let wasTaken = oldDay.map { old in old != day && completion(goal.id, on: old)?.noteId.map { $0 != note.id } ?? false } ?? false
+            let matched = previous?.happened != nil && couldCount
+            if counts, !matched || wasTaken {
+                guard let day, !goal.isPaused, day >= CalendarDay(goal.createdAt) else { return }
+                attach(note.id, to: goal, on: day)
+            } else if matched, !counts, let day {
+                detach(note.id, from: goal, on: day)
             }
         }
     }
 
     func noteRemoved(_ note: MockNote) {
+        remember(EarlyNote(note: facts(note, now: .now), isRemoved: true, known: Set(goals.map(\.id)), at: .now))
         for index in detachments.indices where detachments[index].noteId == note.id { detachments[index].movedTo = nil }
         guard let day = note.occurredAt.map({ CalendarDay($0) }) else { return }
         for goal in goals { detach(note.id, from: goal, on: day) }
+    }
+
+    private func facts(_ note: MockNote, now: Date) -> NoteFacts {
+        NoteFacts(id: note.id, day: note.occurredAt.map { CalendarDay($0) }, happened: happenedDay(note, now: now),
+                  sources: Set(GoalSource.allCases.filter { $0.matches(note) }))
+    }
+
+    private func remember(_ note: EarlyNote) {
+        guard !hasLoaded, userId != nil else { return }
+        earlyNotes.append(note)
+        store()
+    }
+
+    /// Goes through the notes from before the goals were fetched, for goals
+    /// that weren't here yet but already existed.
+    private func countEarlyNotes() {
+        let notes = earlyNotes
+        earlyNotes = []
+        for early in notes {
+            for goal in goals where !early.known.contains(goal.id) && goal.createdAt <= early.at {
+                if !early.isRemoved {
+                    count(early.note, replacing: early.previous, for: goal)
+                } else if let day = early.note.day {
+                    detach(early.note.id, from: goal, on: day)
+                }
+            }
+        }
     }
 
     /// The day a note counts for. Something planned hasn't happened yet, and
@@ -499,6 +551,7 @@ final class GoalStore {
                 self.months = months
                 hasLoaded = true
                 loadFailed = false
+                countEarlyNotes()
                 store()
                 onChange()
                 Task { await settle() }
@@ -580,6 +633,7 @@ final class GoalStore {
         var unsentDays: Set<GoalDay>
         var detachments: [Detachment]?
         var unconfirmed: Set<GoalDay>?
+        var earlyNotes: [EarlyNote]?
     }
 
     /// Switches to `userId` and reads back their goals from this iPhone.
@@ -599,6 +653,7 @@ final class GoalStore {
             for key in saved.unsentDays { revision += 1; unsentDays[key] = revision }
             detachments = saved.detachments ?? []
             unconfirmed = saved.unconfirmed ?? []
+            earlyNotes = saved.earlyNotes ?? []
         } catch {
             log.error("Unreadable goals file: \(error.localizedDescription)")
         }
@@ -607,7 +662,7 @@ final class GoalStore {
     /// Forgets the user's goals on sign-out. Their file only stays while it
     /// holds something the server doesn't have.
     func resetForUserChange() {
-        if let userId, !hasUnsent { removeFile(of: userId) }
+        if let userId, !hasUnsent, earlyNotes.isEmpty { removeFile(of: userId) }
         close()
         onChange()
     }
@@ -630,6 +685,7 @@ final class GoalStore {
         unsentDays = [:]
         detachments = []
         unconfirmed = []
+        earlyNotes = []
         deleted = [:]
         hasLoaded = false
         loadFailed = false
@@ -652,7 +708,7 @@ final class GoalStore {
         let saved = Saved(
             goals: goals, deleted: Array(deleted.values), completions: completions.values.flatMap(\.values),
             months: months, unsentGoals: Set(unsentGoals.keys), unsentDays: Set(unsentDays.keys),
-            detachments: detachments, unconfirmed: unconfirmed
+            detachments: detachments, unconfirmed: unconfirmed, earlyNotes: earlyNotes
         )
         do {
             let encoder = PropertyListEncoder()
