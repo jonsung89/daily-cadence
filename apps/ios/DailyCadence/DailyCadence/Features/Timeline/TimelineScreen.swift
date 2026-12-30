@@ -155,7 +155,9 @@ struct TimelineScreen: View {
         .onChange(of: AppPreferencesStore.shared.defaultTodayView) { _, mode in
             viewMode = mode
         }
-        .task(id: TimelineStore.shared.selectedDate) { await GoalStore.shared.loadMonth(containing: TimelineStore.shared.selectedDate) }
+        .task(id: GoalLoadKey(month: TimelineStore.shared.selectedDate, hasLoaded: GoalStore.shared.hasLoaded)) {
+            await GoalStore.shared.loadMonth(containing: TimelineStore.shared.selectedDate)
+        }
         .onChange(of: TimelineStore.shared.selectedDate) { _, date in
             prepareDayArrival(date)
         }

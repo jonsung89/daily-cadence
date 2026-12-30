@@ -388,6 +388,47 @@ struct GoalStoreTests {
         #expect(store.total(goal.id) == 1)
     }
 
+    /// Moved to today without a connection, then changed so it no longer
+    /// counts, before the old day could be fetched.
+    @Test(arguments: [true, false])
+    func aMoveThatIsStillWaitingFollowsLaterChanges(_ isMeal: Bool) async throws {
+        let (store, goal, note, day) = await oldDay()
+        server.isOffline = true
+        var moved = note
+        moved.occurredAt = .now
+        store.noteSaved(moved, replacing: note)
+        var changed = moved
+        if isMeal { changed.type = .meal }
+        store.noteSaved(changed, replacing: moved, choices: isMeal ? [:] : [goal.id: false])
+        server.isOffline = false
+        await store.retry()
+        try await settle(store)
+        #expect(server.days[goal.id]?[day] == nil && server.days[goal.id]?[.today] == nil)
+        #expect(!store.isDone(goal.id, on: .today))
+    }
+
+    /// The server's number for the month still has the day in it.
+    @Test func aDayTakenBackOfflineStaysTakenBackAfterReopening() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let goal = Goal(name: "Run", counts: [.run], createdAt: Calendar.current.date(byAdding: .month, value: -6, to: .now)!)
+        let day = CalendarDay.today.monthStart.adding(-100)
+        server.goals[goal.id] = goal
+        server.days[goal.id] = [day: GoalCompletion(goalId: goal.id, day: day, noteId: nil, byHand: true)]
+        server.months = [GoalMonth(goalId: goal.id, month: day.monthStart, daysDone: 1)]
+        let store = makeStore(root: root)
+        await store.load(userId: userId)
+        await store.loadMonth(containing: day.date())
+        server.isOffline = true
+        store.uncheck(goal.id, on: day)
+        #expect(store.total(goal.id) == 0)
+        store.flush()
+
+        let reopened = makeStore(root: root)
+        #expect(!reopened.isDone(goal.id, on: day) && reopened.total(goal.id) == 0)
+        #expect(reopened.counts(from: day.monthStart)[goal.id, default: 0] == 0)
+    }
+
     @Test func addingANoteToAnOldDayKeepsWhatWasThere() async throws {
         let (store, goal, first, day) = await oldDay()
         let second = run("Evening run", at: day.date().addingTimeInterval(3600))

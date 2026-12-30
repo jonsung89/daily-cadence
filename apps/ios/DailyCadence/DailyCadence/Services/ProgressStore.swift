@@ -170,7 +170,7 @@ final class ProgressStore {
         let calendar = Calendar.current
         guard let since = calendar.date(byAdding: .day, value: -90, to: .now) else { return nil }
         func days(_ type: NoteType) -> Set<Date> { Set(marks.filter { $0.type == type }.map { calendar.startOfDay(for: $0.at) }) }
-        return LookBack.pattern(moods: LookBack.moods(notes).filter { $0.key >= since }, candidates: [
+        return LookBack.pattern(moods: LookBack.moods(notes).filter { $0.key >= since && $0.key <= .now }, candidates: [
             ("Usually better on days you work out", days(.workout)), ("Usually better on days you get out and move", days(.activity)),
             ("Usually better after 7 hours of sleep", Set(self.days(.sleep, health: health).filter { $0.value >= 7 }.keys)),
             ("Usually better on days you read", days(.book)),

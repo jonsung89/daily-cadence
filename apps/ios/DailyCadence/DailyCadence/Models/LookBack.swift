@@ -105,6 +105,14 @@ enum LookBack {
         return Comparison(now: total(now), before: isEnough ? total(before) : nil)
     }
 
+    /// The values of the last 30 days. Notes can be planned ahead, and those
+    /// days haven't happened yet.
+    static func recent(_ days: Days, today: Date, calendar: Calendar = .current) -> [Double] {
+        let end = calendar.startOfDay(for: today)
+        guard let since = calendar.date(byAdding: .day, value: -window, to: end) else { return [] }
+        return days.filter { $0.key > since && $0.key <= end }.map(\.value)
+    }
+
     /// The latest day there is within the last year, and the shortest stretch
     /// that shows it. For something that hasn't been logged in a while.
     static func latest(_ days: Days, includesToday: Bool = true, today: Date, calendar: Calendar = .current) -> (day: Date, span: Span)? {

@@ -415,7 +415,8 @@ private struct MonthLoadKey: Equatable {
 }
 
 /// Older months are only worth asking for once the goals are known.
-private struct GoalLoadKey: Equatable {
+/// Asks for a month's goal days again once the goals are here.
+struct GoalLoadKey: Equatable {
     let month: Date
     let hasLoaded: Bool
 }

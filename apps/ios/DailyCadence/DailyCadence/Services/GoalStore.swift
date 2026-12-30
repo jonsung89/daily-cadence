@@ -32,6 +32,9 @@ final class GoalStore {
     /// Months whose days were all fetched since the app opened, as the first
     /// of the month.
     private var loadedMonths: Set<CalendarDay> = []
+    /// The same from before the app was last closed. Those days came back from
+    /// the file, but may be out of date.
+    private var storedMonths: Set<CalendarDay> = []
 
     var active: [Goal] { goals.filter { !$0.isPaused } }
     var paused: [Goal] { goals.filter(\.isPaused) }
@@ -145,10 +148,14 @@ final class GoalStore {
         goals.filter { completion($0.id, on: day)?.noteId == noteId }
     }
 
+    /// Whether a month's own days are here, so they're counted instead of the
+    /// server's number for it.
+    private func hasDays(of month: CalendarDay) -> Bool { loadedMonths.contains(month) || storedMonths.contains(month) }
+
     /// Days done since the goal began.
     func total(_ goalId: UUID) -> Int {
         let here = Dictionary(grouping: (completions[goalId] ?? [:]).keys, by: \.monthStart).mapValues(\.count)
-        let counted = months.filter { $0.goalId == goalId && !loadedMonths.contains($0.month) }
+        let counted = months.filter { $0.goalId == goalId && !hasDays(of: $0.month) }
         let elsewhere = counted.reduce(0) { $0 + max(0, $1.daysDone - (here[$1.month] ?? 0)) }
         return here.values.reduce(0, +) + elsewhere
     }
@@ -165,7 +172,7 @@ final class GoalStore {
         var result: [UUID: [CalendarDay: Int]] = [:]
         for goalId in Set(completions.keys).union(months.map(\.goalId)) {
             var done = Dictionary(grouping: (completions[goalId] ?? [:]).keys, by: \.monthStart).mapValues(\.count).filter { isIn($0.key) }
-            for month in months where month.goalId == goalId && isIn(month.month) && !loadedMonths.contains(month.month) {
+            for month in months where month.goalId == goalId && isIn(month.month) && !hasDays(of: month.month) {
                 done[month.month] = max(done[month.month] ?? 0, month.daysDone)
             }
             result[goalId] = done
@@ -252,10 +259,6 @@ final class GoalStore {
         if previous == nil {
             // Back from Recently Deleted before anyone looked.
             detachments.removeAll { $0.noteId == note.id && $0.key.day == day }
-        } else {
-            for index in detachments.indices where detachments[index].noteId == note.id && detachments[index].movedTo != nil {
-                detachments[index].movedTo = day
-            }
         }
 
         for goal in goals { count(note, replacing: previous, for: goal, choice: choices[goal.id]) }
@@ -265,12 +268,21 @@ final class GoalStore {
         let day = note.happened, oldDay = previous?.day
         let counts = !goal.counts.isDisjoint(with: note.sources)
         let couldCount = previous.map { !goal.counts.isDisjoint(with: $0.sources) } ?? false
+        let stillCounts = choice ?? (counts || !couldCount)
+        // It moved off a day that's still to be fetched, and changed again.
+        if previous != nil {
+            let destination = stillCounts ? day : nil
+            for index in detachments.indices where detachments[index].noteId == note.id && detachments[index].key.goalId == goal.id
+                && detachments[index].movedTo != nil && detachments[index].movedTo != destination {
+                detachments[index].movedTo = destination
+                store()
+            }
+        }
         let wasCounted = oldDay.map { completion(goal.id, on: $0)?.noteId == note.id } ?? false
         if let oldDay, wasCounted, oldDay != day {
             detach(note.id, from: goal, on: oldDay)
             if let day { attach(note.id, to: goal, on: day) }
         } else if let oldDay, oldDay != day, mayBeCounted(goal.id, on: oldDay) {
-            let stillCounts = choice ?? (counts || !couldCount)
             detachLater(note.id, from: goal, on: oldDay, movedTo: stillCounts ? day : nil)
         }
         switch choice {
@@ -549,6 +561,9 @@ final class GoalStore {
                 merge(goals)
                 merge(days, from: start, to: nil)
                 self.months = months
+                // These numbers are newer than the days kept here, apart from
+                // what couldn't be sent.
+                storedMonths = storedMonths.filter { month in unsentDays.keys.contains { $0.day.monthStart == month } }
                 hasLoaded = true
                 loadFailed = false
                 countEarlyNotes()
@@ -634,6 +649,7 @@ final class GoalStore {
         var detachments: [Detachment]?
         var unconfirmed: Set<GoalDay>?
         var earlyNotes: [EarlyNote]?
+        var loadedMonths: Set<CalendarDay>?
     }
 
     /// Switches to `userId` and reads back their goals from this iPhone.
@@ -654,6 +670,7 @@ final class GoalStore {
             detachments = saved.detachments ?? []
             unconfirmed = saved.unconfirmed ?? []
             earlyNotes = saved.earlyNotes ?? []
+            storedMonths = saved.loadedMonths ?? []
         } catch {
             log.error("Unreadable goals file: \(error.localizedDescription)")
         }
@@ -681,6 +698,7 @@ final class GoalStore {
         completions = [:]
         months = []
         loadedMonths = []
+        storedMonths = []
         unsentGoals = [:]
         unsentDays = [:]
         detachments = []
@@ -708,7 +726,8 @@ final class GoalStore {
         let saved = Saved(
             goals: goals, deleted: Array(deleted.values), completions: completions.values.flatMap(\.values),
             months: months, unsentGoals: Set(unsentGoals.keys), unsentDays: Set(unsentDays.keys),
-            detachments: detachments, unconfirmed: unconfirmed, earlyNotes: earlyNotes
+            detachments: detachments, unconfirmed: unconfirmed, earlyNotes: earlyNotes,
+            loadedMonths: loadedMonths.union(storedMonths)
         )
         do {
             let encoder = PropertyListEncoder()

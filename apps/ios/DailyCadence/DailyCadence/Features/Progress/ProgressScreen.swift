@@ -88,8 +88,7 @@ struct ProgressScreen: View {
             }
             switch topic {
             case .mood:
-                let since = Calendar.current.date(byAdding: .day, value: -LookBack.window, to: today) ?? today
-                let title = LookBack.moodTitle(days.filter { $0.key > since }.map(\.value)) ?? topic.text(comparison.now)
+                let title = LookBack.moodTitle(LookBack.recent(days, today: today)) ?? topic.text(comparison.now)
                 return Tile(topic: topic, value: title, detail: store.moodPattern(health: year)?.text ?? topic.change(comparison))
             case .writing:
                 return Tile(topic: topic, value: "\(Int(comparison.now)) of 30", detail: topic.change(comparison))

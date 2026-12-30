@@ -110,4 +110,11 @@ struct LookBackTests {
         #expect(ProgressTopic.workouts.change(.init(now: 9, before: 9)) == "Same as the month before")
         #expect(ProgressTopic.mood.change(.init(now: 4, before: nil)) == "Last 30 days")
     }
+
+    @Test func plannedDaysAreNotPartOfTheLastMonth() {
+        let today = Calendar.current.startOfDay(for: .now)
+        func day(_ offset: Int) -> Date { Calendar.current.date(byAdding: .day, value: offset, to: today)! }
+        let days: LookBack.Days = [day(-30): 1, day(-29): 4, day(-1): 2, today: 2, day(1): 5, day(2): 5, day(3): 5]
+        #expect(LookBack.recent(days, today: .now).sorted() == [2, 2, 4])
+    }
 }
