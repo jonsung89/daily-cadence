@@ -349,6 +349,13 @@ final class TimelineStore {
         return notesByDay[key] ?? []
     }
 
+    /// A day's notes, or `nil` while the server hasn't answered for it, when
+    /// an empty list wouldn't mean there are none.
+    func knownNotes(for day: Date) -> [MockNote]? {
+        let key = Calendar.current.startOfDay(for: day)
+        return fetchedDays.contains(key) ? loadedNotes(for: key) : nil
+    }
+
     /// Phase F.1.2.pageflip — fills `notesByDay[day]` from the
     /// server without touching `selectedDate` / `notes` / `hasLoaded`.
     /// Used by `RootView` to warm the cache for ±N days adjacent

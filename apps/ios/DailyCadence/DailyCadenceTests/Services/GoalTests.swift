@@ -56,8 +56,12 @@ struct GoalStoreTests {
     private let userId = UUID()
     private let server = FakeGoalServer()
 
-    private func makeStore(root: URL? = nil, notes: [MockNote] = []) -> GoalStore {
-        let store = GoalStore(root: root, server: server, notesOn: { _ in notes }, fetchNotesOn: { _, _ in notes })
+    /// `isDayLoaded` is whether Today already has the notes of every day.
+    private func makeStore(root: URL? = nil, notes: [MockNote] = [], isDayLoaded: Bool = true) -> GoalStore {
+        let store = GoalStore(root: root, server: server, notesOn: { _ in isDayLoaded ? notes : nil }) { [server] _, _ in
+            if server.isOffline { throw URLError(.notConnectedToInternet) }
+            return notes
+        }
         store.open(for: userId)
         return store
     }
@@ -336,6 +340,85 @@ struct GoalStoreTests {
         #expect(server.days[goal.id]?[day] == nil)
         #expect(server.days[goal.id]?[.today]?.noteId == note.id)
         #expect(store.total(goal.id) == 1)
+    }
+
+    @Test func addingANoteToAnOldDayKeepsWhatWasThere() async throws {
+        let (store, goal, first, day) = await oldDay()
+        let second = run("Evening run", at: day.date().addingTimeInterval(3600))
+        store.noteSaved(second)
+        try await settle(store)
+        #expect(server.days[goal.id]?[day]?.noteId == first.id && store.total(goal.id) == 1)
+        store.noteRemoved(second)
+        try await settle(store)
+        #expect(server.days[goal.id]?[day]?.noteId == first.id)
+    }
+
+    @Test func aNoteOnAnOldDayCheckedByHandLeavesTheCheckWhenDeleted() async throws {
+        let (store, goal, _, day) = await oldDay()
+        server.days[goal.id]?[day] = GoalCompletion(goalId: goal.id, day: day, noteId: nil, byHand: true)
+        let note = run(at: day.date().addingTimeInterval(3600))
+        store.noteSaved(note)
+        try await settle(store)
+        #expect(server.days[goal.id]?[day] == GoalCompletion(goalId: goal.id, day: day, noteId: note.id, byHand: true))
+        store.noteRemoved(note)
+        try await settle(store)
+        #expect(server.days[goal.id]?[day] == GoalCompletion(goalId: goal.id, day: day, noteId: nil, byHand: true))
+    }
+
+    @Test func aNoteAddedToAnOldDayAndDeletedOfflineChangesNothing() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (_, goal, first, day) = await oldDay()
+        let store = makeStore(root: root)
+        await store.load(userId: userId)
+        server.isOffline = true
+        let second = run("Evening run", at: day.date().addingTimeInterval(3600))
+        store.noteSaved(second)
+        #expect(store.isDone(goal.id, on: day))
+        store.noteRemoved(second)
+        #expect(!store.isDone(goal.id, on: day))
+        store.flush()
+
+        server.isOffline = false
+        let reopened = makeStore(root: root)
+        await reopened.load(userId: userId)
+        try await settle(reopened)
+        #expect(server.days[goal.id]?[day]?.noteId == first.id && reopened.total(goal.id) == 1)
+    }
+
+    @Test func checkingOffAnOldDayByHandKeepsItsNote() async throws {
+        let (store, goal, note, day) = await oldDay()
+        store.checkOff(goal.id, on: day)
+        try await settle(store)
+        #expect(server.days[goal.id]?[day] == GoalCompletion(goalId: goal.id, day: day, noteId: note.id, byHand: true))
+    }
+
+    @Test func anotherNoteTakesOverOnADayTodayHasNotLoaded() async throws {
+        let first = run(), second = run("Evening run"), goal = runGoal
+        server.goals[goal.id] = goal
+        server.days[goal.id] = [.today: GoalCompletion(goalId: goal.id, day: .today, noteId: first.id, byHand: false)]
+        let store = makeStore(notes: [second], isDayLoaded: false)
+        await store.load(userId: userId)
+        server.isOffline = true
+        store.noteRemoved(first)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(store.hasUnsent && store.isDone(goal.id, on: .today), "Kept until the day's notes are known")
+
+        server.isOffline = false
+        await store.retry()
+        try await settle(store)
+        #expect(server.days[goal.id]?[.today]?.noteId == second.id)
+    }
+
+    @Test func theOnlyNoteOnADayTodayHasNotLoadedTakesIt() async throws {
+        let note = run(), goal = runGoal
+        server.goals[goal.id] = goal
+        server.days[goal.id] = [.today: GoalCompletion(goalId: goal.id, day: .today, noteId: note.id, byHand: false)]
+        let store = makeStore(isDayLoaded: false)
+        await store.load(userId: userId)
+        store.noteRemoved(note)
+        try await settle(store)
+        #expect(server.days[goal.id]?[.today] == nil && !store.isDone(goal.id, on: .today))
     }
 
     @Test func signingOutForgetsEverything() async throws {
