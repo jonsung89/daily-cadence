@@ -695,7 +695,7 @@ Trash button in Library's toolbar. Deleted notes, most recent first, each with *
 - **Adding a note to an older day, or checking it off,** keeps what was already there: the first note still counts, and a check by hand stays when the note is deleted.
 - **Goals tab:** the island, then each goal with its ring and week. A goal's page has the week, plan, last five weeks, the latest days and what counts. Pause, edit and delete are there. Deleting keeps notes.
 - **On a wide screen** the island fills the whole Goals tab and the goals float over its right side, so checking one off and watching it land happen together. See "Wide screens".
-- **Today** shows a ring per goal. Tapping it checks the goal off, with "Write about it" to add a note.
+- **Today** shows a ring per goal. Tapping it checks the goal off, with "Write about it" to add a note on the day it was checked off.
 - **After ten quiet days** the goal's page offers "Pick up from here?": did it today, one day a week less, or pause.
 - **New Year card:** 26 December to 14 January on Today, only for people without goals. Dismissing it lasts until the next year.
 - **Reminders** are local and quiet on days already done and once the week is full.
@@ -704,6 +704,7 @@ Trash button in Library's toolbar. Deleted notes, most recent first, each with *
 
 Optional, from the goal form or its page. A few questions (all skippable), then up to three stretches of weeks with steps, a first week, a bad-day version and a first milestone. "Make it gentler" and changing the days a week redo it.
 
+- **Changing a plan** makes a new one that starts today. A date that has passed is cleared.
 - **Ready-made goals** use outlines in `goal-plans.json`. They work offline and always give the same answer for the same choices. When a date is too close, the plan says how far it gets instead of promising the goal.
 - **Goals in your own words** use Apple's on-device model for the answer choices and steps. The question titles stay fixed. Nothing leaves the phone. Every line goes through wording and safety checks. If the model isn't there, takes over 12 seconds or fails a check, the general plan is used.
 - **Goals about weight, quitting, pain, anxiety or investing** always get the general plan.
@@ -748,7 +749,7 @@ One island per person per year, shared by every goal.
 
 Looks back, with or without a goal. It only shows what's been logged, so someone who never lifts doesn't see Strength.
 
-- **Strength:** the six most recently logged exercises as chips (it remembers the last pick), the best set of the last four weeks it was done, the change since the start of the last year, and a line chart. A lighter day doesn't read as a step back. **All exercises** is a searchable list.
+- **Strength:** the six most recently logged exercises as chips (it remembers the last pick), the best set of the last four weeks it was done, the change since the start of the last year, and a line chart. A lighter day doesn't read as a step back. If the chart can't load, it says so with Try again. **All exercises** is a searchable list.
 - **Tiles**, the last 30 days next to the 30 before: sleep, steps, workouts, mood, books, days you wrote, resting heart rate, active energy. Averages are compared only with 5 or more days in both months. Steps and energy leave out today. Something logged in the last year but not in the last 30 days keeps its tile, which says when the last entry was and opens on the shortest stretch that shows it.
 - **Each tile opens a history:** Month (days), 3 months (weeks) or Year (months). Touch the chart for one bar.
 - **Mood pattern:** one line such as "Usually better on days you work out", from the last 90 days. It needs 6 days with and 6 without, and half a step of difference on the five-step scale.

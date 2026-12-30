@@ -10,7 +10,7 @@ struct StrengthCard: View {
     private static let shown = 6
 
     var body: some View {
-        let exercises = Self.exercises()
+        let exercises = Self.exercises(), store = ProgressStore.shared
         if let exercise = exercises.first(where: { $0.id.uuidString == picked }) ?? exercises.first {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
@@ -24,17 +24,33 @@ struct StrengthCard: View {
                 }
                 .padding(.bottom, -8)
                 if exercises.count > 1 { chips(Array(exercises.prefix(Self.shown)), exercise) }
-                NavigationLink {
-                    ExerciseProgressScreen(exerciseId: exercise.id, exerciseName: exercise.name, onSelectDay: onOpenDay)
-                } label: {
-                    detail(exercise).contentShape(Rectangle())
+                if store.history[exercise.id] == nil, store.failedHistory.contains(exercise.id) {
+                    failed(exercise)
+                } else {
+                    NavigationLink {
+                        ExerciseProgressScreen(exerciseId: exercise.id, exerciseName: exercise.name, onSelectDay: onOpenDay)
+                    } label: {
+                        detail(exercise).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
             .padding(14)
             .background(Color.DS.bg2, in: .rect(cornerRadius: 14))
-            .task(id: "\(exercise.id) \(ProgressStore.shared.history[exercise.id] == nil)") { await ProgressStore.shared.loadHistory(of: exercise.id) }
+            .task(id: "\(exercise.id) \(store.historyAttempt)") { await store.loadHistory(of: exercise.id) }
         }
+    }
+
+    private func failed(_ exercise: Exercise) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Couldn't load \(exercise.name).").font(.DS.small).foregroundStyle(Color.DS.fg2)
+            Button("Try again") { ProgressStore.shared.retryHistory(of: exercise.id) }
+                .font(.DS.sans(size: 14, weight: .semibold))
+                .foregroundStyle(Color.DS.sageDeep)
+                .buttonStyle(.plain)
+                .frame(minHeight: 44)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// Everything with a logged set, latest first.

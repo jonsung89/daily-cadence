@@ -28,6 +28,10 @@ final class ProgressStore {
     private(set) var loadFailed = false
     /// History of the exercises looked at so far.
     private(set) var history: [UUID: [WorkoutSetSample]] = [:]
+    /// Exercises whose history couldn't be fetched.
+    private(set) var failedHistory: Set<UUID> = []
+    /// Goes up whenever it's worth asking for a history again.
+    private(set) var historyAttempt = 0
 
     @ObservationIgnored private var userId: UUID?
     @ObservationIgnored private var isStale = true
@@ -39,10 +43,15 @@ final class ProgressStore {
     private let root: URL?
     /// The marks since the first date and the notes since the second.
     private let fetch: (UUID, Date, Date) async throws -> ([Mark], [LookBackNote])
+    private let fetchHistory: (UUID, UUID) async throws -> [WorkoutSetSample]
     private let log = Logger(subsystem: "com.jonsung.DailyCadence", category: "ProgressStore")
 
-    init(root: URL?, fetch: ((UUID, Date, Date) async throws -> ([Mark], [LookBackNote]))? = nil) {
+    init(
+        root: URL?, fetchHistory: ((UUID, UUID) async throws -> [WorkoutSetSample])? = nil,
+        fetch: ((UUID, Date, Date) async throws -> ([Mark], [LookBackNote]))? = nil
+    ) {
         self.root = root
+        self.fetchHistory = fetchHistory ?? { try await ExerciseRepository.shared.fetchHistory(exerciseId: $0, userId: $1) }
         self.fetch = fetch ?? { try await Self.fetchNotes(userId: $0, yearAgo: $1, lastYear: $2) }
     }
 
@@ -77,7 +86,8 @@ final class ProgressStore {
             guard self.session == session else { return }
             (self.marks, self.notes) = (saved.marks, saved.notes)
             (hasLoaded, loadFailed, loadedAt) = (true, false, .now)
-            history = [:]
+            (history, failedHistory) = ([:], [])
+            historyAttempt += 1
             if let file = file(for: userId) {
                 try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try? JSONEncoder().encode(saved).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
@@ -92,14 +102,31 @@ final class ProgressStore {
     /// Fetches one exercise once per load.
     func loadHistory(of exerciseId: UUID) async {
         guard let userId, history[exerciseId] == nil else { return }
-        guard let samples = try? await ExerciseRepository.shared.fetchHistory(exerciseId: exerciseId, userId: userId), self.userId == userId else { return }
-        history[exerciseId] = samples
+        let session = session, attempt = historyAttempt
+        do {
+            let samples = try await fetchHistory(exerciseId, userId)
+            guard self.session == session else { return }
+            history[exerciseId] = samples
+            failedHistory.remove(exerciseId)
+        } catch {
+            // Cancelled, or being asked for again already.
+            guard self.session == session, historyAttempt == attempt, !Task.isCancelled else { return }
+            failedHistory.insert(exerciseId)
+            log.error("Couldn't load an exercise: \(error.localizedDescription)")
+        }
+    }
+
+    func retryHistory(of exerciseId: UUID) {
+        failedHistory.remove(exerciseId)
+        historyAttempt += 1
     }
 
     private func open(for userId: UUID) {
         guard self.userId != userId else { return }
         resetForUserChange()
         self.userId = userId
+        // Asked for before it was clear whose it is.
+        historyAttempt += 1
         if let file = file(for: userId), let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode(Saved.self, from: data) {
             (marks, notes, hasLoaded) = (saved.marks, saved.notes, true)
         }
@@ -108,7 +135,7 @@ final class ProgressStore {
     func resetForUserChange() {
         session += 1
         isLoading = false
-        (marks, notes, history) = ([], [], [:])
+        (marks, notes, history, failedHistory) = ([], [], [:], [])
         (userId, hasLoaded, loadFailed, isStale, loadedAt) = (nil, false, false, true, .distantPast)
     }
 

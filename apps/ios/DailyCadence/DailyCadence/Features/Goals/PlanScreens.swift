@@ -23,7 +23,9 @@ struct PlanQuestionsScreen: View {
         self.onDone = onDone
         originalName = goal.name
         _goal = State(initialValue: goal)
-        let answers = goal.plan?.answers ?? .init()
+        var answers = goal.plan?.answers ?? .init()
+        // A date that has passed is nothing to plan for any more.
+        if let until = answers.until, until <= .today { answers.until = nil }
         _answers = State(initialValue: answers)
         _usesDate = State(initialValue: answers.until != nil)
         _date = State(initialValue: answers.until?.date() ?? Calendar.current.date(byAdding: .month, value: 3, to: .now) ?? .now)
@@ -189,7 +191,8 @@ private struct PlanPreview: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let result = PlanMaker(preset: goal.preset, name: goal.name, days: goal.target, answers: answers, start: goal.plan?.start ?? .today, written: written).make()
+        // A changed plan starts today too: the answers are about now.
+        let result = PlanMaker(preset: goal.preset, name: goal.name, days: goal.target, answers: answers, start: .today, written: written).make()
         ScrollView {
             if let result {
                 VStack(alignment: .leading, spacing: 14) {

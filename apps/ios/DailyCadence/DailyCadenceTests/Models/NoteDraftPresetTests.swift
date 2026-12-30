@@ -122,4 +122,15 @@ struct NoteDraftPresetTests {
         // Not a reminder — no cascade seeding without a schedule.
         #expect(store.notificationOffsets.isEmpty)
     }
+
+    /// Checked off on one day, written about after moving to another.
+    @Test func writingAboutAGoalKeepsTheDayItWasDone() throws {
+        let goal = Goal(name: "Read", counts: [.book]), calendar = Calendar.current
+        let monday = try #require(calendar.date(byAdding: .day, value: -1, to: .now))
+        let store = NoteDraftStore()
+        store.applyPreset(.about(goal, on: monday, viewing: .now))
+        #expect(store.occurredAt.map { calendar.isDate($0, inSameDayAs: monday) } == true)
+        #expect(store.goals == [goal.id: true])
+        #expect(NoteDraftPreset.about(goal, on: monday, viewing: monday).occurredAt == nil)
+    }
 }

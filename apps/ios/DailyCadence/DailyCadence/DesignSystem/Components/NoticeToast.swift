@@ -7,9 +7,9 @@ extension View {
     /// - Parameters:
     ///   - onView: Opens a day. Leave it out on screens where a note landing
     ///     on another day isn't news; only deletions show there.
-    ///   - onWrite: Starts a note about a goal that was just checked off.
+    ///   - onWrite: Starts a note about a goal that was just checked off, for that day.
     func noticeToast(
-        onView: ((Date) -> Void)? = nil, onWrite: ((Goal) -> Void)? = nil, aboveBottomBar: Bool = false
+        onView: ((Date) -> Void)? = nil, onWrite: ((Goal, Date) -> Void)? = nil, aboveBottomBar: Bool = false
     ) -> some View {
         modifier(NoticeToast(onView: onView, onWrite: onWrite, aboveBottomBar: aboveBottomBar))
     }
@@ -17,7 +17,7 @@ extension View {
 
 private struct NoticeToast: ViewModifier {
     let onView: ((Date) -> Void)?
-    let onWrite: ((Goal) -> Void)?
+    let onWrite: ((Goal, Date) -> Void)?
     let aboveBottomBar: Bool
 
     @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverOn
@@ -62,7 +62,7 @@ private struct NoticeToast: ViewModifier {
                 switch notice {
                 case .deleted(let note): TimelineStore.shared.restore(note)
                 case .savedToOtherDay(let day): onView?(day)
-                case .checkedOff(let goal, _): onWrite?(goal)
+                case .checkedOff(let goal, let day): onWrite?(goal, day)
                 }
             }
             .font(.DS.sans(size: 14, weight: .semibold))

@@ -362,7 +362,7 @@ struct TimelineScreen: View {
         .overlay(alignment: .top) {
             if isHeaderScrolledAway, !isWide { scrolledDate.transition(.opacity) }
         }
-        .noticeToast(onView: selectDay, onWrite: writeAbout, aboveBottomBar: true)
+        .noticeToast(onView: selectDay, onWrite: { writeAbout($0, on: $1) }, aboveBottomBar: true)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             captureBar
                 .padding(.horizontal, 16)
@@ -1119,6 +1119,11 @@ struct TimelineScreen: View {
     }
 
     private func writeAbout(_ goal: Goal) { openNewNote(preset: .about(goal)) }
+
+    /// From the toast, which stays up when the day on screen changes.
+    private func writeAbout(_ goal: Goal, on day: Date) {
+        openNewNote(preset: .about(goal, on: day, viewing: TimelineStore.shared.selectedDate))
+    }
 
     private func announceCheckOff(_ goal: Goal) {
         TimelineStore.shared.notice = .checkedOff(goal, TimelineStore.shared.selectedDate)
