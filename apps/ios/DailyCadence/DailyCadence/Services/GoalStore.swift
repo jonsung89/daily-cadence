@@ -166,7 +166,8 @@ final class GoalStore {
 
     /// The last day it was done, or the day it began, once that's a while ago.
     func quietSince(_ goal: Goal, today: CalendarDay) -> CalendarDay? {
-        guard !goal.isPaused, let last = (completions[goal.id] ?? [:]).keys.max() else { return nil }
+        guard !goal.isPaused else { return nil }
+        let last = (completions[goal.id] ?? [:]).keys.max() ?? CalendarDay(goal.createdAt)
         return last.adding(10) <= today ? last : nil
     }
 

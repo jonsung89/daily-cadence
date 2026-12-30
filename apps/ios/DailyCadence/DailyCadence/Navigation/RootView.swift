@@ -148,6 +148,9 @@ struct RootView: View {
                 if !GoalStore.shared.hasLoaded {
                     Task {
                         await GoalStore.shared.load(userId: userId)
+                        // Someone else may have signed in meanwhile, and
+                        // loading would open the last person's island.
+                        guard AuthStore.shared.currentUserId == userId else { return }
                         await IslandStore.shared.load(userId: userId)
                     }
                 }

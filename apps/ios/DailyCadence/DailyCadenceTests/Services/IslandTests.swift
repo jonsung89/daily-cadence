@@ -119,6 +119,19 @@ struct IslandTests {
         #expect(joined.look.hair == .bob && joined.name == "Peach")
     }
 
+    @Test func aFinishedYearKeepsItsCount() {
+        let run = goal("Run")
+        var finished = island(), behind = island()
+        finished.update(counts: [run.id: 1], goals: [run])
+        finished.isFinished = true
+        behind.update(counts: [run.id: 2], goals: [run])
+        behind.seen = 2
+        for joined in [finished.joined(with: behind), behind.joined(with: finished)] {
+            #expect(joined.tasks == 1 && joined.plots.map(\.tasks) == [1])
+            #expect(joined.isFinished && joined.seen <= 1)
+        }
+    }
+
     @Test func decemberStartsNextYearsIsland() {
         #expect(Island.start(on: CalendarDay("2026-12-30")!).year == 2027)
         #expect(Island.start(on: CalendarDay("2026-12-30")!).start.string == "2026-12-01")
@@ -338,6 +351,12 @@ struct YearReviewTests {
         #expect(store.favoriteWeekday(read.id) == nil)
         #expect(store.quietSince(run, today: tuesday.adding(49 + 9)) == nil)
         #expect(store.quietSince(run, today: tuesday.adding(49 + 10)) == tuesday.adding(49))
+
+        var never = goal("Draw")
+        never.createdAt = tuesday.date()
+        store.save(never)
+        #expect(store.quietSince(never, today: tuesday.adding(9)) == nil)
+        #expect(store.quietSince(never, today: tuesday.adding(10)) == tuesday)
     }
 }
 

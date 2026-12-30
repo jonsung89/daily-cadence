@@ -150,8 +150,11 @@ struct Island: Codable, Hashable, Identifiable {
         result.start = min(start, other.start)
         if let build = result.build, result.has(build.item) { result.build = nil }
         if !hasLook, other.hasLook { (result.look, result.hasLook, result.name) = (other.look, true, other.name) }
-        if other.order.count > order.count { (result.plots, result.order) = (other.plots, other.order) }
-        result.seen = max(seen, other.seen)
+        // A finished year has its final count. A copy that wasn't finished may
+        // still have tasks that belong to the next one.
+        let takesOther = isFinished == other.isFinished ? other.order.count > order.count : other.isFinished
+        if takesOther { (result.plots, result.order) = (other.plots, other.order) }
+        result.seen = min(max(seen, other.seen), result.order.count)
         result.isFinished = isFinished || other.isFinished
         return result
     }
