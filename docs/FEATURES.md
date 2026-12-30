@@ -689,6 +689,7 @@ Trash button in Library's toolbar. Deleted notes, most recent first, each with *
 - **Starting one:** 16 ready-made goals (10 shown, the rest under More ideas) or one in your own words. Nothing is picked beforehand. The form has the name, icon and color, how often, what counts, a reminder and an optional plan.
 - **What counts:** kinds of note count without asking, so a run note counts for Run. Any goal can also be checked off by hand: the ring on Today, the goal's own page (any of the last five weeks, or an earlier day) or Goals in the note editor. Unchecking a day keeps it unchecked even if a note would count.
 - **Notes from before the goals have loaded,** such as Apple Health workouts brought in right after signing in, count once the goals are here.
+- **"Photos and videos"** counts a photo post, and any note with a photo or video attached.
 - **"Any workout"** includes workouts Apple Health brought in or matched, though those cards are Activity notes.
 - **Deleting, moving or changing an older note** takes back its day too. If that month isn't on the phone, it's fetched first, or once there's a connection. A day checked by hand, or that another note counts for, stays.
 - **Adding a note to an older day, or checking it off,** keeps what was already there: the first note still counts, and a check by hand stays when the note is deleted.

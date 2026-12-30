@@ -326,7 +326,11 @@ final class NoteDraftStore {
     /// else about the note (its Health import id, the reminder it recurred
     /// from, its pin) stays as it was.
     func makeNote(from original: MockNote? = nil, defaultDate: Date, now: Date = .now) -> MockNote? {
-        guard canSave else { return nil }
+        canSave ? preview(from: original, defaultDate: defaultDate, now: now) : nil
+    }
+
+    /// The same note, even while there's nothing in it yet.
+    func preview(from original: MockNote? = nil, defaultDate: Date, now: Date = .now) -> MockNote {
         var blocks = savedBody
         let title = resolveTitle(takingFrom: &blocks)
 

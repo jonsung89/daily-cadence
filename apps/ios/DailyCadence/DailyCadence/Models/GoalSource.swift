@@ -56,7 +56,7 @@ enum GoalSource: String, Codable, CaseIterable, Identifiable {
         case .book:     note.type == .book
         case .sleep:    note.type == .sleep
         case .mood:     note.type == .mood
-        case .media:    note.mediaPayload != nil
+        case .media:    note.mediaPayload != nil || note.textBodyBlocks.contains(where: \.isMedia)
         case .pets:     note.type == .pets
         }
     }

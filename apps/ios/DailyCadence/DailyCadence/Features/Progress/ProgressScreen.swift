@@ -63,7 +63,9 @@ struct ProgressScreen: View {
             await HealthStore.shared.refresh()
         }()
         await ProgressStore.shared.load(userId: userId, force: force)
-        if ExerciseStore.shared.needsLoad { await ExerciseStore.shared.load(userId: userId) }
+        // Someone else may have signed in meanwhile, and loading would open the
+        // last person's exercises.
+        if ExerciseStore.shared.needsLoad, AuthStore.shared.currentUserId == userId { await ExerciseStore.shared.load(userId: userId) }
         await health
     }
 

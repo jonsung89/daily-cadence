@@ -90,6 +90,26 @@ struct PlanMakerTests {
         #expect(result.plan.steps.map(\.weeks) == [10, 4])
     }
 
+    /// Whatever the date, the weekly increase has to add up to the goal.
+    @Test func buildingUpReachesTheGoalByTheDate() throws {
+        func number(_ text: String) throws -> Int { try #require(Int(text.filter(\.isNumber))) }
+        for weeks in 4...30 {
+            var answers = GoalPlan.Answers()
+            answers.until = start.adding((weeks - 1) * 7 + 5)
+            let walk = try #require(PlanMaker(preset: "walk", name: "Walk 10000 steps", days: 5, answers: answers, start: start).make()).plan
+            #expect(walk.weeks == weeks)
+            if walk.steps.count == 2 {
+                #expect(try 2500 + walk.steps[0].weeks * number(walk.steps[0].text) >= 10_000, "\(weeks) weeks: \(walk.steps)")
+            }
+            let sleep = plan("sleep", aim: "Asleep by 11", level: "After 1 AM", days: 5, inWeeks: weeks).plan
+            #expect(sleep.weeks == weeks)
+            if sleep.steps.count == 2 {
+                #expect(try sleep.steps[0].weeks * number(sleep.steps[0].text) >= 150, "\(weeks) weeks: \(sleep.steps)")
+            }
+        }
+        #expect(plan("sleep", aim: "Asleep by 11", level: "After 1 AM", days: 5, inWeeks: 10).plan.steps.map(\.weeks) == [9, 1])
+    }
+
     @Test func booksAreCountedOutOverTheYear() {
         let result = plan("read", aim: "20", level: "One a month", days: 5)
         #expect(result.plan.firstWeek == "30 minutes on each reading day")

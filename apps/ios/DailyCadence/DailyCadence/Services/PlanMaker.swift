@@ -247,8 +247,8 @@ struct PlanMaker {
                          milestone: (min(3, weeks), "Asleep \(min(Int(gap * 60), 90)) minutes earlier than today"),
                          note: "That date is a bit soon. This gets you about \(total * 30) minutes earlier by then, and you can keep going after.")
         }
-        return Draft(steps: [(weeks, "Go to bed \(step) minutes earlier each week"), (4, "Hold it, weekends too")], first: "\(step) minutes earlier than you do now",
-                     milestone: weeks < 3 ? (weeks, "You reach your new bedtime") : (3, "Asleep \(min(Int(gap * 60), step * 3)) minutes earlier than today"))
+        return Draft(steps: [(weeks, "Go to bed \(step) minutes earlier each week"), (hold(after: weeks) ?? 4, "Hold it, weekends too")], first: "\(step) minutes earlier than you do now",
+                     milestone: weeks < 3 ? (weeks, "You reach your new bedtime") : (3, "Asleep \(min(Int(gap * 60), step * 3)) minutes earlier than today"), fits: true)
     }
 
     // MARK: - Walking and water
@@ -268,8 +268,8 @@ struct PlanMaker {
                              milestone: (half, "\(number(from + 1500 * half)) steps a day"),
                              note: "That date is a bit soon. This gets you to about \(number(min(to, from + 1500 * total))) steps by then, and you can keep going after.")
             }
-            return Draft(steps: [(weeks, "Add about \(number(up)) steps a day each week"), (3, "Hold \(number(to)) until it feels normal")],
-                         first: "About \(number(min(to, from + up))) steps a day", milestone: ((weeks + 1) / 2, "\(number((from + to) / 1000 * 500)) steps a day"))
+            return Draft(steps: [(weeks, "Add about \(number(up)) steps a day each week"), (hold(after: weeks) ?? 3, "Hold \(number(to)) until it feels normal")],
+                         first: "About \(number(min(to, from + up))) steps a day", milestone: ((weeks + 1) / 2, "\(number((from + to) / 1000 * 500)) steps a day"), fits: true)
         }
         let isHike = name.localizedCaseInsensitiveContains("hike")
         let stages = isHike ? ["Flat walks, 30 minutes", "One longer walk a week, with hills", "Your hiking shoes and a full pack"]
@@ -285,12 +285,16 @@ struct PlanMaker {
                          first: questions.first[0], milestone: (3, questions.milestone))
         }
         let weeks = fit(to - from)
-        return Draft(steps: [(weeks, weeks < to - from ? "Add a glass every few days" : "Add one glass a day each week"), (3, "Hold \(to) glasses until it feels normal")],
-                     first: "\(from + 1) glasses a day", milestone: (max(1, (weeks + 1) / 2), "\(from + (to - from + 1) / 2) glasses a day"))
+        return Draft(steps: [(weeks, weeks < to - from ? "Add a glass every few days" : "Add one glass a day each week"), (hold(after: weeks) ?? 3, "Hold \(to) glasses until it feels normal")],
+                     first: "\(from + 1) glasses a day", milestone: (max(1, (weeks + 1) / 2), "\(from + (to - from + 1) / 2) glasses a day"), fits: true)
     }
 
     /// Weeks to build up in, leaving the last one before the date to hold it.
     private func fit(_ weeks: Int) -> Int { until.map { max(1, min(weeks, $0 - 1)) } ?? max(1, weeks) }
+
+    /// Weeks left until the date once the build-up is done. The build-up is
+    /// worked out for its number of weeks, so it's never cut to fit.
+    private func hold(after weeks: Int) -> Int? { until.map { max(0, $0 - weeks) } }
 }
 
 private extension String {

@@ -510,6 +510,24 @@ struct GoalModelTests {
         #expect(!GoalSource.workout.matches(note("Cycling", .activity)))
     }
 
+    /// The editor's goal chips and saving go by the same note.
+    @Test func aDraftCountsLikeTheNoteItSavesAs() throws {
+        let draft = NoteDraftStore()
+        draft.insertMedia(MediaPayload(kind: .image, data: Data([1]), aspectRatio: 1))
+        let saved = try #require(draft.makeNote(defaultDate: .now))
+        #expect(GoalSource.media.matches(draft.preview(defaultDate: .now)) && GoalSource.media.matches(saved))
+        #expect(!GoalSource.media.matches(NoteDraftStore().preview(defaultDate: .now)))
+
+        let session = HealthSession(recordings: [HealthWorkout(
+            id: UUID(), activityName: "Cycling", systemImage: "bicycle", start: .now, end: .now,
+            energyKcal: nil, distanceMeters: nil, sourceName: "Apple Watch"
+        )])
+        let ride = HealthAutoImporter.note(for: session)
+        let editing = NoteDraftStore()
+        editing.populate(from: ride)
+        #expect(GoalSource.workout.matches(editing.preview(from: ride, defaultDate: .now)))
+    }
+
     @Test func calendarDaysRoundTrip() {
         let day = CalendarDay("2026-12-31")!
         #expect(day.string == "2026-12-31" && day.adding(1).string == "2027-01-01")

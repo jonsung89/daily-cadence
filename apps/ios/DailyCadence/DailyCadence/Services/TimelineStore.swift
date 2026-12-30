@@ -366,7 +366,8 @@ final class TimelineStore {
     /// will surface any real error.
     func prefetch(userId: UUID, day: Date) async {
         let key = Calendar.current.startOfDay(for: day)
-        guard notesByDay[key] == nil else { return }
+        // Someone else may have signed in since this was asked for.
+        guard notesByDay[key] == nil, currentUserId() == userId else { return }
         do {
             outbox.open(for: userId)
             let started = Date.now

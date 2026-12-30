@@ -12,19 +12,20 @@ struct NoteGoalsSection: View {
         let day = CalendarDay(date)
         let goals = GoalStore.shared.goals.filter { !$0.isPaused || isLinked($0, on: day) }
         if !goals.isEmpty, date <= Date.now.addingTimeInterval(60) {
+            let note = draft.preview(from: original, defaultDate: date)
             VStack(alignment: .leading, spacing: 0) {
                 Text("Counts toward")
                     .font(.DS.caption)
                     .foregroundStyle(Color.DS.fg2)
                 FlowLayout(spacing: 6, rowSpacing: 0, alignment: .leading) {
-                    ForEach(goals) { chip($0, on: day) }
+                    ForEach(goals) { chip($0, for: note, on: day) }
                 }
             }
         }
     }
 
-    private func chip(_ goal: Goal, on day: CalendarDay) -> some View {
-        let isOn = isOn(goal, on: day), isTaken = isTaken(goal, on: day)
+    private func chip(_ goal: Goal, for note: MockNote, on day: CalendarDay) -> some View {
+        let isOn = isOn(goal, for: note, on: day), isTaken = isTaken(goal, on: day)
         return Button { draft.goals[goal.id] = !isOn } label: {
             HStack(spacing: 5) {
                 Image(systemName: isOn || isTaken ? "checkmark" : goal.symbol)
@@ -60,12 +61,9 @@ struct NoteGoalsSection: View {
     }
 
     /// What `GoalStore.noteSaved` will do with the draft as it is.
-    private func isOn(_ goal: Goal, on day: CalendarDay) -> Bool {
+    private func isOn(_ goal: Goal, for note: MockNote, on day: CalendarDay) -> Bool {
         guard !isTaken(goal, on: day) else { return false }
         if let choice = draft.goals[goal.id] { return choice }
-        var note = MockNote(occurredAt: date, type: draft.selectedType, content: .text(title: draft.title))
-        note.workoutActivity = draft.workoutActivity
-        note.workoutEntries = draft.workoutEntries
         guard let original else {
             return goal.counts(note) && !goal.isPaused && day >= CalendarDay(goal.createdAt)
         }
