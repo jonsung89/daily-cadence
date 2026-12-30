@@ -31,13 +31,33 @@ struct CalendarScreen: View {
         NavigationStack {
             month
                 .navigationTitle(MonthGridModel.title(for: displayedMonth))
+                .toolbar(removing: hasOwnHeader ? .title : nil)
+                .navigationBarTitleDisplayMode(hasOwnHeader ? .inline : .automatic)
                 .toolbar { toolbar }
         }
     }
 
-    /// The month has a whole side to itself on a wide screen that's also tall.
+    /// The month's name shares a line with the day's on a wide screen that's
+    /// also tall. On a sideways iPhone it stays in the bar to save height.
+    private var hasOwnHeader: Bool { isWide && verticalSizeClass != .compact }
+
+    /// The month has a whole side to itself there.
     private var rowHeight: CGFloat {
-        max(44, isWide && verticalSizeClass != .compact ? cellHeight * 1.2 : cellHeight)
+        max(44, hasOwnHeader ? cellHeight * 1.2 : cellHeight)
+    }
+
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            Text(MonthGridModel.title(for: displayedMonth))
+                .font(.DS.serif(size: 32, weight: .bold))
+                .foregroundStyle(Color.DS.ink)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            CalendarDayHeader(day: selectedDay, onOpenDay: onOpenDay)
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     private var weeks: some View {
@@ -55,23 +75,26 @@ struct CalendarScreen: View {
     private var chosenDay: some View {
         ZStack(alignment: .topLeading) {
             VStack(spacing: 8) {
-                CalendarDayPreview(day: selectedDay, onOpenDay: onOpenDay)
+                CalendarDayPreview(day: selectedDay, showsHeader: !hasOwnHeader, onOpenDay: onOpenDay)
                 GoalDayRows(day: selectedDay)
             }
             .id(selectedDay)
             .transition(reduceMotion ? .opacity : .offset(y: 8).combined(with: .opacity))
         }
         .padding(.horizontal, 16)
-        .padding(.top, 10)
+        .padding(.top, hasOwnHeader ? 8 : isWide ? 0 : 10)
         .padding(.bottom, 24)
     }
 
     private var month: some View {
         Group {
             if isWide {
-                HStack(spacing: 0) {
-                    ScrollView { weeks.padding(.bottom, 24) }
-                    ScrollView { chosenDay }
+                VStack(spacing: 0) {
+                    if hasOwnHeader { header }
+                    HStack(spacing: 0) {
+                        ScrollView { weeks.padding(.bottom, 24) }
+                        ScrollView { chosenDay }
+                    }
                 }
             } else {
                 ScrollView {

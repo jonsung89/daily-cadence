@@ -714,7 +714,7 @@ For an open iPhone Duo, an iPad, or an iPhone on its side. Pages go by the space
 
 - **700 pt or wider** gets two parts side by side:
   - **Today:** the date, week and goals stay on the left while the notes scroll on the right.
-  - **Calendar:** the month on the left, the chosen day on the right.
+  - **Calendar:** the month on the left, the chosen day on the right. Their names share one line above, which stays put while either side scrolls. On a sideways iPhone the month's name is in the bar.
   - **Goals:** the island fills the page and the goals float over it.
   - **A goal:** its week, plan and latest days on the left, the last five weeks on the right.
   - **Progress:** Strength next to the other tiles.

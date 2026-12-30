@@ -1,7 +1,57 @@
 import SwiftUI
 
+/// The day's name and the way to its page.
+struct CalendarDayHeader: View {
+    let day: Date
+    let onOpenDay: (Date) -> Void
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline) {
+                heading.fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 8)
+                openDayButton
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                heading
+                openDayButton
+            }
+        }
+    }
+
+    private var heading: some View {
+        Text(day.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+            .font(.DS.serif(size: 20, weight: .semibold))
+            .foregroundStyle(Color.DS.ink)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var openDayButton: some View {
+        CalendarActionButton(title: "Open day") { onOpenDay(day) }
+    }
+}
+
+private struct CalendarActionButton: View {
+    let title: String
+    let perform: () -> Void
+
+    var body: some View {
+        Button(action: perform) {
+            Text(title)
+                .font(.DS.sans(size: 14, weight: .semibold))
+                .foregroundStyle(Color.DS.sageDeep)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+    }
+}
+
 struct CalendarDayPreview: View {
     let day: Date
+    /// Off where the header is somewhere else on the page.
+    var showsHeader = true
     let onOpenDay: (Date) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -24,17 +74,7 @@ struct CalendarDayPreview: View {
         let key = loadKey
 
         VStack(alignment: .leading, spacing: 8) {
-            ViewThatFits(in: .horizontal) {
-                HStack {
-                    heading.fixedSize(horizontal: true, vertical: false)
-                    Spacer(minLength: 8)
-                    openDayButton
-                }
-                VStack(alignment: .leading, spacing: 0) {
-                    heading
-                    openDayButton
-                }
-            }
+            if showsHeader { CalendarDayHeader(day: day, onOpenDay: onOpenDay) }
 
             if !notes.isEmpty {
                 ForEach(Array(notes.enumerated()), id: \.element.id) { index, note in
@@ -69,40 +109,17 @@ struct CalendarDayPreview: View {
         }
     }
 
-    private var heading: some View {
-        Text(day.formatted(.dateTime.weekday(.wide).month(.wide).day()))
-            .font(.DS.serif(size: 20, weight: .semibold))
-            .foregroundStyle(Color.DS.ink)
-            .accessibilityAddTraits(.isHeader)
-    }
-
-    private var openDayButton: some View {
-        actionButton("Open day") { onOpenDay(day) }
-    }
-
     private func status(_ message: String, action: String, perform: @escaping () -> Void) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(message)
                 .font(.DS.sans(size: 14))
                 .foregroundStyle(Color.DS.fg2)
-            actionButton(action, perform: perform)
+            CalendarActionButton(title: action, perform: perform)
         }
         .padding(.horizontal, 12)
         .padding(.top, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.DS.bg2, in: RoundedRectangle(cornerRadius: 14))
-    }
-
-    private func actionButton(_ title: String, perform: @escaping () -> Void) -> some View {
-        Button(action: perform) {
-            Text(title)
-                .font(.DS.sans(size: 14, weight: .semibold))
-                .foregroundStyle(Color.DS.sageDeep)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
     }
 
     @ViewBuilder
