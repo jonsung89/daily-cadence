@@ -14,7 +14,7 @@ struct AppIconPickerScreen: View {
     /// Mirrors `UIApplication.shared.alternateIconName` so the
     /// highlighted cell stays in sync with what's actually installed.
     /// Reads on appear; updates after a successful set call.
-    @State private var current: AppIconChoice = .sage
+    @State private var current: AppIconChoice = .plantSage
     @State private var lastError: String?
 
     /// Reads the don't-ask flag so the toggle reflects the persisted
@@ -142,7 +142,7 @@ struct AppIconPickerScreen: View {
 
 /// Picker-thumbnail rendering of a theme icon. Doesn't use
 /// `UIImage(named:)` — alternate-icon assets aren't exposed via the
-/// image-name API. Re-renders the same shape (solid tile + Manrope-
+/// image-name API. Re-renders the same shape (shaded tile + Manrope-
 /// bold opening quote, ink-centered) at any size requested.
 struct ThemeIconPreview: View {
     let choice: AppIconChoice
@@ -150,16 +150,15 @@ struct ThemeIconPreview: View {
 
     var body: some View {
         ZStack {
-            choice.tileColor
+            LinearGradient(colors: [choice.tileTop, choice.tileBottom], startPoint: .top, endPoint: .bottom)
             if choice.isPlant {
                 // Plant variant: same `PlantSprout` shape and exact
                 // proportions as the onboarding Profile-page
                 // default-state plant inside the avatar circle.
-                // 0.458 × 0.625 of tile, ~1.9% stroke at 55% opacity.
-                // Matches the bundled rendered PNGs.
+                // 0.458 × 0.625 of tile, ~1.9% stroke. Matches the bundled PNGs.
                 PlantSprout()
                     .stroke(
-                        choice.glyphColor.opacity(0.55),
+                        choice.glyphColor,
                         style: StrokeStyle(lineWidth: size * 0.019, lineCap: .round, lineJoin: .round)
                     )
                     .frame(width: size * 0.458, height: size * 0.625)
@@ -167,9 +166,8 @@ struct ThemeIconPreview: View {
                 Text("\u{201C}")
                     .font(.DS.manropeExtraBold(size: size * 1.03))
                     .foregroundStyle(choice.glyphColor)
-                    // Same downward optical-center nudge as the in-app
-                    // `DailyCadenceLogomark` (SwiftUI Text positions by
-                    // typographic bounds, leaving the ink visually high).
+                    // Centers the ink: SwiftUI places Text by its line
+                    // height, which leaves a quote mark too high.
                     .offset(y: size * 0.185)
             }
         }

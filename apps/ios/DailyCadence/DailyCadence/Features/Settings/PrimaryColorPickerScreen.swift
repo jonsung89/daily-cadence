@@ -13,7 +13,7 @@ import SwiftUI
 /// active selection in the row's trailing accessory.
 struct PrimaryColorPickerScreen: View {
     @State private var selectedId: String
-    @State private var currentIcon = AppIconChoice.sage
+    @State private var currentIcon = AppIconChoice.plantSage
     @State private var iconChangeFailed = false
     private let swatches: [PrimarySwatch]
 

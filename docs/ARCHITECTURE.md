@@ -25,7 +25,7 @@ daily-cadence/
 - Note creation / editing with typed cards (Workout, Meal, Sleep, Mood, Activity, + 6 more)
 - Exercise tracking with Swift Charts progress visualization
 - Calendar view
-- Progress dashboard (fixed widget order; customization is a follow-up)
+- Goals with optional plans, an island that grows with them, and a Progress screen that looks back
 - Supabase auth + data sync
 - Apple Health integration (read-only)
 
@@ -35,7 +35,10 @@ daily-cadence/
 - `@Observable` macro for view models
 - System `TabView` + `NavigationStack` for navigation. Liquid Glass comes from the system controls
 - In-memory session caches, plus `NoteOutbox`: unsent note changes as files, one per note and per user. `DraftStorage` (open editor) and `LibraryStore` (offline copy of all notes) keep files per user too (SwiftData deliberately parked — see PROGRESS "Phase F.0"; the repository layer is the seam to add it behind later)
-- Swift Charts for progress graphs (exercise progression, dashboard sparklines)
+- Swift Charts for progress graphs (exercise progression, Progress histories)
+- RealityKit for the island. Shapes and colors are made in code, so there are no model files. One `ARView` (no camera, no AR) is shared by the card and the full screen
+- FoundationModels (Apple's on-device model) for plans of goals people type themselves. No server and no key. `PlanWriter` checks every line, and `PlanMaker`'s built-in outlines are the fallback
+- `GoalStore` and `IslandStore` save to files first and send when they can, like `NoteOutbox`. `ProgressStore` keeps a small copy of what it reads
 - HealthKit (read-only; modern descriptor query APIs). WHOOP / Oura / Apple Watch data arrives through their Apple Health sync — no vendor OAuth in Phase 1
 - `async`/`await` for all I/O; build is Swift-6-warning-free (MainActor default isolation)
 
@@ -45,6 +48,7 @@ daily-cadence/
 - Supabase Swift SDK (`supabase-community/supabase-swift`) called directly from iOS
 - Schema maintained as SQL migrations in `supabase/migrations/`
 - Structured data rides the `notes` table (`structured_data jsonb` — e.g. workout entries `{"kind": "workout", "entries": [...]}`), not sibling entity tables. Supporting tables exist only where a real catalog is needed (`exercises`), and SQL views (`workout_sets`, security-invoker) give chart queries flat, server-filtered access to jsonb contents
+- Goals have their own tables (`goals`, `goal_completions` with one row per goal per day, `islands` with one `jsonb` per year) and a `goal_months` view for totals. See migration `20261230000001_goals.sql`
 - `Models/NoteDetails.swift` uses the existing `notes.structured_data` column as `{"kind":"details","details":{...}}` or as a `details` key alongside an existing payload such as `workout` or `health_import`. No migration is needed, and an older app can drop the nested details when it edits a workout or Health note. `details.health` holds a matched session's numbers (`Models/HealthSummary.swift`), and `hk_uuid` names the session.
 
 **Deployment**

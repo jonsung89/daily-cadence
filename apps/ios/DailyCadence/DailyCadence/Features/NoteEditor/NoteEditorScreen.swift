@@ -497,6 +497,7 @@ struct NoteEditorScreen: View {
             if !draft.tags.isEmpty { selectedTags }
             let suggestions = suggestedTags
             if !suggestions.isEmpty { tagSuggestionRow(suggestions) }
+            NoteGoalsSection(draft: draft, date: occurredAtForSave, original: editing)
         }
         .padding(.horizontal, 20)
         .padding(.top, 10)
@@ -1064,9 +1065,9 @@ struct NoteEditorScreen: View {
         if editing == nil || isDirty {
             guard let note = draft.makeNote(from: editing, defaultDate: defaultOccurredAt) else { return }
             if editing == nil {
-                TimelineStore.shared.add(note)
+                TimelineStore.shared.add(note, goals: draft.goals)
             } else {
-                TimelineStore.shared.update(note)
+                TimelineStore.shared.update(note, goals: draft.goals)
             }
             if note.type == .workout || note.hasWorkoutDetails {
                 HealthAutoImporter.removeCards(replacedBy: note)

@@ -54,7 +54,10 @@ enum HealthAutoImporter {
             var inserted = 0
             for session in plan.imports {
                 do {
-                    try await repository.insert(note(for: session), userId: userId)
+                    let card = note(for: session)
+                    try await repository.insert(card, userId: userId)
+                    guard AuthStore.shared.currentUserId == userId else { return }
+                    GoalStore.shared.noteSaved(card)
                     inserted += 1
                 } catch {
                     log.error("Import failed for \(session.activityName): \(error.localizedDescription)")

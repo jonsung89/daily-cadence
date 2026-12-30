@@ -116,10 +116,13 @@ enum HealthMath {
         calendar: Calendar = .current
     ) -> [Date: Double] {
         var bySourceByDay: [Date: [String: TimeInterval]] = [:]
-        for sample in samples where sample.isAsleep {
+        // How far each source has been counted, in case its samples overlap.
+        var counted: [String: Date] = [:]
+        for sample in samples.sorted(by: { $0.start < $1.start }) where sample.isAsleep {
             let day = calendar.startOfDay(for: sample.end.addingTimeInterval(6 * 3600))
-            let duration = sample.end.timeIntervalSince(sample.start)
+            let duration = sample.end.timeIntervalSince(max(sample.start, counted[sample.sourceId] ?? .distantPast))
             guard duration > 0 else { continue }
+            counted[sample.sourceId] = sample.end
             bySourceByDay[day, default: [:]][sample.sourceId, default: 0] += duration
         }
         return bySourceByDay.mapValues { perSource in
@@ -150,13 +153,6 @@ enum HealthMath {
             }
         }
         return best
-    }
-
-    /// 7-day-style average over the non-nil values of a metric.
-    static func average(_ values: [Double?]) -> Double? {
-        let present = values.compactMap { $0 }
-        guard !present.isEmpty else { return nil }
-        return present.reduce(0, +) / Double(present.count)
     }
 
     /// Display name + SF Symbol for a workout activity type raw value.
@@ -207,13 +203,17 @@ enum HealthMath {
 /// Not seedable: `appleExerciseTime` (Apple-private, read-only), so the
 /// exercise-minutes figure stays "—" on the simulator.
 enum HealthDevSeeder {
-    private static let seededDefaultsKey = "DailyCadence.dev.healthSeeded"
+    private static let seededDefaultsKey = "DailyCadence.dev.healthSeeded.months"
+
+    private static var isSeeding = false
 
     static func seedIfNeeded() async {
-        guard DevFlags.seedHealthData,
+        guard DevFlags.seedHealthData, !isSeeding,
               HKHealthStore.isHealthDataAvailable()
         else { return }
 
+        isSeeding = true
+        defer { isSeeding = false }
         let store = HKHealthStore()
         let shareTypes: Set<HKSampleType> = [
             HKQuantityType(.stepCount),
@@ -241,16 +241,20 @@ enum HealthDevSeeder {
 
         // Writes only happen once per simulator install.
         guard !UserDefaults.standard.bool(forKey: seededDefaultsKey) else { return }
+        // What an earlier version of this wrote.
+        for type in shareTypes {
+            _ = try? await store.deleteObjects(of: type, predicate: HKQuery.predicateForObjects(from: .default()))
+        }
 
         let cal = Calendar.current
         let today = cal.startOfDay(for: .now)
         var samples: [HKSample] = []
 
-        for offset in 0..<7 {
+        for offset in 0..<150 {
             guard let day = cal.date(byAdding: .day, value: -offset, to: today) else { continue }
 
             // Steps spread across the day (deterministic per-day figure).
-            let steps = 7_400 + offset * 620
+            let steps = 7_400 + (offset % 7) * 620 - offset * 14
             samples.append(HKQuantitySample(
                 type: HKQuantityType(.stepCount),
                 quantity: HKQuantity(unit: .count(), doubleValue: Double(steps)),
@@ -259,7 +263,7 @@ enum HealthDevSeeder {
             ))
 
             // Active energy.
-            let kcal = 410 + offset * 35
+            let kcal = 410 + (offset % 7) * 35
             samples.append(HKQuantitySample(
                 type: HKQuantityType(.activeEnergyBurned),
                 quantity: HKQuantity(unit: .kilocalorie(), doubleValue: Double(kcal)),
@@ -270,13 +274,13 @@ enum HealthDevSeeder {
             // Resting heart rate + HRV (morning discrete readings).
             samples.append(HKQuantitySample(
                 type: HKQuantityType(.restingHeartRate),
-                quantity: HKQuantity(unit: HKUnit.count().unitDivided(by: .minute()), doubleValue: Double(56 + offset % 4)),
+                quantity: HKQuantity(unit: HKUnit.count().unitDivided(by: .minute()), doubleValue: Double(56 + offset % 4 + offset / 50)),
                 start: day.addingTimeInterval(7 * 3600),
                 end: day.addingTimeInterval(7 * 3600 + 60)
             ))
             samples.append(HKQuantitySample(
                 type: HKQuantityType(.heartRateVariabilitySDNN),
-                quantity: HKQuantity(unit: .secondUnit(with: .milli), doubleValue: Double(42 + offset * 2)),
+                quantity: HKQuantity(unit: .secondUnit(with: .milli), doubleValue: Double(42 + offset % 7 * 2)),
                 start: day.addingTimeInterval(7 * 3600),
                 end: day.addingTimeInterval(7 * 3600 + 60)
             ))
@@ -284,7 +288,7 @@ enum HealthDevSeeder {
             // Sleep: 11:10 PM previous day → ~7 AM, so it attributes to
             // this wake-day (the rule HealthMath pins).
             let sleepStart = day.addingTimeInterval(-(50 * 60) - 3600)   // 22:10 the night before... adjusted below
-            let bedtime = cal.date(byAdding: .minute, value: -(7 * 60 + 50 - offset * 6), to: day.addingTimeInterval(7 * 3600)) ?? sleepStart
+            let bedtime = cal.date(byAdding: .minute, value: -(7 * 60 + 50 - (offset % 7) * 6 - (offset > 30 ? 25 : 0)), to: day.addingTimeInterval(7 * 3600)) ?? sleepStart
             samples.append(HKCategorySample(
                 type: HKCategoryType(.sleepAnalysis),
                 value: HKCategoryValueSleepAnalysis.asleepCore.rawValue,

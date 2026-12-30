@@ -229,6 +229,9 @@ final class AuthStore {
                 DraftStorage.shared.erase(userId: userId)
                 LibraryStore.shared.eraseOfflineCopy(userId: userId)
                 ExerciseStore.shared.erase(userId: userId)
+                GoalStore.shared.erase(userId: userId)
+                IslandStore.shared.erase(userId: userId)
+                ProgressStore.shared.erase(userId: userId)
             }
             try? await AppSupabase.client.auth.signOut(scope: .local)
         } catch {
@@ -343,15 +346,25 @@ final class AuthStore {
         WeekStripStore.shared.resetForUserChange()
         DayMarkStore.shared.resetForUserChange()
         ExerciseStore.shared.resetForUserChange()
+        GoalStore.shared.resetForUserChange()
+        IslandStore.shared.resetForUserChange()
+        IslandStage.shared.forget()
+        ProgressStore.shared.resetForUserChange()
         MonthSummaryStore.shared.resetForUserChange()
         LibraryStore.shared.resetForUserChange()
-        if let previous { LibraryStore.shared.eraseOfflineCopy(userId: previous) }
+        if let previous {
+            LibraryStore.shared.eraseOfflineCopy(userId: previous)
+            ProgressStore.shared.erase(userId: previous)
+        }
         PinStore.shared.reset()
         CardsViewOrderStore.shared.reset()
         DraftStorage.shared.close()
         NoteDraftStore.shared.clear()
         ProfileImageCache.shared.invalidate()
-        Task { await LocalReminderScheduler.shared.cancelAll() }
+        Task {
+            await LocalReminderScheduler.shared.cancelAll()
+            await GoalReminderScheduler.shared.cancelAll()
+        }
     }
 
     private func apply(_ session: Session) {

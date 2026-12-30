@@ -1,22 +1,16 @@
 import SwiftUI
 
-/// The DailyCadence logomark — a soft-radius tile containing an oversized
-/// opening double-quote glyph.
+/// The DailyCadence logomark: the plant from the app icon on a soft-radius
+/// tile in the theme color. It looks the same in light and dark mode.
 ///
-/// Mirrors `design/claude-design-system/preview/logo.html`:
-/// - 33% border-radius on a square tile
-/// - Opening left double quote ("\u{201C}")
-/// - Glyph font size ≈ 1.03× tile size
-/// - Glyph nudged down 0.18em because double quotes sit in the upper half
-///   of their em-box — the offset brings the ink center to the tile center
-///
-/// Glyph is rendered in **Manrope 800** (bundled under
-/// `Resources/Fonts/Manrope.ttf`, registered via `FontLoader`).
+/// Mirrors `design/claude-design-system/preview/logo.html`. The drawing and
+/// shading match the app icon. The plant is larger and its lines thicker,
+/// because the logo is shown at about 34 points.
 struct DailyCadenceLogomark: View {
     enum Variant {
-        /// Default: sage tile, pale-taupe glyph.
+        /// Default: the colors of the theme's app icon.
         case sage
-        /// Alt: pale-taupe tile, ink glyph — use on sage or ink backgrounds.
+        /// Alt: pale-taupe tile, ink plant — use on sage or ink backgrounds.
         case paleTaupe
     }
 
@@ -24,35 +18,33 @@ struct DailyCadenceLogomark: View {
     var variant: Variant = .sage
 
     var body: some View {
-        // RR drives the layout size; the glyph rides as an `.overlay` so
-        // its intrinsic line-height (Manrope at 1.03× tile is ~1.2× tile
-        // tall) can't pull the tile into a portrait rectangle. Earlier
-        // we used a ZStack with a trailing `.frame` — same intent, but
-        // the ZStack's own sizing logic still leaked the Text's height
-        // into the visible tile when the parent (e.g. an HStack with a
-        // shorter sibling) gave it room to grow.
         RoundedRectangle(cornerRadius: size * 0.33, style: .continuous)
-            .fill(tileColor)
+            .fill(LinearGradient(colors: tileColors, startPoint: .top, endPoint: .bottom))
             .frame(width: size, height: size)
-            .overlay(
-                Text("\u{201C}")
-                    .font(.DS.manropeExtraBold(size: size * 1.03))
-                    .foregroundStyle(glyphColor)
-                    .offset(y: size * 0.185)
-            )
+            .overlay {
+                PlantSprout()
+                    .stroke(glyphColor, style: StrokeStyle(lineWidth: size * 0.028, lineCap: .round, lineJoin: .round))
+                    .frame(width: size * 0.56, height: size * 0.764)
+                    // The path starts below its frame's top edge. This centers what's drawn.
+                    .offset(y: size * -0.045)
+            }
             .accessibilityLabel("DailyCadence")
     }
 
-    private var tileColor: Color {
+    private var icon: AppIconChoice {
+        .from(themeId: ThemeStore.shared.primary.id) ?? .plantSage
+    }
+
+    private var tileColors: [Color] {
         switch variant {
-        case .sage:      return .DS.sage
-        case .paleTaupe: return .DS.taupe
+        case .sage:      return [icon.tileTop, icon.tileBottom]
+        case .paleTaupe: return [.DS.taupe]
         }
     }
 
     private var glyphColor: Color {
         switch variant {
-        case .sage:      return .DS.taupe
+        case .sage:      return icon.glyphColor
         case .paleTaupe: return .DS.ink
         }
     }

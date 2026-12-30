@@ -1,0 +1,480 @@
+{
+ "run": {
+  "per": "runs",
+  "pitch": "For a race, a distance or getting faster",
+  "aimTitle": "What are you aiming for?",
+  "aims": [
+   {"label": "A 5K", "name": "Run a 5K", "weeks": 9},
+   {"label": "A 10K", "name": "Run a 10K", "weeks": 14},
+   {"label": "A half marathon", "name": "Run a half marathon", "weeks": 20},
+   {"label": "A marathon", "name": "Run a marathon", "weeks": 36},
+   {"label": "Run faster", "name": "Run faster", "weeks": 10},
+   {"label": "One mile, no stopping", "name": "Run one mile", "weeks": 6},
+   {"label": "Just run more", "name": "Run more"}
+  ],
+  "levelTitle": "What's your running experience?",
+  "levels": ["Brand new", "I can jog a few minutes", "I can run a mile", "I can run 2 miles", "I run 3 to 5 miles", "I run 6 miles or more"],
+  "moreTitle": "When would you run?",
+  "more": [
+   {"label": "Morning", "minutes": 450},
+   {"label": "Midday", "minutes": 735},
+   {"label": "After work", "minutes": 1050},
+   {"label": "Evening", "minutes": 1230},
+   {"label": "It changes"}
+  ],
+  "reasons": ["More energy", "Keep up with my kids", "Finish a race", "Clear my head", "Get healthier"],
+  "weeks": [9, 6],
+  "first": ["Start with 1 minute running, 2 walking", "Start at 1 mile and add a little each week"],
+  "badDay": "Rain or a late day? A 10 minute walk counts",
+  "milestone": "10 minutes without stopping"
+ },
+ "read": {
+  "per": "nights",
+  "pitch": "For a number of books this year",
+  "aimTitle": "How many books this year?",
+  "aims": [
+   {"label": "6", "name": "Read 6 books", "weeks": 50},
+   {"label": "12", "name": "Read 12 books", "weeks": 50},
+   {"label": "20", "name": "Read 20 books", "weeks": 50},
+   {"label": "30", "name": "Read 30 books", "weeks": 50},
+   {"label": "52", "name": "Read 52 books", "weeks": 50},
+   {"label": "Just read more", "name": "Read more"}
+  ],
+  "levelTitle": "How much do you read now?",
+  "levels": ["Barely reading", "A few books a year", "One a month", "Two or more a month"],
+  "moreTitle": "When do you like to read?",
+  "more": [
+   {"label": "Before bed", "minutes": 1305},
+   {"label": "With morning coffee", "minutes": 435},
+   {"label": "On the way to work", "minutes": 490},
+   {"label": "At lunch", "minutes": 735},
+   {"label": "Whenever I can"}
+  ],
+  "reasons": ["Less time on my phone", "Wind down at night", "Learn something", "Get lost in a story", "Finish my pile of books"],
+  "weeks": [50, 46],
+  "first": ["Start with 10 minutes before bed", "Start with 20 minutes before bed"],
+  "badDay": "Too tired? One page counts",
+  "milestone": "Finish your first book"
+ },
+ "sleep": {
+  "per": "nights",
+  "pitch": "Move your bedtime a little each week",
+  "aimTitle": "What would help most?",
+  "aims": [
+   {"label": "Asleep by 10", "name": "Sleep by 10"},
+   {"label": "Asleep by 11", "name": "Sleep by 11"},
+   {"label": "Asleep by midnight", "name": "Sleep by midnight"},
+   {"label": "Same time every night", "name": "Keep a bedtime"},
+   {"label": "8 hours a night", "name": "Sleep 8 hours"},
+   {"label": "Waking up less", "name": "Sleep through the night"}
+  ],
+  "levelTitle": "When do you fall asleep now?",
+  "levels": ["After 1 AM", "Midnight to 1", "11 to midnight", "Before 11", "It varies"],
+  "moreTitle": "What keeps you up?",
+  "more": [
+   {"label": "My phone", "tip": "Charge it outside the bedroom"},
+   {"label": "Work", "tip": "Write tomorrow's list, then close the laptop"},
+   {"label": "A busy mind", "tip": "Three lines in a note before lights out"},
+   {"label": "Kids or pets", "tip": "Aim for lights out once they settle"},
+   {"label": "One more episode", "tip": "Pick the last one before you start it"},
+   {"label": "I'm just not tired", "tip": "Same wake-up time every day, weekends too"}
+  ],
+  "reasons": ["Wake up rested", "Get my mornings back", "A better mood", "More energy", "Fewer headaches"],
+  "weeks": [8, 6],
+  "first": ["Start 15 minutes earlier than now", "Phone away 30 minutes before bed"],
+  "badDay": "Late night out? Getting up at the usual time counts",
+  "milestone": "Five nights on time"
+ },
+ "strong": {
+  "per": "workouts",
+  "pitch": "For a first pull-up or lifting heavier",
+  "aimTitle": "What are you aiming for?",
+  "aims": [
+   {"label": "Ten push-ups", "name": "Do ten push-ups", "weeks": 8},
+   {"label": "A pull-up", "name": "Do a pull-up", "weeks": 16},
+   {"label": "Lift heavier", "name": "Lift heavier"},
+   {"label": "Tone up", "name": "Tone up"},
+   {"label": "Come back after a break", "name": "Get back into it"},
+   {"label": "Build muscle", "name": "Build muscle"},
+   {"label": "Just feel stronger", "name": "Feel stronger"}
+  ],
+  "levelTitle": "Have you lifted before?",
+  "levels": ["Never", "I used to", "Now and then", "Every week"],
+  "moreTitle": "Where will you work out?",
+  "more": [
+   {"label": "At a gym", "tip": "Three machines to start, then free weights"},
+   {"label": "Home, with weights", "tip": "Three dumbbell moves to start"},
+   {"label": "Home, no equipment", "tip": "Push-ups, squats and planks to start"},
+   {"label": "Outside", "tip": "A park bench and your body weight"}
+  ],
+  "reasons": ["Feel strong", "More energy", "Look different", "Fewer aches", "Sleep better"],
+  "weeks": [12, 10],
+  "first": ["Start with three moves, 20 minutes", "Add a little weight each week"],
+  "badDay": "No gym today? Ten push-ups at home count",
+  "milestone": "First 10 workouts",
+  "stages": ["Learn the moves with light weight", "Add a little weight or one more rep each week", "Try your new best, then take an easy week"]
+ },
+ "cook": {
+  "per": "meals",
+  "aimTitle": "What would you like to change?",
+  "aims": [
+   {"label": "Less takeout", "name": "Less takeout"},
+   {"label": "More vegetables", "name": "Eat more vegetables"},
+   {"label": "Pack my lunch", "name": "Pack my lunch"},
+   {"label": "New recipes", "name": "Try new recipes"},
+   {"label": "Eat together", "name": "Eat together more"},
+   {"label": "Spend less on food", "name": "Spend less on food"},
+   {"label": "Learn the basics", "name": "Learn to cook"}
+  ],
+  "levelTitle": "How often do you cook now?",
+  "levels": ["Hardly ever", "1 or 2 meals a week", "3 or 4 meals", "Most days"],
+  "moreTitle": "What gets in the way?",
+  "more": [
+   {"label": "No time", "tip": "Meals that take 20 minutes or less"},
+   {"label": "No ideas", "tip": "Three dinner ideas every Sunday"},
+   {"label": "Too tired", "tip": "Cook double, so tomorrow is done"},
+   {"label": "Nothing in the fridge", "tip": "A short shopping list every Sunday"},
+   {"label": "Picky eaters", "tip": "One base meal, everyone picks a topping"}
+  ],
+  "reasons": ["Save money", "Eat better", "Slower evenings", "Get good at it", "Dinner together"],
+  "weeks": [12, 8],
+  "first": ["Start with meals under 20 minutes", "Add one new recipe a week"],
+  "badDay": "No time? Eggs on toast count",
+  "milestone": "Ten dinners at home",
+  "stages": ["Two or three meals you already like", "One new meal a week", "Your own list of ten easy meals"]
+ },
+ "walk": {
+  "per": "walks",
+  "pitch": "For a step count or a long hike",
+  "aimTitle": "What are you aiming for?",
+  "aims": [
+   {"label": "A walk most days", "name": "Walk most days"},
+   {"label": "30 minutes a day", "name": "Walk 30 minutes a day"},
+   {"label": "7,000 steps", "name": "Walk 7,000 steps"},
+   {"label": "10,000 steps", "name": "Walk 10,000 steps"},
+   {"label": "A long hike", "name": "Get ready for a long hike", "weeks": 12}
+  ],
+  "levelTitle": "Do you walk much now?",
+  "levels": ["Not really", "A little", "A few walks a week", "Most days"],
+  "moreTitle": "When could you fit one in?",
+  "more": [
+   {"label": "Morning", "minutes": 450},
+   {"label": "Midday", "minutes": 735},
+   {"label": "After work", "minutes": 1050},
+   {"label": "Evening", "minutes": 1230},
+   {"label": "It changes"}
+  ],
+  "reasons": ["Clear my head", "More energy", "Get outside", "Get healthier", "Time with my dog"],
+  "weeks": [8, 6],
+  "first": ["Start with 10 minutes after lunch", "Start with 20 minutes after dinner"],
+  "badDay": "Bad weather? Five minutes indoors counts",
+  "milestone": "Two hours walked"
+ },
+ "journal": {
+  "per": "entries",
+  "pitch": "For finishing a story or a book",
+  "aimTitle": "What would you like to write?",
+  "aims": [
+   {"label": "A line a day", "name": "Write a line a day"},
+   {"label": "A page a day", "name": "Write a page a day"},
+   {"label": "Good things only", "name": "Write down good things"},
+   {"label": "A story or a book", "name": "Write a story", "weeks": 40},
+   {"label": "Letters", "name": "Write letters"},
+   {"label": "Poems or songs", "name": "Write poems"},
+   {"label": "Just write more", "name": "Write more"}
+  ],
+  "levelTitle": "How often do you write now?",
+  "levels": ["Never", "Now and then", "Every week", "Most days"],
+  "moreTitle": "What gets in the way?",
+  "more": [
+   {"label": "I don't know what to say", "tip": "A small question to answer each day"},
+   {"label": "No time", "tip": "Two minutes counts as a full entry"},
+   {"label": "I forget", "tip": "Write right after you brush your teeth"},
+   {"label": "I don't like my writing", "tip": "Nobody reads it but you"},
+   {"label": "Nothing, really", "tip": "A blank page, no prompt"}
+  ],
+  "reasons": ["Remember this year", "Think more clearly", "Less stress", "Notice good things", "Write better"],
+  "weeks": [8, 6],
+  "first": ["Start with one sentence", "Start with three lines before bed"],
+  "badDay": "Nothing to say? One word counts",
+  "milestone": "Ten entries",
+  "stages": ["Short is fine, just show up", "Write a little longer when you feel like it", "Look back each month at what you wrote"]
+ },
+ "calm": {
+  "per": "times",
+  "aimTitle": "What would you like to try?",
+  "aims": [
+   {"label": "Meditation", "name": "Meditate"},
+   {"label": "Breathing", "name": "Slow breathing"},
+   {"label": "Stretching", "name": "Stretch and slow down"},
+   {"label": "Time outside", "name": "Spend time outside"},
+   {"label": "Prayer", "name": "Make time for prayer"},
+   {"label": "Less rushing", "name": "Slow down"},
+   {"label": "A bit of each", "name": "Feel calmer"}
+  ],
+  "levelTitle": "How have you been feeling?",
+  "levels": ["Always on edge", "Some hard days", "Mostly fine", "It varies"],
+  "moreTitle": "When could you use it most?",
+  "more": [
+   {"label": "When I wake up", "minutes": 420},
+   {"label": "Middle of the day", "minutes": 750},
+   {"label": "After work", "minutes": 1065},
+   {"label": "Before bed", "minutes": 1290},
+   {"label": "When things get loud", "tip": "A one minute version for hard moments"}
+  ],
+  "reasons": ["Less stress", "Sleep better", "More patience", "Clear my head", "Time for myself"],
+  "weeks": [8, 6],
+  "first": ["Start with three slow breaths a day", "Five quiet minutes, same spot each time"],
+  "badDay": "No time? Three slow breaths count",
+  "milestone": "Ten quiet moments",
+  "stages": ["Same spot, same time, very short", "Add a minute each week", "Use it in the moments that are hard"]
+ },
+ "family": {
+  "per": "times",
+  "aimTitle": "What does that look like?",
+  "aims": [
+   {"label": "Calling more", "name": "Call more"},
+   {"label": "Seeing people", "name": "See people more"},
+   {"label": "Messages and letters", "name": "Write to people more"},
+   {"label": "Making new friends", "name": "Make new friends"},
+   {"label": "A bit of each", "name": "Stay in touch"}
+  ],
+  "levelTitle": "How often do you catch up now?",
+  "levels": ["Rarely", "Once a month", "Every other week", "Most weeks"],
+  "moreTitle": "Who is it for?",
+  "more": [
+   {"label": "Parents", "tip": "Same time every Sunday"},
+   {"label": "Grandparents", "tip": "Afternoons, when they are up"},
+   {"label": "Brothers and sisters", "tip": "Take turns starting it"},
+   {"label": "My kids", "tip": "Short and often beats long"},
+   {"label": "Old friends", "tip": "One new name each week"}
+  ],
+  "reasons": ["Feel closer", "Not lose touch", "Hear their stories", "Be there more"],
+  "weeks": [12, 12],
+  "first": ["Start with one person on Sunday", "Add someone you miss"],
+  "badDay": "Busy week? A voice message counts",
+  "milestone": "Ten catch-ups",
+  "stages": ["Pick your people and a regular day", "Make plans before you hang up", "It runs by itself, so add someone new"]
+ },
+ "money": {
+  "per": "no-spend days",
+  "pitch": "For a trip, a home or paying off debt",
+  "aimTitle": "What is it for?",
+  "aims": [
+   {"label": "A trip", "name": "Save for a trip", "weeks": 30},
+   {"label": "A rainy day", "name": "Save for a rainy day"},
+   {"label": "Paying off debt", "name": "Pay off debt"},
+   {"label": "A home", "name": "Save for a home"},
+   {"label": "Something big", "name": "Save for something big"},
+   {"label": "Just spend less", "name": "Spend less"}
+  ],
+  "levelTitle": "How is it going so far?",
+  "levels": ["Nothing saved yet", "A little", "A good start", "Not sure"],
+  "moreTitle": "Where does it slip away?",
+  "more": [
+   {"label": "Eating out", "tip": "Pick one night out and enjoy it"},
+   {"label": "Online shopping", "tip": "Wait a day before you buy"},
+   {"label": "Small daily things", "tip": "Write each one down for a week"},
+   {"label": "Subscriptions", "tip": "Go through the list once and cut one"},
+   {"label": "Not sure", "tip": "Write it all down for a week first"}
+  ],
+  "reasons": ["Worry less", "Feel in control", "More freedom", "Take care of my family", "Stop living paycheck to paycheck"],
+  "weeks": [16, 12],
+  "first": ["Write down what you spend this week", "Move a small amount on payday"],
+  "badDay": "Had to spend? Writing it down counts",
+  "milestone": "Ten no-spend days",
+  "stages": ["Write down where it goes", "Cut the one thing you will not miss", "Move money on payday, before you see it"]
+ },
+ "phone": {
+  "per": "evenings",
+  "aimTitle": "What would you like to change?",
+  "aims": [
+   {"label": "No phone in bed", "name": "No phone in bed"},
+   {"label": "Phone-free dinners", "name": "Phone-free dinners"},
+   {"label": "Less social media", "name": "Less social media"},
+   {"label": "An hour less a day", "name": "An hour less a day"},
+   {"label": "Fewer games", "name": "Play fewer games"},
+   {"label": "No phone in the morning", "name": "Phone-free mornings"}
+  ],
+  "levelTitle": "How long are you on it most days?",
+  "levels": ["Over 6 hours a day", "4 to 6 hours", "2 to 4 hours", "No idea"],
+  "moreTitle": "What pulls you in?",
+  "more": [
+   {"label": "Social media", "tip": "Move those apps off the first screen"},
+   {"label": "Videos", "tip": "Pick one to watch, then put it down"},
+   {"label": "News", "tip": "Check it once, in the morning"},
+   {"label": "Work messages", "tip": "Turn off work alerts after dinner"},
+   {"label": "Boredom", "tip": "Leave a book where your phone goes"}
+  ],
+  "reasons": ["Better sleep", "More time for people", "Focus better", "Read again", "Feel less rushed"],
+  "weeks": [8, 6],
+  "first": ["One phone-free hour after dinner", "Phone stays out of the bedroom"],
+  "badDay": "Slipped? Ten minutes away counts",
+  "milestone": "Ten phone-free evenings",
+  "stages": ["One hour away, same time each day", "Take the noisy apps off your first screen", "Whole evenings with it in a drawer"]
+ },
+ "water": {
+  "per": "days",
+  "aimTitle": "How much are you aiming for?",
+  "aims": [
+   {"label": "4 glasses", "name": "Drink 4 glasses a day"},
+   {"label": "6 glasses", "name": "Drink 6 glasses a day"},
+   {"label": "8 glasses", "name": "Drink 8 glasses a day"},
+   {"label": "Less soda", "name": "Swap soda for water"},
+   {"label": "Just drink more", "name": "Drink more water"}
+  ],
+  "levelTitle": "How much do you drink now?",
+  "levels": ["Mostly coffee", "A glass or two", "Three or four", "I lose count"],
+  "moreTitle": "What gets in the way?",
+  "more": [
+   {"label": "I forget", "tip": "One glass with every meal"},
+   {"label": "Too busy", "tip": "Fill a bottle before you start work"},
+   {"label": "I like coffee", "tip": "A glass before each coffee"},
+   {"label": "I don't like the taste", "tip": "Add lemon, mint or cucumber"}
+  ],
+  "reasons": ["More energy", "Fewer headaches", "Better skin", "Get healthier"],
+  "weeks": [6, 4],
+  "first": ["One glass before your coffee", "Keep a full bottle on your desk"],
+  "badDay": "Forgot all day? One glass now counts",
+  "milestone": "Ten good days"
+ },
+ "lang": {
+  "per": "lessons",
+  "pitch": "For a trip or your first conversation",
+  "aimTitle": "Which language?",
+  "aims": [
+   {"label": "Spanish", "name": "Learn Spanish"},
+   {"label": "French", "name": "Learn French"},
+   {"label": "Korean", "name": "Learn Korean"},
+   {"label": "Japanese", "name": "Learn Japanese"},
+   {"label": "Italian", "name": "Learn Italian"},
+   {"label": "Mandarin", "name": "Learn Mandarin"},
+   {"label": "German", "name": "Learn German"},
+   {"label": "Portuguese", "name": "Learn Portuguese"},
+   {"label": "Sign language", "name": "Learn sign language"}
+  ],
+  "levelTitle": "Do you speak any yet?",
+  "levels": ["Not yet", "A few words", "I can get by", "I can hold a conversation"],
+  "moreTitle": "What do you want to do with it?",
+  "more": [
+   {"label": "Talk with family", "tip": "Start with names, food and how are you"},
+   {"label": "Travel", "tip": "Start with ordering, directions and prices"},
+   {"label": "Use it at work", "tip": "Start with greetings and small talk"},
+   {"label": "Watch shows", "tip": "One short scene a week, no subtitles"},
+   {"label": "Just curious", "tip": "Five new words each lesson"}
+  ],
+  "reasons": ["Feel confident speaking", "Get closer to someone", "Keep my mind sharp", "Something new"],
+  "weeks": [24, 16],
+  "first": ["Start with 10 minutes and five words", "One short conversation a week"],
+  "badDay": "No time? Five words count",
+  "milestone": "Order a meal without English",
+  "stages": ["The 300 words you will use most", "Short talks about your day", "Real conversations, once a week"]
+ },
+ "music": {
+  "per": "sessions",
+  "pitch": "For learning your first songs",
+  "aimTitle": "What do you want to play?",
+  "aims": [
+   {"label": "Guitar", "name": "Play guitar"},
+   {"label": "Piano", "name": "Play piano"},
+   {"label": "Ukulele", "name": "Play ukulele"},
+   {"label": "Drums", "name": "Play drums"},
+   {"label": "Singing", "name": "Sing more"},
+   {"label": "Bass", "name": "Play bass"},
+   {"label": "Violin", "name": "Play violin"}
+  ],
+  "levelTitle": "Have you played before?",
+  "levels": ["Never", "Just the basics", "A few songs", "I used to"],
+  "moreTitle": "What sounds like fun?",
+  "more": [
+   {"label": "Songs I love", "tip": "Pick one easy song and stay with it"},
+   {"label": "Playing with others", "tip": "Learn one song a friend knows too"},
+   {"label": "Reading music", "tip": "Five minutes of notes before you play"},
+   {"label": "Making up my own", "tip": "End each session with two free minutes"},
+   {"label": "Not sure yet", "tip": "Try a new song each week"}
+  ],
+  "reasons": ["Play for friends", "Relax", "Write a song", "Something just for me"],
+  "weeks": [16, 10],
+  "first": ["Start with one simple tune, 10 minutes", "Pick one song and learn it slowly"],
+  "badDay": "Tired? One song counts",
+  "milestone": "Play one full song",
+  "stages": ["One simple tune, slowly", "A whole song, start to finish", "Three songs you can play for someone"]
+ },
+ "home": {
+  "per": "sessions",
+  "aimTitle": "Where would you start?",
+  "aims": [
+   {"label": "Clear out clutter", "name": "Clear out clutter"},
+   {"label": "One room", "name": "Finish one room"},
+   {"label": "Paperwork", "name": "Sort my paperwork"},
+   {"label": "The garage or yard", "name": "Tidy the garage or yard"},
+   {"label": "The whole place", "name": "Tidy the whole place"},
+   {"label": "Keep it tidy", "name": "Keep my home tidy"}
+  ],
+  "levelTitle": "How is it now?",
+  "levels": ["A bit of a mess", "One bad room", "Mostly fine", "It comes and goes"],
+  "moreTitle": "What makes it hard?",
+  "more": [
+   {"label": "Too much stuff", "tip": "One bag to give away each week"},
+   {"label": "No time", "tip": "15 minutes with a timer, then stop"},
+   {"label": "Don't know where to start", "tip": "Start with the spot you see first"},
+   {"label": "Kids or pets", "tip": "One basket per room for quick pickups"},
+   {"label": "It never lasts", "tip": "Five minutes before bed keeps it going"}
+  ],
+  "reasons": ["Feel calm at home", "Have people over", "Find my things", "Less to clean"],
+  "weeks": [10, 8],
+  "first": ["Start with one drawer", "One room a week, 15 minutes at a time"],
+  "badDay": "Tired? Putting away five things counts",
+  "milestone": "One finished room",
+  "stages": ["The spots you see every day", "One room at a time", "Five minutes a day keeps it that way"]
+ },
+ "art": {
+  "per": "sessions",
+  "aimTitle": "What would you like to make?",
+  "aims": [
+   {"label": "Drawings", "name": "Draw more"},
+   {"label": "Paintings", "name": "Paint more"},
+   {"label": "Photos", "name": "Take more photos"},
+   {"label": "Things by hand", "name": "Make things by hand"},
+   {"label": "Sewing or knitting", "name": "Sew or knit more"},
+   {"label": "Videos", "name": "Make videos"},
+   {"label": "Anything", "name": "Make something"}
+  ],
+  "levelTitle": "How often do you make things now?",
+  "levels": ["Not since school", "Now and then", "Most months", "Most weeks"],
+  "moreTitle": "What gets in the way?",
+  "more": [
+   {"label": "No time", "tip": "Ten minutes is a full session"},
+   {"label": "No ideas", "tip": "A small prompt on each day"},
+   {"label": "I don't feel good enough", "tip": "Nobody sees it unless you want them to"},
+   {"label": "No supplies", "tip": "Paper and one pen for the first month"},
+   {"label": "Nothing, really", "tip": "One small project at a time"}
+  ],
+  "reasons": ["Relax", "Get better at it", "Make gifts", "Something just for me"],
+  "weeks": [12, 10],
+  "first": ["Start with 10 minutes and no plan", "Pick one small project and finish it"],
+  "badDay": "No ideas? A two minute doodle counts",
+  "milestone": "Finish one piece",
+  "stages": ["Small things, no pressure to be good", "One project at a time", "Finish something and show it"]
+ },
+ "own": {
+  "per": "days",
+  "aims": [],
+  "levelTitle": "Where are you starting from?",
+  "levels": ["Just starting", "Tried before", "Doing a little", "Already steady"],
+  "moreTitle": "When would you do it?",
+  "more": [
+   {"label": "Morning", "minutes": 450},
+   {"label": "Midday", "minutes": 735},
+   {"label": "After work", "minutes": 1050},
+   {"label": "Evening", "minutes": 1230},
+   {"label": "It changes"}
+  ],
+  "reasons": ["More energy", "Less stress", "For my family", "Time for myself", "Learn something new", "Feel proud of it"],
+  "weeks": [10, 8],
+  "first": ["Start with 10 minutes", "Do a little more than last week"],
+  "badDay": "Hard day? Five minutes counts",
+  "milestone": "Ten times done",
+  "stages": ["Make it small enough to do on a busy day", "Do a little more each week", "Keep the pace that works"]
+ }
+}

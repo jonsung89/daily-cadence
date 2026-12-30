@@ -240,28 +240,6 @@ final class NotesRepository {
         })
     }
 
-    /// Dashboard streak — distinct local-calendar days with at least one
-    /// non-deleted dated note since `since`. Narrow projection
-    /// (`occurred_at` only); dedup happens client-side. Paged, because
-    /// Supabase returns at most 1,000 rows per request and a busy year has
-    /// more: an unpaged fetch would silently miss days and break the streak.
-    func fetchActiveDays(userId: UUID, since: Date) async throws -> Set<Date> {
-        let rows: [OccurredAtRow] = try await fetchAllPages { from, to in
-            client
-                .from("notes")
-                .select("occurred_at")
-                .eq("user_id", value: userId)
-                .is("deleted_at", value: nil)
-                .gte("occurred_at", value: since)
-                .order("occurred_at", ascending: false)
-                .range(from: from, to: to)
-        }
-        let cal = Calendar.current
-        return Set(rows.compactMap { row in
-            row.occurred_at.map { cal.startOfDay(for: $0) }
-        })
-    }
-
     /// Calendar tab — per-day note-type presence for the local-calendar
     /// month containing `month`. One narrow query (`occurred_at, type_id`)
     /// per month; rows map through the slug cache to `NoteType` and
@@ -316,6 +294,68 @@ final class NotesRepository {
                 .range(from: from, to: to)
         }
         return Set(rows.compactMap(\.hk_uuid))
+    }
+
+    /// Progress: when each note was and its type, nothing more.
+    func fetchMarks(userId: UUID, since: Date) async throws -> [ProgressStore.Mark] {
+        try await ensureNoteTypesLoaded()
+        struct Row: Decodable {
+            let occurred_at: Date?
+            let type_id: UUID
+        }
+        let rows: [Row] = try await fetchAllPages { from, to in
+            client.from("notes").select("occurred_at, type_id")
+                .eq("user_id", value: userId)
+                .is("deleted_at", value: nil)
+                .is("cancelled_at", value: nil)
+                .gte("occurred_at", value: since)
+                .order("occurred_at", ascending: false).order("id")
+                .range(from: from, to: to)
+        }
+        return rows.compactMap { row in
+            guard let at = row.occurred_at, let type = noteTypeSlugById[row.type_id].flatMap(NoteType.init) else { return nil }
+            return .init(at: at, type: type)
+        }
+    }
+
+    /// Progress: the details of some kinds of note, without their words and
+    /// photos.
+    func fetchLookBack(userId: UUID, types: [NoteType], since: Date) async throws -> [LookBackNote] {
+        try await ensureNoteTypesLoaded()
+        struct Row: Decodable {
+            let occurred_at: Date?
+            let type_id: UUID
+            let title: String?
+            let details: NoteDetails?
+            let stat: String?
+
+            enum CodingKeys: CodingKey { case occurred_at, type_id, title, details, stat }
+
+            init(from decoder: Decoder) throws {
+                let box = try decoder.container(keyedBy: CodingKeys.self)
+                occurred_at = try box.decodeIfPresent(Date.self, forKey: .occurred_at)
+                type_id = try box.decode(UUID.self, forKey: .type_id)
+                title = try box.decodeIfPresent(String.self, forKey: .title)
+                // One note from a newer version doesn't cost the rest.
+                details = try? box.decode(NoteDetails.self, forKey: .details)
+                stat = try? box.decode(String.self, forKey: .stat)
+            }
+        }
+        let ids = types.compactMap { noteTypeIdBySlug[$0.rawValue] }
+        let rows: [Row] = try await fetchAllPages { from, to in
+            client.from("notes").select("occurred_at, type_id, title, details:structured_data->details, stat:structured_data->>value")
+                .eq("user_id", value: userId)
+                .in("type_id", values: ids)
+                .is("deleted_at", value: nil)
+                .is("cancelled_at", value: nil)
+                .gte("occurred_at", value: since)
+                .order("occurred_at", ascending: false).order("id")
+                .range(from: from, to: to)
+        }
+        return rows.compactMap { row in
+            guard let at = row.occurred_at, let type = noteTypeSlugById[row.type_id].flatMap(NoteType.init) else { return nil }
+            return LookBackNote(occurredAt: at, type: type, title: row.title ?? "", details: row.details, stat: row.stat)
+        }
     }
 
     /// Every row of a query, a page at a time. Supabase caps a single

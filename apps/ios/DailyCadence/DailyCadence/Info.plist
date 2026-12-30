@@ -103,6 +103,12 @@
 				<key>UIPrerenderedIcon</key>
 				<false/>
 			</dict>
+			<key>QuoteSage</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array><string>QuoteSage</string></array>
+				<key>UIPrerenderedIcon</key><false/>
+			</dict>
 			<!--
 			Plant variants (Phase F.5.planticons): hand-drawn growing
 			plant rendered in each theme color, companion to the
@@ -227,6 +233,12 @@
 			<dict>
 				<key>CFBundleIconFiles</key>
 				<array><string>Teal~ipad</string></array>
+				<key>UIPrerenderedIcon</key><false/>
+			</dict>
+			<key>QuoteSage</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array><string>QuoteSage~ipad</string></array>
 				<key>UIPrerenderedIcon</key><false/>
 			</dict>
 			<key>PlantSage</key>

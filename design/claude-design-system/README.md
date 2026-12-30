@@ -169,7 +169,7 @@ For production, consider extracting these into `assets/icons/` as individual SVG
 - **Semantic color dots** (solid filled circles, 8px) are used heavily for note-type legends — these are not icons, they're the data.
 
 ### Logo
-A simple wordmark in Playfair Display plus a small sage circle (representing a completed "cadence" — a day). See `assets/logo.svg`.
+The app icon's plant on a sage tile, beside the name in Playfair Display. See `assets/logo.svg`.
 
 ---
 

@@ -43,7 +43,10 @@ struct CalendarScreen: View {
                     .padding(.top, 6)
 
                 ZStack(alignment: .topLeading) {
-                    CalendarDayPreview(day: selectedDay, onOpenDay: onOpenDay)
+                    VStack(spacing: 8) {
+                        CalendarDayPreview(day: selectedDay, onOpenDay: onOpenDay)
+                        GoalDayRows(day: selectedDay)
+                    }
                         .id(selectedDay)
                         .transition(reduceMotion ? .opacity : .offset(y: 8).combined(with: .opacity))
                 }
@@ -79,6 +82,9 @@ struct CalendarScreen: View {
                 userId: userId,
                 month: MonthGridModel.addMonths(1, to: month, calendar: cal)
             )
+        }
+        .task(id: GoalLoadKey(month: displayedMonth, hasLoaded: GoalStore.shared.hasLoaded)) {
+            await GoalStore.shared.loadMonth(containing: displayedMonth)
         }
         .sheet(isPresented: $isJumpPickerPresented) {
             DatePickerSheet(
@@ -140,6 +146,8 @@ struct CalendarScreen: View {
                 navigate(to: MonthGridModel.addMonths(1, to: displayedMonth, calendar: cal))
             }
         }
+        ToolbarSpacer(.fixed, placement: .topBarTrailing)
+        ToolbarItem(placement: .topBarTrailing) { ProfileButton() }
     }
 
     private var isDisplayingCurrentMonth: Bool {
@@ -264,6 +272,7 @@ struct CalendarScreen: View {
                     .font(.DS.sans(size: 14, weight: isSelected || isToday ? .bold : .medium))
                     .foregroundStyle(isSelected || isToday ? Color.DS.sageDeep : Color.DS.ink.opacity(hasActivity ? 0.95 : 0.65))
                 dotsRow(types)
+                if !GoalStore.shared.goals.isEmpty { GoalDayMarks(day: normalized) }
             }
             .frame(maxWidth: .infinity)
             .frame(height: max(44, cellHeight))
@@ -341,6 +350,7 @@ struct CalendarScreen: View {
             let names = NoteType.allCases.filter(types.contains).map(\.title)
             parts.append("Logged: \(names.joined(separator: ", "))")
         }
+        if let goals = GoalDayMarks.spoken(for: day) { parts.append(goals) }
         if let emoji { parts.append("Marked \(emoji)") }
         return parts.joined(separator: ". ")
     }
@@ -351,6 +361,12 @@ struct CalendarScreen: View {
 private struct MonthLoadKey: Equatable {
     let userId: UUID?
     let month: Date
+}
+
+/// Older months are only worth asking for once the goals are known.
+private struct GoalLoadKey: Equatable {
+    let month: Date
+    let hasLoaded: Bool
 }
 
 /// `Date` needs `Identifiable` for `.sheet(item:)` on the mark picker.

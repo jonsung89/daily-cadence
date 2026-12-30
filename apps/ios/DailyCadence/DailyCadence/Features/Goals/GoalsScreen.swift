@@ -1,0 +1,190 @@
+import SwiftUI
+
+/// The Goals tab: every goal with its week, and a way to start one.
+struct GoalsScreen: View {
+    /// Opens a day on Today.
+    var onOpenDay: (Date) -> Void = { _ in }
+    /// A goal to open, set from outside this tab.
+    @Binding var openedGoal: UUID?
+
+    @State private var path: [UUID] = []
+    @State private var isAdding = false
+    @State private var showsIsland = false
+    @Namespace private var zoom
+    /// Picked on the empty page, where the ideas are shown right away.
+    @State private var picked: Goal?
+
+    private var today: CalendarDay { CalendarDay(TimelineStore.shared.currentDay) }
+
+    var body: some View {
+        let store = GoalStore.shared
+        NavigationStack(path: $path) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if store.loadFailed, store.goals.isEmpty { failed }
+                    if store.goals.isEmpty { empty } else { list }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background(Color.DS.bg1)
+            .refreshable {
+                guard let userId = AuthStore.shared.currentUserId else { return }
+                // Its own task: pulling the list away mustn't cancel it.
+                await Task { await store.load(userId: userId) }.value
+            }
+            .navigationTitle("Goals")
+            .toolbar {
+                if !store.goals.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("New goal", systemImage: "plus") { isAdding = true }
+                    }
+                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                }
+                ToolbarItem(placement: .topBarTrailing) { ProfileButton() }
+            }
+            .navigationDestination(for: UUID.self) { id in
+                GoalScreen(goalId: id, onOpenDay: onOpenDay)
+            }
+        }
+        .onChange(of: openedGoal, initial: true) { _, id in
+            guard let id else { return }
+            path = [id]
+            openedGoal = nil
+        }
+        .fullScreenCover(isPresented: $showsIsland) {
+            IslandScreen { path = [$0] }.navigationTransition(.zoom(sourceID: "island", in: zoom))
+        }
+        .sheet(isPresented: $isAdding) { NewGoalSheet() }
+        .sheet(item: $picked) { goal in
+            NavigationStack {
+                GoalForm(goal: goal, isNew: true) { picked = nil }
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { picked = nil } }
+                    }
+            }
+        }
+    }
+
+    private var empty: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("What would you like to do more of?")
+                .font(.DS.sans(size: 16, weight: .semibold))
+                .foregroundStyle(Color.DS.ink)
+                .accessibilityAddTraits(.isHeader)
+            GoalIdeas { picked = $0 }
+        }
+    }
+
+    private var failed: some View {
+        HStack {
+            Text("Couldn't load your goals.")
+                .font(.DS.small)
+                .foregroundStyle(Color.DS.ink)
+            Spacer()
+            Button("Try again") { Task { await GoalStore.shared.retry() } }
+                .font(.DS.sans(size: 14, weight: .semibold))
+                .foregroundStyle(Color.DS.sageDeep)
+                .buttonStyle(.plain)
+                .frame(minHeight: 44)
+        }
+        .padding(.horizontal, 14)
+        .background(Color.DS.bg2, in: .rect(cornerRadius: 12))
+    }
+
+    private var list: some View {
+        let store = GoalStore.shared
+        return VStack(alignment: .leading, spacing: 16) {
+            if AppPreferencesStore.shared.showsIsland {
+                IslandCard { showsIsland = true }.matchedTransitionSource(id: "island", in: zoom)
+            }
+            if !store.active.isEmpty {
+                VStack(spacing: 8) { ForEach(store.active) { row($0) } }
+            }
+            Button { isAdding = true } label: {
+                Label("New goal", systemImage: "plus")
+                    .font(.DS.sans(size: 15, weight: .semibold))
+                    .foregroundStyle(Color.DS.sageDeep)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .background { RoundedRectangle(cornerRadius: 14).strokeBorder(Color.DS.border2, style: .init(lineWidth: 1, dash: [5, 4])) }
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if !store.paused.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Paused")
+                        .font(.DS.sans(size: 15, weight: .semibold))
+                        .foregroundStyle(Color.DS.ink)
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(store.paused) { row($0) }
+                }
+            }
+        }
+    }
+
+    private func row(_ goal: Goal) -> some View {
+        HStack(spacing: 12) {
+            if goal.isPaused {
+                GoalIcon(symbol: goal.symbol, color: goal.color).opacity(0.6)
+            } else {
+                GoalRingButton(goal: goal, day: today, onOpen: { path = [$0.id] }) {
+                    GoalRing(goal: goal, day: today, size: 46)
+                        .frame(minWidth: 46, minHeight: 46)
+                        .contentShape(Rectangle())
+                }
+            }
+            NavigationLink(value: goal.id) {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(goal.name)
+                            .font(.DS.sans(size: 16, weight: .semibold))
+                            .foregroundStyle(Color.DS.ink)
+                        Text(goal.schedule())
+                            .font(.DS.sans(size: 13))
+                            .foregroundStyle(Color.DS.fg2)
+                        if !goal.isPaused { GoalWeekDots(goal: goal, day: today) }
+                    }
+                    .multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.DS.fg2)
+                        .accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.DS.bg2, in: .rect(cornerRadius: 14))
+    }
+}
+
+/// Seven dots for the days of a week, filled on the days it was done and
+/// outlined on set days still to come.
+struct GoalWeekDots: View {
+    let goal: Goal
+    let day: CalendarDay
+
+    var body: some View {
+        let days = Goal.week(of: day)
+        HStack(spacing: 5) {
+            ForEach(days, id: \.self) { item in
+                let isDone = GoalStore.shared.isDone(goal.id, on: item)
+                Circle()
+                    .fill(isDone ? goal.color.main : goal.color.soft)
+                    .overlay {
+                        if !isDone, item >= day, goal.isSet(for: item) {
+                            Circle().strokeBorder(goal.color.main, lineWidth: 1.5)
+                        }
+                    }
+                    .frame(width: 9, height: 9)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: days.map { GoalStore.shared.isDone(goal.id, on: $0) })
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(GoalStore.shared.doneCount(goal.id, inWeekOf: day)) of \(goal.target) this week")
+    }
+}

@@ -57,6 +57,10 @@ struct TimelineScreen: View {
     @State private var addedNoteId: UUID?
     @State private var lastAddedBefore: UUID?
 
+    @State private var isNewGoalPresented = false
+
+    var onOpenGoal: (Goal) -> Void = { _ in }
+
     @Environment(\.mediaTapHandler) private var mediaTapHandler
 
     private let cardActionsTip = CardActionsTip()
@@ -148,6 +152,16 @@ struct TimelineScreen: View {
                         header
                             .padding(.horizontal, 16)
 
+                        if !GoalStore.shared.active.isEmpty {
+                            GoalRingsRow(
+                                day: CalendarDay(TimelineStore.shared.selectedDate),
+                                onWrite: writeAbout, onOpen: onOpenGoal, onCheckOff: announceCheckOff
+                            )
+                        } else if TimelineStore.shared.isViewingToday {
+                            NewYearCard { isNewGoalPresented = true }
+                                .padding(.horizontal, 16)
+                        }
+
                         if cardsOrderBarVisible {
                             resetOrderRow
                                 .padding(.horizontal, 16)
@@ -194,7 +208,7 @@ struct TimelineScreen: View {
             .overlay(alignment: .top) {
                 if isHeaderScrolledAway { scrolledDate.transition(.opacity) }
             }
-            .noticeToast(onView: selectDay, aboveBottomBar: true)
+            .noticeToast(onView: selectDay, onWrite: writeAbout, aboveBottomBar: true)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 captureBar
                     .padding(.horizontal, 16)
@@ -229,6 +243,7 @@ struct TimelineScreen: View {
         .onChange(of: AppPreferencesStore.shared.defaultTodayView) { _, mode in
             viewMode = mode
         }
+        .task(id: TimelineStore.shared.selectedDate) { await GoalStore.shared.loadMonth(containing: TimelineStore.shared.selectedDate) }
         .onChange(of: TimelineStore.shared.selectedDate) { _, date in
             prepareDayArrival(date)
         }
@@ -243,6 +258,7 @@ struct TimelineScreen: View {
         .sheet(isPresented: $isAddSheetPresented, onDismiss: openAddChoice) {
             AddSheet { addChoice = $0 }
         }
+        .sheet(isPresented: $isNewGoalPresented) { NewGoalSheet() }
         // Dev/UI-test entry: present the Workout editor directly (see
         // DevFlags.presentWorkoutEditor).
         .task {
@@ -381,9 +397,13 @@ struct TimelineScreen: View {
                             .tracking(0.88)
                             .textCase(.uppercase)
                             .foregroundStyle(Color.DS.fg2)
-                        Text(dateTitle)
-                            .font(.DS.serif(size: 28, weight: .bold))
-                            .foregroundStyle(Color.DS.ink)
+                        ViewThatFits(in: .horizontal) {
+                            Text(TimelineStore.shared.selectedDate.formatted(.dateTime.month(.wide).day()))
+                                .lineLimit(1)
+                            Text(TimelineStore.shared.selectedDate.formatted(.dateTime.month(.abbreviated).day()))
+                        }
+                        .font(.DS.serif(size: 28, weight: .bold))
+                        .foregroundStyle(Color.DS.ink)
                     }
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
@@ -419,6 +439,8 @@ struct TimelineScreen: View {
                     .buttonStyle(.plain)
                     .glassEffect(.regular.interactive(), in: .circle)
                     .accessibilityLabel(viewMode == .timeline ? "Show board" : "Show timeline")
+                    ProfileButton()
+                        .glassEffect(.regular.interactive(), in: .circle)
                 }
             }
             weekStrip
@@ -502,10 +524,6 @@ struct TimelineScreen: View {
         if let tomorrow = cal.date(byAdding: .day, value: 1, to: today),
            date == tomorrow { return "Tomorrow · \(weekday)" }
         return weekday
-    }
-
-    private var dateTitle: String {
-        TimelineStore.shared.selectedDate.formatted(.dateTime.month(.wide).day())
     }
 
     // MARK: - Content
@@ -1055,8 +1073,15 @@ struct TimelineScreen: View {
         case .again(let note): openNewNote(preset: .again(note), source: .add)
         case .gallery: openGallery(source: .add)
         case .camera: openCamera(source: .add)
+        case .goal: isNewGoalPresented = true
         case nil: break
         }
+    }
+
+    private func writeAbout(_ goal: Goal) { openNewNote(preset: .about(goal)) }
+
+    private func announceCheckOff(_ goal: Goal) {
+        TimelineStore.shared.notice = .checkedOff(goal, TimelineStore.shared.selectedDate)
     }
 
     // The editor writes to the local outbox synchronously on save.

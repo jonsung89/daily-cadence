@@ -17,6 +17,9 @@ final class HealthStore {
     private(set) var connection: HealthConnectionState? = nil
     /// Last 7 local-calendar days, oldest first (today last).
     private(set) var week: [HealthDayMetrics] = []
+    /// The last year, for Progress. Read when that screen needs it.
+    private(set) var year: [HealthDayMetrics] = []
+    @ObservationIgnored private var yearReadAt = Date.distantPast
     /// This week's workout sessions, newest first.
     private(set) var weekWorkouts: [HealthWorkout] = []
     /// `weekWorkouts` with recordings of the same workout put together.
@@ -25,7 +28,6 @@ final class HealthStore {
     private(set) var needsHeartRate = false
     private(set) var isLoading = false
     private(set) var lastError: String?
-    private(set) var lastRefreshed: Date? = nil
 
     @ObservationIgnored private var refreshAgain = false
     private let source: HealthDataSource
@@ -41,11 +43,6 @@ final class HealthStore {
     var today: HealthDayMetrics? {
         week.last(where: { Calendar.current.isDateInToday($0.day) })
     }
-
-    /// 7-day averages for the summary cards.
-    var averageSleepHours: Double? { HealthMath.average(week.map(\.sleepHours)) }
-    var averageSteps: Double? { HealthMath.average(week.map { $0.steps.map(Double.init) }) }
-    var averageRestingHeartRate: Double? { HealthMath.average(week.map(\.restingHeartRate)) }
 
     /// Re-evaluates availability + permission-request status. Cheap;
     /// call on every dashboard appearance.
@@ -76,6 +73,17 @@ final class HealthStore {
         }
     }
 
+    /// Reads the last year of days, at most every few minutes unless asked.
+    func loadYear(force: Bool = false) async {
+        guard connection == .connected, force || yearReadAt < .now - 300 else { return }
+        do {
+            year = try await source.metrics(days: 366, endingOn: .now)
+            yearReadAt = .now
+        } catch {
+            log.error("Reading the year failed: \(error.localizedDescription)")
+        }
+    }
+
     /// Pulls the last 7 days of metrics + workouts. No-op unless
     /// `connection == .connected`.
     func refresh() async {
@@ -103,7 +111,6 @@ final class HealthStore {
             )
             week = try await metricsTask
             weekWorkouts = try await workoutsTask
-            lastRefreshed = now
             lastError = nil
             log.info("Health refresh: \(self.week.count) days, \(self.weekWorkouts.count) workouts")
             // Adds the sessions to the workouts they belong to, and the rest

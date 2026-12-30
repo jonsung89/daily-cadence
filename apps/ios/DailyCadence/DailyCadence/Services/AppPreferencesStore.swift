@@ -58,6 +58,15 @@ final class AppPreferencesStore {
         }
     }
 
+    // MARK: - Island
+
+    private static let hidesIslandKey = "DailyCadence.hidesIsland"
+
+    /// Whether the Goals tab shows the island. It keeps growing when hidden.
+    var showsIsland = true {
+        didSet { UserDefaults.standard.set(!showsIsland, forKey: Self.hidesIslandKey) }
+    }
+
     // MARK: - Onboarding (Phase F.3.onboarding)
 
     private static let hasCompletedOnboardingKey = "DailyCadence.hasCompletedOnboarding"
@@ -82,6 +91,7 @@ final class AppPreferencesStore {
         } else {
             self.defaultTodayView = .timeline
         }
+        self.showsIsland = !defaults.bool(forKey: Self.hidesIslandKey)
         self.iconSyncPromptDismissed = defaults.bool(forKey: Self.iconSyncPromptDismissedKey)
         self.hasCompletedOnboarding = defaults.bool(forKey: Self.hasCompletedOnboardingKey)
         if let rawUnit = defaults.string(forKey: Self.weightUnitKey),

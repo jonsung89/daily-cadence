@@ -6,12 +6,10 @@ import SwiftUI
 /// (`PrimaryPaletteRepository`) so the icon picker can show "the same
 /// 8 colors as your theme picker" in a familiar order.
 ///
-/// **Naming contract.** `alternateIconName` returns nil for `.sage`
-/// (Sage is the project's primary `AppIcon` set, not an alternate)
-/// and the capitalized theme id for the others — these MUST match the
-/// `.appiconset` folder names under `Assets.xcassets/` AND the
-/// `ASSETCATALOG_COMPILER_ALTERNATE_APP_ICON_NAMES` build setting in
-/// the project (`Blush Coral Mulberry Taupe Lavender Storm Teal`).
+/// **Main icon.** The sage plant is the project's `AppIcon` set, so its
+/// `alternateIconName` is nil. Every other name MUST match a
+/// `CFBundleAlternateIcons` key in Info.plist and the bundle-root PNGs
+/// that `scripts/render-app-icons.swift` draws.
 ///
 /// **`themeId` contract.** Matches `PrimarySwatch.id` from
 /// `Resources/primary-palettes.json` so callers can correlate icon ↔
@@ -48,9 +46,7 @@ enum AppIconChoice: String, CaseIterable, Identifiable, Hashable {
     }
 
     /// The alternate-icon name passed to `UIApplication.setAlternateIconName(_:)`.
-    /// Nil means "primary AppIcon" (Sage). Other names MUST match
-    /// `CFBundleAlternateIcons` keys in Info.plist + the bundle-root
-    /// `<name>@2x.png` / `<name>@3x.png` filenames.
+    /// Nil means the main icon, the sage plant.
     ///
     /// Note: `.blush` returns `"BlushPink"` (not `"Blush"`) — the
     /// original "Blush" name was permanently cached as blank in
@@ -59,7 +55,7 @@ enum AppIconChoice: String, CaseIterable, Identifiable, Hashable {
     /// cache. Functionally identical icon; just a different lookup key.
     var alternateIconName: String? {
         switch self {
-        case .sage: return nil
+        case .sage:     return "QuoteSage"
         case .blush:    return "BlushPink"
         case .coral:    return "Coral"
         case .mulberry: return "Mulberry"
@@ -67,7 +63,7 @@ enum AppIconChoice: String, CaseIterable, Identifiable, Hashable {
         case .lavender: return "Lavender"
         case .storm:    return "Storm"
         case .teal:     return "Teal"
-        case .plantSage:     return "PlantSage"
+        case .plantSage:     return nil
         case .plantBlush:    return "PlantBlush"
         case .plantCoral:    return "PlantCoral"
         case .plantMulberry: return "PlantMulberry"
@@ -110,41 +106,43 @@ enum AppIconChoice: String, CaseIterable, Identifiable, Hashable {
         Self.allCases.first { $0.isPlant == isPlant && $0.themeId == themeId }
     }
 
-    /// Reverse lookup for the current alternate-icon name (nil → .sage).
-    /// Used at app-launch / picker-open to derive the current selection.
+    /// Reverse lookup for the current alternate-icon name (nil → the main
+    /// icon). "PlantSage" was a separate copy of it, still set on phones
+    /// that picked it, so an unknown name reads as the main icon too.
     static func from(alternateIconName: String?) -> AppIconChoice {
-        guard let name = alternateIconName else { return .sage }
-        return AppIconChoice.allCases.first { $0.alternateIconName == name } ?? .sage
+        allCases.first { $0.alternateIconName == alternateIconName } ?? .plantSage
     }
 
-    /// Maps a theme id (`PrimarySwatch.id`) to the matching icon choice.
-    /// Used by the theme-change prompt to pre-fill the suggested icon.
+    /// The plant in a theme's color, for picking both at once during setup.
     static func from(themeId: String) -> AppIconChoice? {
-        AppIconChoice(rawValue: themeId)
+        plantSage.matching(themeId: themeId)
     }
 }
 
 // MARK: - Visual rendering
 
 extension AppIconChoice {
-    /// Tile color hex used by the rendered PNG. Mirrors
-    /// `primary-palettes.json` light-primary values exactly so the
-    /// picker thumbnail matches what the home-screen icon shows.
-    var tileColor: Color {
+    /// The tile's middle color: the light primary in `primary-palettes.json`.
+    private var tile: UInt32 {
         switch self {
-        case .sage,     .plantSage:     return Color(hex: 0x5A7B6D)
-        case .blush,    .plantBlush:    return Color(hex: 0xE89BB1)
-        case .coral,    .plantCoral:    return Color(hex: 0xD67B6F)
-        case .mulberry, .plantMulberry: return Color(hex: 0x7D3F4D)
-        case .taupe,    .plantTaupe:    return Color(hex: 0x9E9289)
-        case .lavender, .plantLavender: return Color(hex: 0x9C8AC0)
-        case .storm,    .plantStorm:    return Color(hex: 0x6D8AA1)
-        case .teal,     .plantTeal:     return Color(hex: 0x3F7A7C)
+        case .sage,     .plantSage:     return 0x5A7B6D
+        case .blush,    .plantBlush:    return 0xE89BB1
+        case .coral,    .plantCoral:    return 0xD67B6F
+        case .mulberry, .plantMulberry: return 0x7D3F4D
+        case .taupe,    .plantTaupe:    return 0x9E9289
+        case .lavender, .plantLavender: return 0x9C8AC0
+        case .storm,    .plantStorm:    return 0x6D8AA1
+        case .teal,     .plantTeal:     return 0x3F7A7C
         }
     }
 
+    /// The tile runs from a lighter shade at the top to a deeper one at the
+    /// bottom, by the same steps for every color. The bundled PNGs match.
+    var tileTop: Color { Color(hex: tile + 0x111412) }
+    var tileBottom: Color { Color(hex: tile - 0x0B0C0B) }
+
     /// Glyph color follows the same per-theme rule the renderer used:
-    /// - Most tiles: warm taupe (#EAE6E1) — brand-consistent off-white.
+    /// - Most tiles: warm cream (#F8F3E8).
     /// - Blush: near-white (#FAFAFA) — visually reads as white on cool pink
     ///   without tripping Springboard's "low color variety = template
     ///   icon → render blank" heuristic that pure #FFFFFF triggered.
@@ -153,7 +151,7 @@ extension AppIconChoice {
         switch self {
         case .blush, .plantBlush: return Color(hex: 0xFAFAFA)
         case .taupe, .plantTaupe: return Color(hex: 0x2C2620)
-        default:                   return Color(hex: 0xEAE6E1)
+        default:                   return Color(hex: 0xF8F3E8)
         }
     }
 }

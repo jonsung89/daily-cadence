@@ -1,4 +1,5 @@
 import AuthenticationServices
+import OSLog
 import SwiftUI
 
 /// First-launch sign-in surface.
@@ -13,33 +14,70 @@ import SwiftUI
 /// `signInWithOAuth(provider:redirectTo:)` which wraps
 /// `ASWebAuthenticationSession` end-to-end.
 struct OnboardingScreen: View {
+    /// Breaks the line under the headline into three even ones.
+    @ScaledMetric(relativeTo: .body) private var subtitleWidth: CGFloat = 285
+
     @Environment(\.colorScheme) private var colorScheme
     @State private var nonce: AppleSignInNonce?
     @State private var inFlight = false
     @State private var errorMessage: String?
 
+    /// How tall the words and buttons are, so the film fills the rest.
+    @State private var wordsHeight: CGFloat = 0
+
     var body: some View {
+        GeometryReader { space in
+            // The words start over the bottom of the film, where it fades out.
+            let film = max(Self.least, space.size.height - wordsHeight) + space.safeAreaInsets.top + Self.fade
+            ZStack(alignment: .top) {
+                WelcomeFilm()
+                    .frame(height: film)
+                    .ignoresSafeArea()
+                ScrollView {
+                    VStack(spacing: 0) {
+                        Spacer(minLength: Self.least)
+                        words
+                            .onGeometryChange(for: CGFloat.self, of: \.size.height) { wordsHeight = $0 }
+                    }
+                    .frame(minHeight: space.size.height)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicators(.hidden)
+            }
+        }
+        .background(Color.DS.bg1)
+    }
+
+    private static let fade: CGFloat = 72
+    /// The film never gets shorter than this. The page scrolls instead.
+    private static let least: CGFloat = 200
+
+    private var words: some View {
         VStack(spacing: 0) {
-            Spacer()
+            DailyCadenceLogo(layout: .oneWord, markSize: 34)
+                // The mark is a picture, so it doesn't grow with the text.
+                .dynamicTypeSize(.large)
+                .padding(.bottom, Spacing.s4)
 
-            DailyCadenceLogo(layout: .oneWord, markSize: 72)
-                .padding(.bottom, Spacing.s5)
+            Text("Small days add up.")
+                .font(.DS.serif(size: 30, weight: .semibold))
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                .foregroundStyle(Color.DS.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.bottom, Spacing.s2)
 
-            Text("A quieter way to log your day.")
+            Text("Keep your notes, meals, workouts, photos and goals in one place, and look back on how far you've come.")
+                .frame(maxWidth: subtitleWidth)
                 .font(.DS.body)
                 .foregroundStyle(Color.DS.fg2)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, Spacing.s6)
-
-            Spacer()
-
-            SignInIllustration()
-                .padding(.bottom, Spacing.s4)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, Spacing.s5)
 
             VStack(spacing: Spacing.s3) {
                 appleButton
-                    .frame(height: 50)
-                    .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+                    .frame(height: 52)
+                    .clipShape(.capsule)
 
                 googleButton
 
@@ -47,8 +85,6 @@ struct OnboardingScreen: View {
                     Text(errorMessage)
                         .font(.DS.small)
                         .foregroundStyle(Color.DS.workout)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, Spacing.s2)
                 }
 
                 #if DEBUG
@@ -72,16 +108,39 @@ struct OnboardingScreen: View {
                 .accessibilityIdentifier("devSignInButton")
                 #endif
 
-                Text("By continuing you agree to our terms.")
-                    .font(.DS.caption)
-                    .foregroundStyle(Color.DS.fg2)
-                    .padding(.top, Spacing.s2)
+                // Same height either way, so nothing jumps.
+                ZStack {
+                    Text("By continuing you agree to our terms.")
+                        .font(.DS.caption)
+                        .foregroundStyle(Color.DS.fg2)
+                        .opacity(inFlight ? 0 : 1)
+                        .accessibilityHidden(inFlight)
+                    if inFlight {
+                        HStack(spacing: Spacing.s2) {
+                            ProgressView().controlSize(.small)
+                            Text("Signing you in")
+                                .font(.DS.caption)
+                                .foregroundStyle(Color.DS.fg2)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
             }
-            .padding(.horizontal, Spacing.s5)
-            .padding(.bottom, Spacing.s7)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.DS.bg1)
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: 440)
+        .padding(.horizontal, Spacing.s5)
+        .padding(.top, Self.fade)
+        .padding(.bottom, 44)
+        .frame(maxWidth: .infinity)
+        .background {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [Color.DS.bg1.opacity(0), Color.DS.bg1], startPoint: .top, endPoint: .bottom)
+                    .frame(height: Self.fade)
+                Color.DS.bg1
+            }
+            .ignoresSafeArea(edges: .bottom)
+        }
     }
 
     /// Apple's HIG: `.black` on light backgrounds, `.white` on dark.
@@ -132,13 +191,10 @@ struct OnboardingScreen: View {
             .foregroundStyle(fg)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(height: 50)
-        .background(bg)
-        .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                .stroke(borderColor, lineWidth: 1)
-        )
+        .frame(height: 52)
+        .background(bg, in: .capsule)
+        .overlay(Capsule().strokeBorder(borderColor, lineWidth: 1))
+        .contentShape(.capsule)
         .disabled(inFlight)
     }
 
@@ -151,7 +207,7 @@ struct OnboardingScreen: View {
                 let token = String(data: tokenData, encoding: .utf8),
                 let raw = nonce?.raw
             else {
-                errorMessage = "Apple didn't return a usable identity token. Try again."
+                errorMessage = Self.failed
                 return
             }
             Task { await exchange(idToken: token, rawNonce: raw) }
@@ -161,8 +217,15 @@ struct OnboardingScreen: View {
                 errorMessage = nil
                 return
             }
-            errorMessage = error.localizedDescription
+            fail(error)
         }
+    }
+
+    private static let failed = "We couldn't sign you in. Check your connection and try again."
+
+    private func fail(_ error: any Error) {
+        Logger(subsystem: "com.jonsung.DailyCadence", category: "Onboarding").error("Sign-in failed: \(error.localizedDescription)")
+        errorMessage = Self.failed
     }
 
     @MainActor
@@ -176,7 +239,7 @@ struct OnboardingScreen: View {
             )
             errorMessage = nil
         } catch {
-            errorMessage = error.localizedDescription
+            fail(error)
         }
     }
 
@@ -195,7 +258,7 @@ struct OnboardingScreen: View {
                 errorMessage = nil
                 return
             }
-            errorMessage = error.localizedDescription
+            fail(error)
         }
     }
 }

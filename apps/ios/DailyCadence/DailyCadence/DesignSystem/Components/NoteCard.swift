@@ -377,6 +377,7 @@ struct NoteCard: View {
                                          blockId: block.id)
                 }
             }
+            GoalTags(noteId: noteId, occurredAt: occurredAt)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -405,6 +406,9 @@ struct NoteCard: View {
                     .padding(.vertical, 12)
                     .background(Color.DS.bg2)
             }
+            GoalTags(noteId: noteId, occurredAt: occurredAt)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 10)
         }
     }
 

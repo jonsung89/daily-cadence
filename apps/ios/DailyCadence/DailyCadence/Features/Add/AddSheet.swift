@@ -8,6 +8,7 @@ struct AddSheet: View {
         case again(MockNote)
         case gallery
         case camera
+        case goal
     }
 
     @Environment(\.dismiss) private var dismiss
@@ -46,6 +47,8 @@ struct AddSheet: View {
                         repeatCards
                     }
                 }
+                newGoal
+                    .padding(.horizontal, 16)
             }
             .padding(.vertical, 18)
         }
@@ -98,6 +101,25 @@ struct AddSheet: View {
         .buttonStyle(.plain)
         .glassEffect(.regular, in: .rect(cornerRadius: 22))
         .padding(.horizontal, 16)
+    }
+
+    private var newGoal: some View {
+        Button {
+            pick(.goal)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "target")
+                    .foregroundStyle(Color.DS.sageDeep)
+                Text("New goal")
+                    .font(.DS.sans(size: 14, weight: .semibold))
+                    .foregroundStyle(Color.DS.ink)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(Color.DS.bg2, in: RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(AddTilePressStyle())
     }
 
     private var typeGrid: some View {

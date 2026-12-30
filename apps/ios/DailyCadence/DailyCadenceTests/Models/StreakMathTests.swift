@@ -29,24 +29,17 @@ struct StreakMathTests {
     @Test func todayUnloggedGraceCountsFromYesterday() {
         let days: Set<Date> = [day(-1), day(-2), day(-3)]
         #expect(StreakMath.currentStreak(activeDays: days, today: today) == 3)
-        #expect(StreakMath.todayPending(activeDays: days, today: today))
     }
 
     @Test func twoDayGapZeroesStreak() {
         let days: Set<Date> = [day(-2), day(-3)]
         #expect(StreakMath.currentStreak(activeDays: days, today: today) == 0)
-        #expect(!StreakMath.todayPending(activeDays: days, today: today))
     }
 
     @Test func emptyIsZero() {
         #expect(StreakMath.currentStreak(activeDays: [], today: today) == 0)
-        #expect(!StreakMath.todayPending(activeDays: [], today: today))
     }
 
-    @Test func todayLoggedIsNotPending() {
-        let days: Set<Date> = [day(0), day(-1)]
-        #expect(!StreakMath.todayPending(activeDays: days, today: today))
-    }
 
     @Test func nonNormalizedInputsStillMatch() {
         // Active days arrive as arbitrary times-of-day; streak math

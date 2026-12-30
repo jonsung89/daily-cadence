@@ -1,6 +1,8 @@
 # DailyCadence — Progress
 
-**Last updated:** 2026-12-29
+**Last updated:** 2026-12-30
+
+**Previous update:** 2026-12-29. Apple Health matching merged to `main` in PR #4.
 
 **Previous update:** 2026-12-28. Easier posting merged to `main` in PR #3.
 
@@ -2233,6 +2235,11 @@ On `claude/health-matching`, not merged, not in TestFlight. No migration.
 
 ## 🚧 In flight
 
+**Goals, island, plans and the new Progress screen (2026-12-30), on `claude/goals`, not merged.** See FEATURES "Goals", "Island" and "Progress and Apple Health". Two kittens, modeled on Jon's cats, replaced the sleeping grey cat (`IslandKitten`, `IslandCat`, `IslandCats`). They only wander and play, so nothing about them is saved. The sign-in page was redone around a video, a pencil sketch of the brand plant that grows into the island and then a year in fast forward (`WelcomeFilm`), with new wording, replacing the line drawing (`SignInIllustration`, removed). All the versions tried and the tools that make the video are in `design/sign-in-animations`. The app icon has brighter lines on a shaded green, and all 16 icon choices got the same shading (`scripts/render-app-icons.swift`); the other ideas are in `design/app-icon-ideas`. The logo on the sign-in page is now the same plant, not the quote mark. Two icon bugs were fixed: setup switched people from the plant to the quote, and the sage quote choice showed the plant on the Home Screen. The wave that takes the sandcastle was a flat white disc sticking out of the beach, and now follows the sand. Two sign-out bugs were fixed: Settings reopened at the next sign-in, and a task being acted out kept drawing the last person's island. **Before launch:** "By continuing you agree to our terms" doesn't link to any terms yet.
+- **Before shipping:** apply `supabase/migrations/20261230000001_goals.sql` (adds three tables and a view, changes nothing existing). Until then goals work on the phone but don't sync.
+- **Still to check:** on a real iPhone, and Apple's on-device model on a phone with Apple Intelligence. The simulator runs used a stand-in for it. The SQL hasn't been run.
+- Dashboard was replaced: no Today/Week switch, no reminder list, and days in a row moved into "Days you wrote".
+
 **Apple Health matching.** Checked in the simulator with test data (light, dark, large text, board). Not tried with a real Watch, WHOOP or Oura.
 
 **Easier posting.** Merged. Not yet tried on a phone. Reduce Motion is in the code but not checked by eye.
@@ -2327,7 +2334,6 @@ _Audited 2026-04-29. TestFlight internal shipped 🎉. Next blockers are App Sto
 - ~~Calendar view (wireframe Screen 6)~~ — ✅ shipped 2026-07-22
 - ~~Dashboard widgets (wireframe Screen 7)~~ — ✅ shipped 2026-07-22 (v1 fixed order)
 - **Dashboard customization (wireframe Screen 8)** — reorder + show/hide widgets, persisted per user (UserDefaults first; `user_settings` when that table lands). The v1 dashboard's fixed order is the placeholder.
-- **Dashboard Month scope** — Today/Week shipped; Month needs a 30-day Health fetch + month aggregates.
 - **Direct WHOOP + Oura integrations (Phase 2)** — for vendor-only fields that never reach Apple Health (WHOOP recovery % / strain, Oura readiness). Concrete steps: WHOOP = register an OAuth2 app on developer.whoop.com, authorization-code + rotating refresh tokens (needs a token-refresh home — the future Next.js service or an Edge Function); Oura = personal access tokens work for the household Phase-1 scale (Settings field + direct REST), full OAuth later if it ever goes multi-user public.
 - ~~**Auto-import Health workouts as journal notes**~~ — ✅ shipped 2026-07-22 (second round): automatic, with provenance chip + tombstone dedupe. Follow-ups: a Settings toggle to disable auto-import; a "convert import → full workout log" action that pre-fills the workout editor from the session.
 - **Exercise catalog management UI** — rename / re-tag / soft-delete exercises (Settings or picker context menu). Repository methods (`update`, `softDelete`) already exist; UI doesn't.

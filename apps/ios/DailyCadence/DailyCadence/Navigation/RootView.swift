@@ -23,10 +23,15 @@ struct RootView: View {
         case "calendar": return .calendar
         case "progress": return .progress
         case "library":  return .library
-        case "settings": return .settings
+        case "goals":    return .goals
         default:         return .today
         }
     }()
+
+    @State private var showsSettings = DevFlags.initialTab == "settings"
+
+    /// A goal to open on the Goals tab.
+    @State private var openedGoal: UUID?
 
     /// Phase F.1.2.midnight — covers the "app was suspended across
     /// midnight" gap. `significantTimeChangeNotification` fires at
@@ -86,6 +91,10 @@ struct RootView: View {
     private var appShell: some View {
         tabs
             .environment(\.mediaTapHandler, mediaTapHandler)
+            .environment(\.showSettings) { showsSettings = true }
+            .sheet(isPresented: $showsSettings) { SettingsScreen() }
+            // Signing out from Settings shouldn't reopen it at the next sign-in.
+            .onDisappear { showsSettings = false }
             .overlay {
                 if let displayed = presentedMedia ?? hidingMedia {
                     MediaViewerScreen(
@@ -133,6 +142,15 @@ struct RootView: View {
                 // open last time has to be back before the user starts one.
                 DraftStorage.shared.open(for: userId)
                 ExerciseStore.shared.open(for: userId)
+                GoalStore.shared.open(for: userId)
+                IslandStore.shared.open(for: userId)
+                // Its own task, so changing day doesn't cut it off.
+                if !GoalStore.shared.hasLoaded {
+                    Task {
+                        await GoalStore.shared.load(userId: userId)
+                        await IslandStore.shared.load(userId: userId)
+                    }
+                }
                 if !TimelineStore.shared.hasLoaded {
                     await TimelineStore.shared.load(userId: userId)
                 }
@@ -189,6 +207,7 @@ struct RootView: View {
                     TimelineStore.shared.refreshCurrentDay()
                     TimelineStore.shared.retry()
                     HealthStore.shared.syncInBackground()
+                    GoalReminderScheduler.shared.refreshSoon()
                     // Reminders v1 — re-sync OS pending notifications on
                     // every foreground transition (covers across-suspension
                     // gaps where the schedule could have drifted from the
@@ -210,6 +229,13 @@ struct RootView: View {
                 route(to: tap)
                 NotificationRouter.shared.pendingTap = nil
             }
+            // A goal's reminder: its ring is on Today.
+            .onChange(of: NotificationRouter.shared.pendingGoalId, initial: true) { _, id in
+                guard id != nil else { return }
+                NotificationRouter.shared.pendingGoalId = nil
+                showsSettings = false
+                openDay(.now)
+            }
     }
 
     /// The system tab bar: Liquid Glass, gets out of the way of the keyboard
@@ -221,7 +247,7 @@ struct RootView: View {
         let todayView = AppPreferencesStore.shared.defaultTodayView
         return TabView(selection: $selection) {
             Tab(todayView.title, systemImage: todayView.systemImage, value: RootTab.today) {
-                TimelineScreen()
+                TimelineScreen(onOpenGoal: openGoal)
                     .reportsCardFrames(for: .today)
             }
             // A day tapped in the calendar or on a chart opens on Today, also
@@ -229,11 +255,11 @@ struct RootView: View {
             Tab(RootTab.calendar.title, systemImage: RootTab.calendar.systemImage, value: RootTab.calendar) {
                 CalendarScreen(onOpenDay: openDay)
             }
-            Tab(RootTab.progress.title, systemImage: RootTab.progress.systemImage, value: RootTab.progress) {
-                DashboardScreen(onOpenDay: openDay)
+            Tab(RootTab.goals.title, systemImage: RootTab.goals.systemImage, value: RootTab.goals) {
+                GoalsScreen(onOpenDay: openDay, openedGoal: $openedGoal)
             }
-            Tab(RootTab.settings.title, systemImage: RootTab.settings.systemImage, value: RootTab.settings) {
-                SettingsScreen()
+            Tab(RootTab.progress.title, systemImage: RootTab.progress.systemImage, value: RootTab.progress) {
+                ProgressScreen(onOpenDay: openDay)
             }
             Tab(RootTab.library.title, systemImage: RootTab.library.systemImage, value: RootTab.library, role: .search) {
                 LibraryScreen(onOpenDay: openDay)
@@ -246,6 +272,11 @@ struct RootView: View {
     private func openDay(_ day: Date) {
         TimelineStore.shared.selectDate(day)
         selection = .today
+    }
+
+    private func openGoal(_ goal: Goal) {
+        openedGoal = goal.id
+        selection = .goals
     }
 
     // MARK: - Media viewer

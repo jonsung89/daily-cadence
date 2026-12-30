@@ -34,18 +34,4 @@ enum StreakMath {
         }
         return streak
     }
-
-    /// True when the streak is alive but today hasn't been logged yet —
-    /// drives the "log today to keep it" nudge.
-    static func todayPending(
-        activeDays: Set<Date>,
-        today: Date,
-        calendar: Calendar = .current
-    ) -> Bool {
-        let normalized = Set(activeDays.map { calendar.startOfDay(for: $0) })
-        let todayStart = calendar.startOfDay(for: today)
-        guard !normalized.contains(todayStart) else { return false }
-        guard let yesterday = calendar.date(byAdding: .day, value: -1, to: todayStart) else { return false }
-        return normalized.contains(yesterday)
-    }
 }

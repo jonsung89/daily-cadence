@@ -1,0 +1,538 @@
+import Foundation
+import Observation
+import OSLog
+
+/// The user's goals and the days they were done.
+///
+/// Changes show at once, are written to a file on this iPhone, and are sent
+/// from there, so checking something off works without a connection. What
+/// hasn't been sent wins over what the server says.
+@Observable
+final class GoalStore {
+    static let shared: GoalStore = {
+        let store = GoalStore(root: defaultRoot)
+        store.onChange = {
+            GoalReminderScheduler.shared.refreshSoon()
+            IslandStore.shared.refresh()
+        }
+        return store
+    }()
+
+    /// Every goal that isn't deleted, oldest first.
+    private(set) var goals: [Goal] = []
+    private(set) var isLoading = false
+    /// Fetched since the app opened.
+    private(set) var hasLoaded = false
+    /// The last fetch failed, so an empty list may not be the whole story.
+    private(set) var loadFailed = false
+
+    private var completions: [UUID: [CalendarDay: GoalCompletion]] = [:]
+    /// Counts for months whose days haven't been fetched.
+    private var months: [GoalMonth] = []
+    /// Months whose days were all fetched since the app opened, as the first
+    /// of the month.
+    private var loadedMonths: Set<CalendarDay> = []
+
+    var active: [Goal] { goals.filter { !$0.isPaused } }
+    var paused: [Goal] { goals.filter(\.isPaused) }
+
+    // MARK: Not sent yet
+
+    private struct GoalDay: Hashable, Codable {
+        let goalId: UUID
+        let day: CalendarDay
+    }
+
+    /// The number is new on every change, so finishing a send can tell
+    /// whether the same thing changed again meanwhile.
+    @ObservationIgnored private var unsentGoals: [UUID: Int] = [:]
+    @ObservationIgnored private var unsentDays: [GoalDay: Int] = [:]
+    /// Deleted here, still to be deleted on the server.
+    @ObservationIgnored private var deleted: [UUID: Goal] = [:]
+    /// Goes up with every change and every confirmed send.
+    @ObservationIgnored private var revision = 0
+    @ObservationIgnored private var isSending = false
+    /// Goes up with every sign-out, so work for the last user can't hold up
+    /// the next.
+    @ObservationIgnored private var session = 0
+
+    var hasUnsent: Bool { !unsentGoals.isEmpty || !unsentDays.isEmpty }
+
+    @ObservationIgnored private var userId: UUID?
+    private let root: URL?
+    private let server: GoalServer
+    private let notesOn: (Date) -> [MockNote]
+    /// Runs after anything that can change when to remind.
+    @ObservationIgnored var onChange: () -> Void = {}
+    private let queue = DispatchQueue(label: "com.jonsung.DailyCadence.goals", qos: .utility)
+    private let log = Logger(subsystem: "com.jonsung.DailyCadence", category: "GoalStore")
+
+    /// `root` `nil` keeps everything in memory.
+    init(
+        root: URL?, server: GoalServer? = nil,
+        notesOn: @escaping (Date) -> [MockNote] = { TimelineStore.shared.notes(for: $0) }
+    ) {
+        self.root = root
+        self.server = server ?? GoalRepository.shared
+        self.notesOn = notesOn
+    }
+
+    private static var defaultRoot: URL? {
+        let isPreview = ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
+        guard !DevFlags.isUnitTesting, !isPreview else { return nil }
+        return URL.applicationSupportDirectory.appending(path: "Goals", directoryHint: .isDirectory)
+    }
+
+    // MARK: - Reading
+
+    func goal(_ id: UUID) -> Goal? { goals.first { $0.id == id } }
+
+    func completion(_ goalId: UUID, on day: CalendarDay) -> GoalCompletion? { completions[goalId]?[day] }
+
+    func isDone(_ goalId: UUID, on day: CalendarDay) -> Bool { completion(goalId, on: day) != nil }
+
+    /// Days done in the week `day` is in.
+    func doneCount(_ goalId: UUID, inWeekOf day: CalendarDay, calendar: Calendar = .current) -> Int {
+        guard let done = completions[goalId] else { return 0 }
+        return Goal.week(of: day, calendar: calendar).count { done[$0] != nil }
+    }
+
+    /// Goals a note counts toward.
+    func goals(countedBy noteId: UUID, on day: CalendarDay) -> [Goal] {
+        goals.filter { completion($0.id, on: day)?.noteId == noteId }
+    }
+
+    /// Days done since the goal began.
+    func total(_ goalId: UUID) -> Int {
+        let here = Dictionary(grouping: (completions[goalId] ?? [:]).keys, by: \.monthStart).mapValues(\.count)
+        let counted = months.filter { $0.goalId == goalId && !loadedMonths.contains($0.month) }
+        let elsewhere = counted.reduce(0) { $0 + max(0, $1.daysDone - (here[$1.month] ?? 0)) }
+        return here.values.reduce(0, +) + elsewhere
+    }
+
+    /// Days each goal was done from `start` up to, but not including, `end`,
+    /// deleted goals too. Both are the first of a month.
+    func counts(from start: CalendarDay, to end: CalendarDay? = nil) -> [UUID: Int] {
+        monthly(from: start, to: end).mapValues { $0.values.reduce(0, +) }
+    }
+
+    /// The same, by the first day of each month.
+    func monthly(from start: CalendarDay, to end: CalendarDay? = nil) -> [UUID: [CalendarDay: Int]] {
+        func isIn(_ month: CalendarDay) -> Bool { month >= start && (end.map { month < $0 } ?? true) }
+        var result: [UUID: [CalendarDay: Int]] = [:]
+        for goalId in Set(completions.keys).union(months.map(\.goalId)) {
+            var done = Dictionary(grouping: (completions[goalId] ?? [:]).keys, by: \.monthStart).mapValues(\.count).filter { isIn($0.key) }
+            for month in months where month.goalId == goalId && isIn(month.month) && !loadedMonths.contains(month.month) {
+                done[month.month] = max(done[month.month] ?? 0, month.daysDone)
+            }
+            result[goalId] = done
+        }
+        return result
+    }
+
+    /// The latest days a goal was done, newest first.
+    func latest(_ goalId: UUID, limit: Int) -> [GoalCompletion] {
+        Array((completions[goalId] ?? [:]).values.sorted { $0.day > $1.day }.prefix(limit))
+    }
+
+    /// The weekday it's done on most, 1 = Sunday, when one clearly stands out.
+    func favoriteWeekday(_ goalId: UUID, calendar: Calendar = CalendarDay.gregorian) -> Int? {
+        let days = (completions[goalId] ?? [:]).keys
+        guard days.count >= 8 else { return nil }
+        let ranked = Dictionary(grouping: days) { calendar.component(.weekday, from: $0.date()) }.mapValues(\.count).sorted { $0.value > $1.value }
+        guard let first = ranked.first, first.value * 10 >= days.count * 3, first.value * 2 >= (ranked.dropFirst().first?.value ?? 0) * 3 else { return nil }
+        return first.key
+    }
+
+    /// The last day it was done, or the day it began, once that's a while ago.
+    func quietSince(_ goal: Goal, today: CalendarDay) -> CalendarDay? {
+        guard !goal.isPaused, let last = (completions[goal.id] ?? [:]).keys.max() else { return nil }
+        return last.adding(10) <= today ? last : nil
+    }
+
+    // MARK: - Changing goals
+
+    /// Adds a goal or replaces the one with the same id.
+    func save(_ goal: Goal) {
+        var goal = goal
+        goal.name = String(goal.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Goal.maxNameLength))
+        guard !goal.name.isEmpty else { return }
+        if let index = goals.firstIndex(where: { $0.id == goal.id }) {
+            goals[index] = goal
+        } else {
+            goals.append(goal)
+        }
+        record(goal: goal.id)
+    }
+
+    func setPaused(_ isPaused: Bool, _ goalId: UUID) {
+        guard var goal = goal(goalId) else { return }
+        goal.pausedAt = isPaused ? .now : nil
+        save(goal)
+    }
+
+    /// The days it was done stay on the server: what they earned is kept.
+    func delete(_ goalId: UUID) {
+        guard var goal = goal(goalId) else { return }
+        goal.deletedAt = .now
+        deleted[goalId] = goal
+        goals.removeAll { $0.id == goalId }
+        record(goal: goalId)
+    }
+
+    // MARK: - Doing them
+
+    func checkOff(_ goalId: UUID, on day: CalendarDay) {
+        guard goal(goalId) != nil, day <= .today, !isDone(goalId, on: day) else { return }
+        set(GoalCompletion(goalId: goalId, day: day, noteId: nil, byHand: true))
+    }
+
+    func uncheck(_ goalId: UUID, on day: CalendarDay) {
+        guard isDone(goalId, on: day) else { return }
+        completions[goalId]?[day] = nil
+        record(goalId, day)
+    }
+
+    /// A note was added or changed. `choices` are the goals the user turned
+    /// on or off for it; the rest count when the note is of the right kind.
+    ///
+    /// An edit only counts by itself when it makes the note match for the
+    /// first time. Otherwise fixing a typo would bring back a goal the user
+    /// had turned off for it.
+    func noteSaved(_ note: MockNote, replacing previous: MockNote? = nil, choices: [UUID: Bool] = [:], now: Date = .now) {
+        guard !goals.isEmpty else { return }
+        let day = happenedDay(note, now: now)
+        let oldDay = previous?.occurredAt.map { CalendarDay($0) }
+
+        for goal in goals {
+            let wasCounted = oldDay.map { completion(goal.id, on: $0)?.noteId == note.id } ?? false
+            if let oldDay, wasCounted, oldDay != day {
+                detach(note.id, from: goal, on: oldDay)
+                if let day { attach(note.id, to: goal, on: day) }
+            }
+            switch choices[goal.id] {
+            case true?:
+                if let day { attach(note.id, to: goal, on: day) }
+            case false?:
+                if let day { detach(note.id, from: goal, on: day) }
+            case nil:
+                // Moved off a day another note had already counted for.
+                let wasTaken = oldDay.map { old in old != day && completion(goal.id, on: old)?.noteId.map { $0 != note.id } ?? false } ?? false
+                let matched = previous.map { happenedDay($0, now: now) != nil && goal.counts($0) } ?? false
+                if goal.counts(note), !matched || wasTaken {
+                    guard let day, !goal.isPaused, day >= CalendarDay(goal.createdAt) else { continue }
+                    attach(note.id, to: goal, on: day)
+                } else if matched, !goal.counts(note), let day {
+                    detach(note.id, from: goal, on: day)
+                }
+            }
+        }
+    }
+
+    func noteRemoved(_ note: MockNote) {
+        guard let day = note.occurredAt.map({ CalendarDay($0) }) else { return }
+        for goal in goals { detach(note.id, from: goal, on: day) }
+    }
+
+    /// The day a note counts for. Something planned hasn't happened yet, and
+    /// something cancelled didn't.
+    private func happenedDay(_ note: MockNote, now: Date) -> CalendarDay? {
+        guard let date = note.occurredAt, note.cancelledAt == nil else { return nil }
+        let day = CalendarDay(date)
+        let hasHappened = date <= now.addingTimeInterval(60) || (note.completedAt != nil && day <= CalendarDay(now))
+        return hasHappened ? day : nil
+    }
+
+    private func attach(_ noteId: UUID, to goal: Goal, on day: CalendarDay) {
+        var completion = completion(goal.id, on: day)
+            ?? GoalCompletion(goalId: goal.id, day: day, noteId: nil, byHand: false)
+        guard completion.noteId == nil else { return }
+        completion.noteId = noteId
+        set(completion)
+    }
+
+    private func detach(_ noteId: UUID, from goal: Goal, on day: CalendarDay) {
+        guard var completion = completion(goal.id, on: day), completion.noteId == noteId else { return }
+        // Another note that day may count just as well.
+        let other = notesOn(day.date()).first {
+            $0.id != noteId && goal.counts($0) && happenedDay($0, now: .now) == day
+        }
+        completion.noteId = other?.id
+        if other != nil || completion.byHand {
+            set(completion)
+        } else {
+            uncheck(goal.id, on: day)
+        }
+    }
+
+    private func set(_ completion: GoalCompletion) {
+        completions[completion.goalId, default: [:]][completion.day] = completion
+        record(completion.goalId, completion.day)
+    }
+
+    // MARK: - Sending
+
+    private func record(goal id: UUID) {
+        revision += 1
+        unsentGoals[id] = revision
+        changed()
+    }
+
+    private func record(_ goalId: UUID, _ day: CalendarDay) {
+        revision += 1
+        unsentDays[GoalDay(goalId: goalId, day: day)] = revision
+        changed()
+    }
+
+    private func changed() {
+        store()
+        onChange()
+        Task { await send() }
+    }
+
+    /// Sends what's waiting. What fails stays for the next time: when the
+    /// network is back, when the app opens, or with the next change.
+    func send() async {
+        guard !isSending, let userId else { return }
+        isSending = true
+        let session = session
+        defer { if self.session == session { isSending = false } }
+
+        var failedGoals: Set<UUID> = []
+        var failedDays: Set<GoalDay> = []
+        while let (id, sent) = unsentGoals.first(where: { !failedGoals.contains($0.key) }) {
+            guard let goal = goal(id) ?? deleted[id] else {
+                unsentGoals[id] = nil
+                continue
+            }
+            do {
+                try await server.save(goal, userId: userId)
+                guard self.userId == userId else { return }
+                revision += 1
+                if unsentGoals[id] == sent {
+                    unsentGoals[id] = nil
+                    deleted[id] = nil
+                }
+                store()
+            } catch {
+                guard self.userId == userId else { return }
+                failedGoals.insert(id)
+                log.error("Couldn't send goal \(id): \(error.localizedDescription)")
+            }
+        }
+        // A day can't be stored before its goal. Goals added while this runs
+        // wait for the next round.
+        while let (key, sent) = unsentDays.first(where: {
+            !failedDays.contains($0.key) && unsentGoals[$0.key.goalId] == nil
+        }) {
+            do {
+                if let completion = completion(key.goalId, on: key.day) {
+                    try await server.save(completion, userId: userId)
+                } else {
+                    try await server.remove(key.goalId, day: key.day, userId: userId)
+                }
+                guard self.userId == userId else { return }
+                revision += 1
+                if unsentDays[key] == sent { unsentDays[key] = nil }
+                store()
+            } catch {
+                guard self.userId == userId else { return }
+                failedDays.insert(key)
+                log.error("Couldn't send a goal's day: \(error.localizedDescription)")
+            }
+        }
+        // Changed while the days were being sent.
+        if unsentGoals.keys.contains(where: { !failedGoals.contains($0) }) { Task { await send() } }
+    }
+
+    /// Sends what's waiting, and loads again if that failed before.
+    func retry() async {
+        guard let userId else { return }
+        if loadFailed { await load(userId: userId) } else { await send() }
+    }
+
+    // MARK: - Loading
+
+    /// Sends what's waiting, then fetches the goals and their recent days.
+    func load(userId: UUID) async {
+        open(for: userId)
+        guard !isLoading else { return }
+        isLoading = true
+        let session = session
+        defer { if self.session == session { isLoading = false } }
+        await send()
+        guard self.session == session else { return }
+
+        let start = CalendarDay.today.monthStart.adding(-32).monthStart
+        // A change made or sent during the fetch may be missing from the
+        // answer. Ask again then.
+        for _ in 0..<4 {
+            let before = revision
+            do {
+                async let goalsTask = server.fetchGoals(userId: userId)
+                async let daysTask = server.fetchCompletions(userId: userId, from: start, to: nil)
+                async let monthsTask = server.fetchMonths(userId: userId)
+                let (goals, days, months) = try await (goalsTask, daysTask, monthsTask)
+                guard self.userId == userId else { return }
+                guard before == revision, !isSending else {
+                    await Task.yield()
+                    continue
+                }
+                merge(goals)
+                merge(days, from: start, to: nil)
+                self.months = months
+                hasLoaded = true
+                loadFailed = false
+                store()
+                onChange()
+                return
+            } catch {
+                guard self.userId == userId, !Task.isCancelled else { return }
+                loadFailed = true
+                log.error("Couldn't load goals: \(error.localizedDescription)")
+                return
+            }
+        }
+        // Too much going on to get a clean answer. `retry` asks again.
+        loadFailed = true
+    }
+
+    /// Fetches the days of an older month, for Calendar.
+    func loadMonth(containing date: Date) async {
+        let month = CalendarDay(date).monthStart
+        guard let userId, !goals.isEmpty, !loadedMonths.contains(month), month <= .today else { return }
+        let end = month.adding(32).monthStart
+        for _ in 0..<4 {
+            let before = revision
+            guard let days = try? await server.fetchCompletions(userId: userId, from: month, to: end),
+                  self.userId == userId else { return }
+            guard before == revision, !isSending else { continue }
+            merge(days, from: month, to: end)
+            store()
+            return
+        }
+    }
+
+    private func merge(_ fetched: [Goal]) {
+        var result = fetched.filter { unsentGoals[$0.id] == nil }
+        result += goals.filter { unsentGoals[$0.id] != nil }
+        result.sort { $0.createdAt < $1.createdAt }
+        if goals != result { goals = result }
+    }
+
+    private func merge(_ fetched: [GoalCompletion], from start: CalendarDay, to end: CalendarDay?) {
+        var result = completions
+        for goalId in result.keys {
+            result[goalId] = result[goalId]?.filter { day, _ in
+                day < start || (end.map { day >= $0 } ?? false)
+                    || unsentDays[GoalDay(goalId: goalId, day: day)] != nil
+            }
+        }
+        for item in fetched where unsentDays[GoalDay(goalId: item.goalId, day: item.day)] == nil {
+            result[item.goalId, default: [:]][item.day] = item
+        }
+        if completions != result { completions = result }
+
+        var month = start
+        let last = end ?? CalendarDay.today.monthStart.adding(32).monthStart
+        while month < last {
+            loadedMonths.insert(month)
+            month = month.adding(32).monthStart
+        }
+    }
+
+    // MARK: - On this iPhone
+
+    private struct Saved: Codable {
+        var goals: [Goal]
+        var deleted: [Goal]
+        var completions: [GoalCompletion]
+        var months: [GoalMonth]
+        var unsentGoals: Set<UUID>
+        var unsentDays: Set<GoalDay>
+    }
+
+    /// Switches to `userId` and reads back their goals from this iPhone.
+    func open(for userId: UUID) {
+        guard self.userId != userId else { return }
+        if self.userId != nil { close() }
+        self.userId = userId
+        queue.sync {}
+        guard let file = file(for: userId), let data = try? Data(contentsOf: file) else { return }
+        do {
+            let saved = try PropertyListDecoder().decode(Saved.self, from: data)
+            goals = saved.goals
+            deleted = Dictionary(saved.deleted.map { ($0.id, $0) }) { $1 }
+            for item in saved.completions { completions[item.goalId, default: [:]][item.day] = item }
+            months = saved.months
+            for id in saved.unsentGoals { revision += 1; unsentGoals[id] = revision }
+            for key in saved.unsentDays { revision += 1; unsentDays[key] = revision }
+        } catch {
+            log.error("Unreadable goals file: \(error.localizedDescription)")
+        }
+    }
+
+    /// Forgets the user's goals on sign-out. Their file only stays while it
+    /// holds something the server doesn't have.
+    func resetForUserChange() {
+        if let userId, !hasUnsent { removeFile(of: userId) }
+        close()
+        onChange()
+    }
+
+    /// For account deletion.
+    func erase(userId: UUID) {
+        if self.userId == userId { close() }
+        removeFile(of: userId)
+    }
+
+    private func close() {
+        session += 1
+        (isLoading, isSending) = (false, false)
+        userId = nil
+        goals = []
+        completions = [:]
+        months = []
+        loadedMonths = []
+        unsentGoals = [:]
+        unsentDays = [:]
+        deleted = [:]
+        hasLoaded = false
+        loadFailed = false
+    }
+
+    /// Blocks until queued file work is done. For tests.
+    func flush() { queue.sync {} }
+
+    private func file(for userId: UUID) -> URL? {
+        root?.appending(path: "\(userId.uuidString.lowercased()).plist")
+    }
+
+    private func removeFile(of userId: UUID) {
+        guard let file = file(for: userId) else { return }
+        queue.async { try? FileManager.default.removeItem(at: file) }
+    }
+
+    private func store() {
+        guard let userId, let root, let file = file(for: userId) else { return }
+        let saved = Saved(
+            goals: goals, deleted: Array(deleted.values), completions: completions.values.flatMap(\.values),
+            months: months, unsentGoals: Set(unsentGoals.keys), unsentDays: Set(unsentDays.keys)
+        )
+        do {
+            let encoder = PropertyListEncoder()
+            encoder.outputFormat = .binary
+            let data = try encoder.encode(saved)
+            queue.async { [log] in
+                do {
+                    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+                    try data.write(to: file, options: .atomic)
+                } catch {
+                    log.error("Couldn't store goals: \(error.localizedDescription)")
+                }
+            }
+        } catch {
+            log.error("Couldn't encode goals: \(error.localizedDescription)")
+        }
+    }
+}

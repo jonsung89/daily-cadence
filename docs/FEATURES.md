@@ -30,7 +30,9 @@ Catching a doc/code drift later is much harder than keeping them in step.
 - [Exercise progress charts](#exercise-progress-charts)
 - [Calendar tab](#calendar-tab)
 - [Library tab](#library-tab)
-- [Progress dashboard + Apple Health](#progress-dashboard--apple-health)
+- [Goals](#goals)
+- [Island](#island)
+- [Progress and Apple Health](#progress-and-apple-health)
 - [Photo crop tool](#photo-crop-tool)
 - [Media viewer](#media-viewer)
 - [Settings](#settings)
@@ -52,7 +54,7 @@ Catching a doc/code drift later is much harder than keeping them in step.
 ### Typography
 - Sans display: **Inter** variable (bundled).
 - Serif display: **Playfair Display** variable (bundled).
-- Logomark: **Manrope ExtraBold 800** (bundled).
+- Quote app icons: **Manrope ExtraBold 800** (bundled).
 - User-pickable per-field fonts (title styling) from a JSON-backed registry: Inter, Playfair, New York, SF Rounded, Baskerville, American Typewriter, Noteworthy.
 - Message body uses iOS 26 `AttributedString` per-character runs (font + foregroundColor + size).
 
@@ -101,7 +103,7 @@ The content (colors, type, cards, copy) is DailyCadence's own on every platform.
 
 **Signing out** clears everything of that user's from memory, plus their scheduled and delivered reminders. Notes that haven't been sent yet stay on disk for their next sign-in.
 
-`OnboardingScreen` shows the brand logo + tagline, two stacked sign-in buttons, and a small terms disclaimer. Errors render inline below the buttons; user-cancelled is silent.
+`OnboardingScreen` has a 31-second silent video on top (`WelcomeFilm`). The brand plant is drawn in pencil and grows into a tree and a whole island in about 5 seconds, color and a sunrise spread over it, and then a year of days goes by: wind, rain, snow, and a melt back to green grass. It plays once and stays on its last frame, a sunny afternoon in light mode and dusk in dark mode. With Reduce Motion only that last frame shows. The buttons work from the start. The video fades into the logo, the headline "Small days add up.", one line about the app, two stacked sign-in buttons, and a small terms line. While signing in, the terms line turns into "Signing you in". Any failure reads "We couldn't sign you in. Check your connection and try again." and the details go to the log; user-cancelled is silent. With large text or a small screen the page scrolls.
 
 ### Continue with Apple
 
@@ -130,7 +132,7 @@ The content (colors, type, cards, copy) is DailyCadence's own on every platform.
 
 **Owns:** `Navigation/RootView.swift`, `Navigation/RootTab.swift`
 
-- System `TabView`: **Today**, **Calendar**, **Progress**, **Settings**, and **Library** as the separate search button (`role: .search`). It shrinks when scrolling down (`.tabBarMinimizeBehavior(.onScrollDown)`).
+- System `TabView`: **Today**, **Calendar**, **Goals**, **Progress**, and **Library** as the separate search button (`role: .search`). Settings opens from the round profile button at the top of each tab. It shrinks when scrolling down (`.tabBarMinimizeBehavior(.onScrollDown)`).
 - The first tab's label + icon **mirror the user's chosen default Today view** — if the user picked Board, the first tab reads **Board** with `square.grid.2x2`; otherwise **Timeline** with `list.bullet`. Updates live when the preference changes.
 - Each feature screen owns its own `NavigationStack` so per-tab navigation history is independent (iOS standard).
 - Tabs stay alive, so each keeps its place when you leave it.
@@ -162,7 +164,7 @@ A copy of every note is kept at `Application Support/OfflineNotes/<user id>.plis
 - When a day can't load, Today shows it from the copy, still with "Couldn't refresh this day." The week strip, calendar dots, Library and its search use the copy too.
 - Text only: photos, videos and background photos show only if iOS still has them cached. Editing such a note never clears its background.
 - It needs one launch with a connection first. Signing out deletes it.
-- **Not covered:** the Progress tab's charts and Health history offline.
+- Goals, islands and the numbers on Progress have their own copies and also work offline. **Not covered:** the Strength chart and Health history.
 
 ### Toasts (`NoticeToast.swift`)
 - **Deleted a note** → "Note deleted" with **Undo**.
@@ -629,13 +631,13 @@ A workout is **still a note** (same architecture call as Reminders): `.text` con
 
 **Owns:** `Features/Progress/ExerciseProgressScreen.swift`, `Services/ExerciseProgressModel.swift`
 
-Per-exercise progression view (wireframe Screen 5). Reached from the workout editor's entry menu and the dashboard's progression card.
+Per-exercise progression view (wireframe Screen 5). Reached from the workout editor's entry menu and Progress (the Strength card and All exercises).
 
 - **Chart:** Swift Charts line + points of the day's **top set** weight, with an **Est. 1RM** toggle (Epley: `w × (1 + reps/30)`; a 1-rep set estimates as its own weight). Monotone interpolation; scrub selection snaps to the nearest day and shows a tooltip ("225 lb × 5 · Jul 20").
 - **Weight axis doesn't start at zero** — it pads around the data range so progressions stay visible (Strong/Hevy convention). Distance charts keep a zero floor.
 - **Ranges:** 1M / 3M / 6M / All (default 3M). Stats compute over the FULL history regardless of range: Heaviest set, Best est. 1RM, Last session's top set, Days logged.
 - **Exercises without weights** chart what was logged: total distance, total time (planks, stretching), or most reps in a set (bodyweight). When there is more than one, the toggle switches between them.
-- **Recent list:** last 10 active days, newest first ("Wed, Jul 20 · 225 lb × 5 · 3 sets"). Rows are tappable only where the host provides day-navigation (dashboard); from the editor they're inert.
+- **Recent list:** last 10 active days, newest first ("Wed, Jul 20 · 225 lb × 5 · 3 sets"). Rows are tappable only where the host provides day-navigation (Progress); from the editor they're inert.
 - States: loading spinner, retry-able error, "No logs yet" empty state.
 
 ---
@@ -649,6 +651,7 @@ Month overview of logged activity (wireframe Screen 6).
 - **Header:** navigation toolbar with the month as title, a jump-to-date button (reuses `DatePickerSheet`), chevrons, and **Today** when the selected day is away from today. Horizontal swipe also pages months, with a direction-aware slide.
 - **Grid:** locale-aware (respects the calendar's first weekday), single-letter weekday header, leading/trailing blanks pad complete weeks.
 - **Day cells:** day number; up to **4 pigment dots** (one per note type present that day, canonical type order); day-mark **emoji** in the top-right corner; **sage ring** on today; active days get a raised `bg2` surface. Press-down scale feedback matches the week strip.
+- Goals done that day are short colored bars under the dots, and the picked day lists them above its notes. A goal's planned date (a race, a trip) shows with a flag.
 - Tap a day to show its notes below the month grid. **Open day** opens that date in Today. Empty days offer **Add something**, which also opens the date in Today. Long-press a day to open the shared day-mark emoji picker.
 - **Data:** one narrow query per month (`occurred_at`, `type_id`), cached per month with stale-while-revalidate + ±1-month prefetch, so swipes render instantly and timeline edits can't leave the calendar permanently stale. Thin `LoadingBar` overlays during fetches.
 
@@ -678,22 +681,61 @@ Trash button in Library's toolbar. Deleted notes, most recent first, each with *
 
 ---
 
-## Progress dashboard + Apple Health
+## Goals
 
-**Owns:** `Features/Dashboard/DashboardScreen.swift`, `Services/HealthDataSource.swift`, `Services/HealthStore.swift`, `Models/StreakMath.swift`
+**Owns:** `Models/{Goal,GoalPreset,GoalSource,CalendarDay,GoalPlan}.swift`, `Services/{GoalStore,GoalRepository,GoalReminderScheduler,PlanMaker,PlanWriter}.swift`, `Features/Goals/*`, `Features/NoteEditor/NoteGoalsSection.swift`, `Resources/goal-plans.json`
 
-The Progress tab (wireframe Screen 7, v1 scope — fixed widget order; Screen 8's reorder/hide customization is a tracked follow-up).
+- **A goal** is something to do on 1 to 7 days a week, on any days or on set days. It counts **once a day**. A missed day takes nothing away, and nothing counts misses.
+- **Starting one:** 16 ready-made goals (10 shown, the rest under More ideas) or one in your own words. Nothing is picked beforehand. The form has the name, icon and color, how often, what counts, a reminder and an optional plan.
+- **What counts:** kinds of note count without asking, so a run note counts for Run. Any goal can also be checked off by hand: the ring on Today, the goal's own page (any of the last five weeks, or an earlier day) or Goals in the note editor. Unchecking a day keeps it unchecked even if a note would count.
+- **Goals tab:** the island, then each goal with its ring and week. A goal's page has the week, plan, last five weeks, the latest days and what counts. Pause, edit and delete are there. Deleting keeps notes.
+- **Today** shows a ring per goal. Tapping it checks the goal off, with "Write about it" to add a note.
+- **After ten quiet days** the goal's page offers "Pick up from here?": did it today, one day a week less, or pause.
+- **New Year card:** 26 December to 14 January on Today, only for people without goals. Dismissing it lasts until the next year.
+- **Reminders** are local and quiet on days already done and once the week is full.
 
-- **Scope toggle:** Today ↔ This Week (system segmented `Picker`).
-- **Apple Health integration** (read-only): steps, active energy, exercise minutes, resting heart rate, HRV, sleep, workout sessions and the heart rate during them. **WHOOP, Oura, and Apple Watch data arrives via their Apple Health sync — no vendor OAuth.** Direct vendor APIs (WHOOP recovery %, Oura readiness) are Phase 2.
-  - Until authorized, a **Connect Apple Health** card explains the value + passthrough and triggers the system permission sheet. Devices without Health (iPad) get an info card.
-  - Sleep rule: samples attribute to the day the session **ends** (wake-day), and anything ending after 6 PM counts toward the next morning; when multiple sources recorded the same night, the day reports the **largest single source's total** — never a sum (no double-counting Watch + WHOOP + Oura).
+### Plans
+
+Optional, from the goal form or its page. A few questions (all skippable), then up to three stretches of weeks with steps, a first week, a bad-day version and a first milestone. "Make it gentler" and changing the days a week redo it.
+
+- **Ready-made goals** use outlines in `goal-plans.json`. They work offline and always give the same answer for the same choices. When a date is too close, the plan says how far it gets instead of promising the goal.
+- **Goals in your own words** use Apple's on-device model for the answer choices and steps. The question titles stay fixed. Nothing leaves the phone. Every line goes through wording and safety checks. If the model isn't there, takes over 12 seconds or fails a check, the general plan is used.
+- **Goals about weight, quitting, pain, anxiety or investing** always get the general plan.
+
+## Island
+
+**Owns:** `Models/{Island,YearReview}.swift`, `Services/{IslandStore,IslandRepository}.swift`, `Features/Island/*` (RealityKit, all shapes made in code)
+
+One island per person per year, shared by every goal.
+
+- **Each finished task** adds a flower, waters that goal's tree and adds one piece to what's being built. Each goal has a tree and gets another every 25 tasks. Without a build picked, trees and flowers still grow.
+- **Builds** come in stages. The first ones take 5 tasks. Building four opens the next stage.
+- **Two kittens** live on every island: one with short black fur, and a slightly smaller long-haired tabby. They explore, wash, stretch, nap, lie in the sun, chase each other, cuddle, climb the roof, rub around the little person's legs, and sleep on their belly when they lie down (reading in the grass, sunbathing, watching the clouds or stars). They sleep more at night and in bad weather, and never go in the sea or start up the roof in the rain. They have no names and nothing to tap. With Reduce Motion they stay still.
+- **The little person** has body, face, hair, clothes and extras, changeable anytime. They water, hammer and do other things that depend on the weather and time of day.
+- **Sky:** day, night and season follow the phone's clock and time zone. Weather is made up from the date. No location is used.
+- Tap a tree, a build or the person for details. Pinch to zoom, drag to turn. VoiceOver reads a description. Reduce Motion keeps the camera and person still.
+- **A new year:** look back at the old one (tasks, busiest month, per goal, what was built), then start a new island. Old islands can still be visited. One begun in December is for the year ahead.
+- Settings → Goals → **Show my island** hides it. It keeps growing.
+
+---
+
+## Progress and Apple Health
+
+**Owns:** `Features/Progress/*`, `Models/LookBack.swift`, `Services/ProgressStore.swift`, `Services/HealthDataSource.swift`, `Services/HealthStore.swift`, `Models/StreakMath.swift`
+
+Looks back, with or without a goal. It only shows what's been logged, so someone who never lifts doesn't see Strength.
+
+- **Strength:** the six most recently logged exercises as chips (it remembers the last pick), the best set of the last four weeks it was done, the change since the start of the last year, and a line chart. A lighter day doesn't read as a step back. **All exercises** is a searchable list.
+- **Tiles**, the last 30 days next to the 30 before: sleep, steps, workouts, mood, books, days you wrote, resting heart rate, active energy. Averages are compared only with 5 or more days in both months. Steps and energy leave out today.
+- **Each tile opens a history:** Month (days), 3 months (weeks) or Year (months). Touch the chart for one bar.
+- **Mood pattern:** one line such as "Usually better on days you work out", from the last 90 days. It needs 6 days with and 6 without, and half a step of difference on the five-step scale.
+- **Books** count once a note says Finished, by year.
+- Sleep prefers Apple Health and uses sleep notes for other nights.
+- Reminders are on Today and Calendar, not here.
+- **Loading:** a narrow copy is kept on the phone and shown at once, then refreshed after a note changes or every ten minutes. Pull down to refresh.
+- **Apple Health** (read-only): steps, active energy, exercise minutes, resting heart rate, HRV, sleep, workout sessions and the heart rate during them. **WHOOP, Oura, and Apple Watch data arrives via their Apple Health sync — no vendor OAuth.** Until it's connected, a card at the bottom offers it.
+  - Sleep rule: samples attribute to the day the session **ends** (wake-day), and anything ending after 6 PM counts toward the next morning. When several sources recorded a night, the day reports the **largest single source's total**. Overlapping samples from one source count once.
   - HealthKit's statistics queries dedupe overlapping step/energy sources natively.
-- **Widgets:** stat grid (steps, active kcal, sleep with a 7-day sparkline, resting HR + HRV; week scope shows 7-day averages) · workout sessions list (icon, duration, kcal, distance, source app/device) · **progression mini-chart** of the most recently logged exercise ("See all" → full progress screen; its recent rows jump the timeline) · **Coming up** (next 3 reminders, including ones not sent yet; tap → that day) · **streak card**.
-- **Streak rule:** consecutive days with ≥1 note, counting back from today, with a grace rule — an unlogged today doesn't zero the streak until the day ends ("Log something today to keep it going"). If it can't be loaded the card says so rather than showing zero.
-- Health widgets refresh on tab appearance and app foregrounding; journal widgets refetch on appearance. Health and journal loads run concurrently so neither can starve the other.
-
-- **Fetch cadence + manual refresh**: Health is fetched on tab appearance and app foregrounding (no periodic polling — HealthKit reads are on-device). The Health block's footer shows "Apple Health · updated 10:24 AM" with a refresh button, and the whole dashboard supports pull-to-refresh (also refetches journal widgets).
 - **Recorded workouts join the notes** (`Services/HealthMatcher.swift`, `Services/HealthAutoImporter.swift`). Runs when the app opens, after each Health refresh and after a workout is saved.
   - **One session, several devices:** recordings that overlap by at least half of the longer one count as one session, so a Watch and a WHOOP don't make two.
   - **A hand-logged workout is matched** when its time overlaps the session by at least half of the shorter one. A workout with no end time matches a session that started up to 15 minutes after it or ended up to 60 minutes before it, and takes the session's times. Walks never match a workout with no end time.
@@ -791,7 +833,7 @@ Full-screen viewer presented as a `RootView` overlay (so the underlying timeline
 - **Note types** — `NavigationLink` to `NoteTypePickerScreen`. Row preview: the first 5 types as overlapping circles in their current colors + summary string ("Default" / "1 customized" / "N customized").
   - Detail screen lists all 6 types; tap any to push a `TextColorPickerScreen` to pick from any palette swatch or "Default."
   - "Reset all" action on the parent screen.
-- **App icon** — `NavigationLink` to `AppIconPickerScreen`. Row preview: tiny tile of the currently-installed icon + name (`UIApplication.shared.alternateIconName`). Picker is a grid of two designs, plant and quote, in the 8 theme colors; tap calls `setAlternateIconName(_:)`.
+- **App icon** — `NavigationLink` to `AppIconPickerScreen`. Row preview: tiny tile of the currently-installed icon + name (`UIApplication.shared.alternateIconName`). Picker is a grid of two designs, plant and quote, in the 8 theme colors. The sage plant is the default icon and also has a dark version. Every color goes from a lighter shade at the top to a deeper one at the bottom, with cream lines (near white on blush, dark ink on taupe). Picking a color during setup keeps the plant. `scripts/render-app-icons.swift` draws all the pictures. Tap calls `setAlternateIconName(_:)`.
 
 ### Notifications
 
@@ -857,7 +899,7 @@ Full-screen viewer presented as a `RootView` overlay (so the underlying timeline
 
 ### Brand
 
-- `DailyCadenceLogomark` — sage/paleTaupe tile variants, Manrope-800 opening quote.
+- `DailyCadenceLogomark` — the plant in the colors of the theme's app icon, the same in light and dark mode, with a paleTaupe variant.
 - `DailyCadenceWordmark` — Playfair Display 500. `.oneWord` is canonical.
 - `DailyCadenceLogo` — combined mark + wordmark.
 
@@ -922,9 +964,12 @@ All `@Observable` singletons, except `NoteOutbox`, which `TimelineStore` owns.
 | `DraftStorage` | files, per user | until saved or discarded | The open editor's contents, in case iOS closes the app. |
 | `CardsViewOrderStore` | in-memory | session | Custom note ordering for the Cards Board layout. |
 | `PinStore` | Supabase (`notes.pinned_at`) | session cache | Set of pinned note ids (Phase E.5.15). Drives the "Pinned" section at the top of Timeline + every Board sub-mode, plus the visible pin glyph on each card. |
-| `ExerciseStore` | Supabase (`exercises` + `workout_sets` view) | disk copy, per user | Exercise catalog + last-logged captions for the picker and dashboard. Loaded lazily on first workout surface. Kept in `Application Support/Exercises/<user>.plist`; signing out keeps only exercises that haven't been sent. |
+| `ExerciseStore` | Supabase (`exercises` + `workout_sets` view) | disk copy, per user | Exercise catalog + last-logged captions for the picker and Progress. Loaded lazily on first workout surface. Kept in `Application Support/Exercises/<user>.plist`; signing out keeps only exercises that haven't been sent. |
 | `MonthSummaryStore` | Supabase (`notes` narrow projection) | session | Per-month day→note-type sets for the Calendar grid. Stale-while-revalidate + ±1-month prefetch. |
-| `HealthStore` | HealthKit (device-local) | session | Connection state + last 7 days of Health metrics/workouts for the dashboard. Not reset on sign-out (the phone's Health data isn't account-scoped). |
+| `GoalStore` | Supabase (`goals`, `goal_completions`, `goal_months`) | files, per user | Goals and the days they were done. Saved on the phone first, sent when it can be. |
+| `IslandStore` | Supabase (`islands`) | files, per user | One island per year. Follows `GoalStore`. |
+| `ProgressStore` | Supabase (`notes` narrow projections) | file, per user | What Progress looks back on. |
+| `HealthStore` | HealthKit (device-local) | session | Connection state, the last 7 days of workouts and a year of daily numbers for Progress. Not reset on sign-out (the phone's Health data isn't account-scoped). |
 
 Repository services (read-only) for JSON-backed catalogs:
 
@@ -940,7 +985,7 @@ These are deferred. When porting, don't rebuild them on Android either — match
 
 - Inline text formatting toggles (bold / italic / underline / strikethrough).
 - Auto-bullet on `-` inside text notes.
-- Dashboard widget customization — reorder/hide (wireframe Screen 8).
+- Reordering or hiding what's on Progress (wireframe Screen 8).
 - Direct WHOOP / Oura API integrations (recovery %, readiness score — the fields that never reach Apple Health). Requires vendor OAuth apps; core sleep/workout/HR data already flows through the Health integration.
 - Drag-to-reorder on Stack and Group Board layouts (only Cards layout is reorderable in Phase 1).
 
