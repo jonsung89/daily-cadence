@@ -689,6 +689,7 @@ Trash button in Library's toolbar. Deleted notes, most recent first, each with *
 - **Starting one:** 16 ready-made goals (10 shown, the rest under More ideas) or one in your own words. Nothing is picked beforehand. The form has the name, icon and color, how often, what counts, a reminder and an optional plan.
 - **What counts:** kinds of note count without asking, so a run note counts for Run. Any goal can also be checked off by hand: the ring on Today, the goal's own page (any of the last five weeks, or an earlier day) or Goals in the note editor. Unchecking a day keeps it unchecked even if a note would count.
 - **Goals tab:** the island, then each goal with its ring and week. A goal's page has the week, plan, last five weeks, the latest days and what counts. Pause, edit and delete are there. Deleting keeps notes.
+- **On a wide screen** the island fills the whole Goals tab and the goals float over its right side, so checking one off and watching it land happen together. See "Wide screens".
 - **Today** shows a ring per goal. Tapping it checks the goal off, with "Write about it" to add a note.
 - **After ten quiet days** the goal's page offers "Pick up from here?": did it today, one day a week less, or pause.
 - **New Year card:** 26 December to 14 January on Today, only for people without goals. Dismissing it lasts until the next year.
@@ -701,6 +702,23 @@ Optional, from the goal form or its page. A few questions (all skippable), then 
 - **Ready-made goals** use outlines in `goal-plans.json`. They work offline and always give the same answer for the same choices. When a date is too close, the plan says how far it gets instead of promising the goal.
 - **Goals in your own words** use Apple's on-device model for the answer choices and steps. The question titles stay fixed. Nothing leaves the phone. Every line goes through wording and safety checks. If the model isn't there, takes over 12 seconds or fails a check, the general plan is used.
 - **Goals about weight, quitting, pain, anxiety or investing** always get the general plan.
+
+## Wide screens
+
+**Owns:** `DesignSystem/Components/WideLayout.swift`
+
+For an open iPhone Duo, an iPad, or an iPhone on its side. Pages go by the space they have, never by the device or orientation, so they change live when a phone opens, closes or turns, and whatever is open stays open.
+
+- **700 pt or wider** gets two parts side by side:
+  - **Today:** the date, week and goals stay on the left while the notes scroll on the right.
+  - **Calendar:** the month on the left, the chosen day on the right.
+  - **Goals:** the island fills the page and the goals float over it.
+  - **A goal:** its week, plan and latest days on the left, the last five weeks on the right.
+  - **Progress:** Strength next to the other tiles.
+  - **Island:** the build list and the character editor open as a panel beside the island instead of a sheet over it.
+- **Narrower than that** keeps the phone's layout. The island picture on Goals grows with the width.
+- Boards and the Library get 2 to 4 columns. Pages that are mostly reading stop at 680 pt.
+- **iPhone Duo:** until the app is built with the iOS 27.1 SDK (Xcode 27.1), an open Duo shows it in a smaller window in the middle of the screen.
 
 ## Island
 

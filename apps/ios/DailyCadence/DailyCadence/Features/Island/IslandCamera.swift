@@ -19,7 +19,9 @@ final class IslandCamera {
     /// How much of the bottom is behind a sheet, 0 to 1. The view moves up to
     /// stay in what's left.
     var covered: Float = 0
-    private var hidden: Float = 0
+    /// How much of the right side is behind a panel, on a wide screen.
+    var coveredSide: Float = 0
+    private var hidden: Float = 0, hiddenSide: Float = 0
     private(set) var view = View.home
     private var shown = View.home
     private var turn: Float = 0
@@ -48,7 +50,8 @@ final class IslandCamera {
         turnTo = 0
         if !animated {
             shown = view
-            (zoom, slide, turn, tilt, hidden) = (1, .zero, 0, 0, covered)
+            (zoom, slide, turn, tilt) = (1, .zero, 0, 0)
+            (hidden, hiddenSide) = (covered, coveredSide)
             aim(0, isStill: true)
         }
     }
@@ -97,7 +100,7 @@ final class IslandCamera {
 
     private var distance: Float {
         let t = tan(Self.field * .pi / 360)
-        return max(shown.wide / 2 / (t * aspect), shown.tall / 2 / (t * (1 - hidden)))
+        return max(shown.wide / 2 / (t * aspect * (1 - hiddenSide)), shown.tall / 2 / (t * (1 - hidden)))
     }
 
     func update(_ dt: Float, time: Float, isStill: Bool) {
@@ -109,6 +112,7 @@ final class IslandCamera {
         shown.tall += (view.tall - shown.tall) * e
         turn += (turnTo - turn) * e
         hidden += (covered - hidden) * e
+        hiddenSide += (coveredSide - hiddenSide) * e
         var tiltTo: Float = 0
         if let (at, far) = following?() {
             zoomTo = clamp(distance / (6.4 * (aspect < 0.8 ? 1.25 : 1) * far), 1, 7)
@@ -133,7 +137,8 @@ final class IslandCamera {
             lens.near = near
             entity.components.set(lens)
         }
-        entity.position -= entity.orientation.act([0, hidden * d * tan(Self.field * .pi / 360), 0])
+        let half = d * tan(Self.field * .pi / 360)
+        entity.position += entity.orientation.act([hiddenSide * half * aspect, -hidden * half, 0])
     }
 
     // MARK: Points

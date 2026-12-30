@@ -34,22 +34,18 @@ struct IslandView: View {
     private struct Seat: UIViewRepresentable {
         let view: IslandUIView
 
-        func makeUIView(context: Context) -> UIView {
-            let seat = UIView()
+        func makeUIView(context: Context) -> IslandSeat {
+            let seat = IslandSeat()
             seat.accessibilityElementsHidden = true
-            view.frame = seat.bounds
-            view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            seat.island = view
             view.isUserInteractionEnabled = false
-            seat.addSubview(view)
+            view.sit(in: seat)
             return seat
         }
 
-        func updateUIView(_ seat: UIView, context: Context) {}
+        func updateUIView(_ seat: IslandSeat, context: Context) {}
 
-        static func dismantleUIView(_ seat: UIView, coordinator: ()) {
-            // It may already sit somewhere else.
-            seat.subviews.forEach { $0.removeFromSuperview() }
-        }
+        static func dismantleUIView(_ seat: IslandSeat, coordinator: ()) { seat.island?.leave(seat) }
     }
 
     private var drag: some Gesture {
@@ -92,10 +88,43 @@ struct IslandView: View {
     }
 }
 
+/// A place the live island can be shown in.
+final class IslandSeat: UIView {
+    weak var island: IslandUIView?
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        subviews.forEach { $0.frame = bounds }
+    }
+}
+
 /// The one 3D view. It only draws while it's on screen.
 final class IslandUIView: ARView {
     private let world: IslandWorld
     private var updates: (any Cancellable)?
+    private var fitted = CGSize.zero
+    private var fitting: Task<Void, Never>?
+    /// Every place it's wanted, the newest last. Two can overlap while a page
+    /// changes its layout, and either one can go away first.
+    private var seats: [IslandSeat] = []
+
+    func sit(in seat: IslandSeat) {
+        seats.removeAll { $0 === seat }
+        seats.append(seat)
+        move()
+    }
+
+    func leave(_ seat: IslandSeat) {
+        seats.removeAll { $0 === seat }
+        move()
+    }
+
+    private func move() {
+        guard let seat = seats.last else { return removeFromSuperview() }
+        guard superview !== seat else { return }
+        seat.addSubview(self)
+        seat.setNeedsLayout()
+    }
 
     init(world: IslandWorld) {
         self.world = world
@@ -118,7 +147,32 @@ final class IslandUIView: ARView {
     override func layoutSubviews() {
         super.layoutSubviews()
         // It has no size while it moves between screens.
-        if bounds.width > 1, bounds.height > 1 { world.camera.aspect = Float(bounds.width / bounds.height) }
+        guard bounds.width > 1, bounds.height > 1 else { return }
+        world.camera.aspect = Float(bounds.width / bounds.height)
+        if bounds.size != fitted {
+            fitted = bounds.size
+            fit()
+        }
+    }
+
+    /// RealityKit draws at the size from one change ago, so after a phone turns
+    /// or a Duo opens, the island is stretched or cropped until the next one.
+    /// This gives it that next one, right away and again after the turn.
+    private func fit() {
+        fitting?.cancel()
+        fitting = Task { [weak self] in
+            for wait in [0.02, 0.5] {
+                try? await Task.sleep(for: .seconds(wait))
+                for edge in [CGFloat(-1), 0] {
+                    guard let self, !Task.isCancelled else { return }
+                    for drawing in subviews {
+                        drawing.frame = bounds.insetBy(dx: edge, dy: edge)
+                        drawing.layoutIfNeeded()
+                    }
+                    try? await Task.sleep(for: .seconds(0.02))
+                }
+            }
+        }
     }
 }
 
@@ -151,4 +205,3 @@ extension IslandWorld {
         return best?.0
     }
 }
-

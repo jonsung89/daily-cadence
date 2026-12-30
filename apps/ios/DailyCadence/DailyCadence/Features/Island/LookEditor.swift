@@ -6,8 +6,8 @@ struct LookEditor: View {
     static let height: Float = 0.54
     let isNew: Bool
     let onDone: (IslandLook) -> Void
+    let onClose: () -> Void
 
-    @Environment(\.dismiss) private var dismiss
     @State private var look: IslandLook
     @State private var tab = Tab.body
 
@@ -17,10 +17,12 @@ struct LookEditor: View {
         var title: String { rawValue.capitalized }
     }
 
-    init(island: Island, onDone: @escaping (IslandLook) -> Void) {
+    init(island: Island, onDone: @escaping (IslandLook) -> Void, onClose: @escaping () -> Void) {
         isNew = !island.hasLook
         self.onDone = onDone
-        _look = State(initialValue: island.look)
+        self.onClose = onClose
+        // Opening or closing an iPhone Duo keeps what was being tried on.
+        _look = State(initialValue: IslandStage.shared.trying ?? island.look)
     }
 
     var body: some View {
@@ -43,7 +45,7 @@ struct LookEditor: View {
             .navigationTitle(isNew ? "Who lives here?" : "Your look")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { onClose() } }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Surprise me", systemImage: "shuffle") { look = .surprise() }
                 }

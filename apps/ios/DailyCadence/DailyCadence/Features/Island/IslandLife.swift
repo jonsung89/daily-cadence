@@ -86,7 +86,9 @@ final class IslandLife {
     func dress() async {
         let look = world.scene.look
         if look != drawnLook {
+            weak let island = world
             let made = await meshes(look, outfit)
+            guard island != nil else { return }
             clothes.values.joined().forEach { $0.removeFromParent() }
             clothes = [:]
             drawnLook = look
@@ -135,8 +137,9 @@ final class IslandLife {
         if clothes[next] == nil {
             guard let look = drawnLook else { return }
             clothes[next] = []
-            Task { [weak self] in
-                guard let made = await self?.meshes(look, next), let self, look == drawnLook else { return }
+            Task { [weak self, weak world] in
+                // The island can be gone by the time the clothes are made.
+                guard let made = await self?.meshes(look, next), let self, world != nil, look == drawnLook else { return }
                 keep(made, as: next)
                 wearing = nil
             }

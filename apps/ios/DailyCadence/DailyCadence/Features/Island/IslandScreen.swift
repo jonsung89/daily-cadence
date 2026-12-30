@@ -13,6 +13,7 @@ struct IslandScreen: View {
     @State private var tapped: IslandWorld.Tapped?
     @State private var finished: IslandItem?
     @State private var isRenaming = false
+    @State private var width: CGFloat = 0
     @State private var name = ""
     /// The year being looked back on.
     @State private var review: Int?
@@ -41,18 +42,28 @@ struct IslandScreen: View {
                 VStack(spacing: 0) {
                     if sheet == nil { top(island).transition(.opacity) }
                     Spacer()
-                    if sheet == nil { bottom(island) }
+                    if sheet == nil {
+                        // In a corner on a wide screen, so the island shows.
+                        bottom(island)
+                            .frame(maxWidth: isWide ? 420 : .infinity)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
             }
         }
-        .sheet(item: $sheet, onDismiss: closeSheet) { sheet in
-            switch sheet {
-            case .look: LookEditor(island: stage.island ?? .empty) { look in finishLook(look) }
-            case .build: BuildSheet { sheetHeight in stage.world.camera.covered = sheetHeight }
+        .overlay(alignment: .trailing) {
+            if isWide, let sheet {
+                editor(sheet)
+                    .islandPanel()
+                    .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
             }
         }
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
+        .onChange(of: isWide) { if let sheet { cover(sheet == .look ? LookEditor.height : BuildSheet.height) } }
+        .sheet(item: Binding(get: { isWide ? nil : sheet }, set: { if !isWide { sheet = $0 } }), onDismiss: closeSheet) { editor($0) }
+        .onChange(of: sheet) { if isWide { closeSheet() } }
         .sheet(isPresented: Binding(get: { review != nil }, set: { if !$0 { review = nil } })) {
             if let review {
                 YearReviewScreen(year: review, next: review == store.current?.year ? store.nextYear() : nil) {
@@ -73,6 +84,7 @@ struct IslandScreen: View {
         .onAppear {
             stage.isOpen = true
             stage.world.camera.covered = 0
+            stage.world.camera.coveredSide = 0
             stage.world.camera.look(.home)
             stage.sync()
             showFinished()
@@ -87,6 +99,24 @@ struct IslandScreen: View {
         .animation(reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.3), value: tapped)
         .animation(reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.3), value: finished)
         .animation(reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.3), value: sheet)
+    }
+
+    /// Both show their changes on the island right away, so on a wide screen
+    /// they open beside it instead of over it.
+    private var isWide: Bool { WideLayout.hasRoomForTwo(width) }
+
+    @ViewBuilder
+    private func editor(_ sheet: Sheet) -> some View {
+        switch sheet {
+        case .look: LookEditor(island: stage.island ?? .empty, onDone: finishLook) { self.sheet = nil }
+        case .build: BuildSheet(onCover: cover) { self.sheet = nil }
+        }
+    }
+
+    /// Moves the view into the part of the screen that's left.
+    private func cover(_ height: Float) {
+        stage.world.camera.covered = isWide ? 0 : height
+        stage.world.camera.coveredSide = isWide ? WideLayout.panelShare(of: width) : 0
     }
 
     /// Light enough to read over a night sky, and dark enough over snow.
@@ -367,7 +397,7 @@ struct IslandScreen: View {
         tapped = nil
         stage.isQuiet = true
         stage.world.life?.standForPicture()
-        stage.world.camera.covered = LookEditor.height
+        cover(LookEditor.height)
         stage.world.camera.look(.person)
         sheet = .look
     }
@@ -382,7 +412,7 @@ struct IslandScreen: View {
     private func openBuild() {
         tapped = nil
         stage.isQuiet = true
-        stage.world.camera.covered = BuildSheet.height
+        cover(BuildSheet.height)
         stage.world.camera.look(.home)
         sheet = .build
     }
@@ -394,6 +424,7 @@ struct IslandScreen: View {
         stage.isQuiet = false
         stage.world.life?.isFree = true
         stage.world.camera.covered = 0
+        stage.world.camera.coveredSide = 0
         stage.world.camera.look(.home)
         if buildsNext {
             buildsNext = false

@@ -8,6 +8,7 @@ struct GoalScreen: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @State private var isWide = false
     @State private var isEditing = false
     @State private var isConfirmingDelete = false
     @State private var notificationsAreOff = false
@@ -18,17 +19,25 @@ struct GoalScreen: View {
     var body: some View {
         ScrollView {
             if let goal = GoalStore.shared.goal(goalId) {
-                VStack(alignment: .leading, spacing: 16) {
-                    summary(goal)
-                    if goal.reminderMinutes != nil, notificationsAreOff { notificationsOff }
-                    PickUpCard(goal: goal, today: today)
-                    PlanCard(goal: goal, today: today)
-                    weeks(goal)
-                    latest(goal)
+                // With room, the weeks go beside the rest and it all fits without scrolling.
+                let layout = isWide ? AnyLayout(HStackLayout(alignment: .top, spacing: 16)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
+                layout {
+                    VStack(alignment: .leading, spacing: 16) {
+                        summary(goal)
+                        if goal.reminderMinutes != nil, notificationsAreOff { notificationsOff }
+                        PickUpCard(goal: goal, today: today)
+                        PlanCard(goal: goal, today: today)
+                        if isWide { latest(goal) }
+                    }
+                    VStack(alignment: .leading, spacing: 16) {
+                        weeks(goal)
+                        if !isWide { latest(goal) }
+                    }
                 }
                 .padding(16)
             }
         }
+        .tracksWide($isWide)
         .background(Color.DS.bg1)
         .navigationTitle(GoalStore.shared.goal(goalId)?.name ?? "Goal")
         .navigationBarTitleDisplayMode(.inline)

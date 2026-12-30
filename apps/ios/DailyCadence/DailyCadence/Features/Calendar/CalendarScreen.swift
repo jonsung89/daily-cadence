@@ -11,6 +11,7 @@ struct CalendarScreen: View {
     @ScaledMetric(relativeTo: .body) private var cellHeight = 56.0
     @Namespace private var selectionMarker
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     /// +1 when navigating forward (next month slides in from trailing),
     /// -1 backward. Drives the asymmetric slide transition.
@@ -20,6 +21,9 @@ struct CalendarScreen: View {
     @State private var isJumpPickerPresented = false
     /// Day cell currently held down (scale feedback, mirrors week strip).
     @State private var pressingDay: Date? = nil
+
+    /// Puts the day next to the month instead of under it.
+    @State private var isWide = false
 
     private let cal = Calendar.current
 
@@ -31,30 +35,54 @@ struct CalendarScreen: View {
         }
     }
 
-    private var month: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                weekdayRow
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
+    /// The month has a whole side to itself on a wide screen that's also tall.
+    private var rowHeight: CGFloat {
+        max(44, isWide && verticalSizeClass != .compact ? cellHeight * 1.2 : cellHeight)
+    }
 
-                monthGrid
-                    .padding(.horizontal, 16)
-                    .padding(.top, 6)
-
-                ZStack(alignment: .topLeading) {
-                    VStack(spacing: 8) {
-                        CalendarDayPreview(day: selectedDay, onOpenDay: onOpenDay)
-                        GoalDayRows(day: selectedDay)
-                    }
-                        .id(selectedDay)
-                        .transition(reduceMotion ? .opacity : .offset(y: 8).combined(with: .opacity))
-                }
+    private var weeks: some View {
+        VStack(spacing: 0) {
+            weekdayRow
                 .padding(.horizontal, 16)
-                .padding(.top, 10)
-            }
-            .padding(.bottom, 24)
+                .padding(.top, 8)
+
+            monthGrid
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
         }
+    }
+
+    private var chosenDay: some View {
+        ZStack(alignment: .topLeading) {
+            VStack(spacing: 8) {
+                CalendarDayPreview(day: selectedDay, onOpenDay: onOpenDay)
+                GoalDayRows(day: selectedDay)
+            }
+            .id(selectedDay)
+            .transition(reduceMotion ? .opacity : .offset(y: 8).combined(with: .opacity))
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+        .padding(.bottom, 24)
+    }
+
+    private var month: some View {
+        Group {
+            if isWide {
+                HStack(spacing: 0) {
+                    ScrollView { weeks.padding(.bottom, 24) }
+                    ScrollView { chosenDay }
+                }
+            } else {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        weeks
+                        chosenDay
+                    }
+                }
+            }
+        }
+        .tracksWide($isWide)
         .background(Color.DS.bg1)
         .sensoryFeedback(.selection, trigger: selectedDay)
         .onChange(of: MonthSummaryStore.shared.byMonth[displayedMonth]) { _, summary in
@@ -218,7 +246,7 @@ struct CalendarScreen: View {
                     if let day {
                         dayCell(day)
                     } else {
-                        Color.clear.frame(height: max(44, cellHeight))
+                        Color.clear.frame(height: rowHeight)
                     }
                 }
             }
@@ -275,7 +303,7 @@ struct CalendarScreen: View {
                 if !GoalStore.shared.goals.isEmpty { GoalDayMarks(day: normalized) }
             }
             .frame(maxWidth: .infinity)
-            .frame(height: max(44, cellHeight))
+            .frame(height: rowHeight)
             .background {
                 if isSelected {
                     let fill = RoundedRectangle(cornerRadius: 10, style: .continuous)

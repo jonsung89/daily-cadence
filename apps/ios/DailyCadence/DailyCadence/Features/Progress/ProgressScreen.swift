@@ -9,6 +9,8 @@ struct ProgressScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    @State private var isWide = false
+
     private struct Tile: Identifiable {
         let topic: ProgressTopic
         let value: String
@@ -20,11 +22,16 @@ struct ProgressScreen: View {
         NavigationStack {
             let tiles = tiles, hasStrength = !StrengthCard.exercises().isEmpty
             ScrollView {
+                // Next to each other, everything fits without scrolling.
+                let isSplit = isWide && hasStrength && !tiles.isEmpty && !typeSize.isAccessibilitySize
+                let top = isSplit ? AnyLayout(HStackLayout(alignment: .top, spacing: 14)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
                 VStack(alignment: .leading, spacing: 14) {
-                    if hasStrength { StrengthCard(onOpenDay: onOpenDay) }
-                    if !tiles.isEmpty {
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 12) {
-                            ForEach(tiles) { tile($0) }
+                    top {
+                        if hasStrength { StrengthCard(onOpenDay: onOpenDay) }
+                        if !tiles.isEmpty {
+                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: typeSize.isAccessibilitySize ? 1 : isWide && !isSplit ? 3 : 2), spacing: 12) {
+                                ForEach(tiles) { tile($0) }
+                            }
                         }
                     }
                     if tiles.isEmpty, !hasStrength { nothingYet }
@@ -32,6 +39,7 @@ struct ProgressScreen: View {
                 }
                 .padding(16)
             }
+            .tracksWide($isWide)
             .background(Color.DS.bg1)
             .navigationTitle("Progress")
             .toolbar { ToolbarItem(placement: .topBarTrailing) { ProfileButton() } }

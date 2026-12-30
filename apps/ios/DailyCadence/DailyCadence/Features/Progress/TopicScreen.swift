@@ -68,6 +68,7 @@ struct TopicScreen: View {
                 if topic == .books { books } else { history }
             }
             .padding(16)
+            .readableWidth()
         }
         .background(Color.DS.bg1)
         .navigationTitle(topic.title)

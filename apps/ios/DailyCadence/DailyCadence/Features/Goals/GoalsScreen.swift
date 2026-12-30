@@ -11,6 +11,10 @@ struct GoalsScreen: View {
     @State private var isAdding = false
     @State private var showsIsland = false
     @Namespace private var zoom
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @State private var width: CGFloat = 0
+    /// How tall the goals are, so the panel is no taller than it needs to be.
+    @State private var pageHeight: CGFloat = .infinity
     /// Picked on the empty page, where the ideas are shown right away.
     @State private var picked: Goal?
 
@@ -19,23 +23,23 @@ struct GoalsScreen: View {
     var body: some View {
         let store = GoalStore.shared
         NavigationStack(path: $path) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if store.loadFailed, store.goals.isEmpty { failed }
-                    if store.goals.isEmpty { empty } else { list }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
+            ZStack(alignment: .topTrailing) {
+                if floatsOnIsland { island }
+                page
+                    .frame(maxHeight: floatsOnIsland ? pageHeight : .infinity)
+                    .modifier(Floating(isOn: floatsOnIsland))
             }
-            .scrollDismissesKeyboard(.interactively)
+            .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
             .background(Color.DS.bg1)
-            .refreshable {
-                guard let userId = AuthStore.shared.currentUserId else { return }
-                // Its own task: pulling the list away mustn't cancel it.
-                await Task { await store.load(userId: userId) }.value
-            }
-            .navigationTitle("Goals")
+            // The tab bar already says Goals, and a big title would sit on the sky.
+            .toolbarTitleDisplayMode(floatsOnIsland ? .inline : .large)
+            .navigationTitle(floatsOnIsland ? "" : "Goals")
             .toolbar {
+                if floatsOnIsland, verticalSizeClass == .compact, let island = IslandStore.shared.current {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("\(island.name) island") { showsIsland = true }
+                    }
+                }
                 if !store.goals.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("New goal", systemImage: "plus") { isAdding = true }
@@ -67,6 +71,33 @@ struct GoalsScreen: View {
         }
     }
 
+    private var page: some View {
+        let store = GoalStore.shared
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if store.loadFailed, store.goals.isEmpty { failed }
+                if store.goals.isEmpty { empty } else { list }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, floatsOnIsland ? 16 : 8)
+            .readableWidth()
+            .onGeometryChange(for: CGFloat.self, of: \.size.height) { pageHeight = $0 }
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .refreshable {
+            guard let userId = AuthStore.shared.currentUserId else { return }
+            // Its own task: pulling the list away mustn't cancel it.
+            await Task { await store.load(userId: userId) }.value
+        }
+    }
+
+    private struct Floating: ViewModifier {
+        let isOn: Bool
+        func body(content: Content) -> some View {
+            if isOn { content.islandPanel() } else { content }
+        }
+    }
+
     private var empty: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("What would you like to do more of?")
@@ -94,11 +125,27 @@ struct GoalsScreen: View {
     }
 
     private var list: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if AppPreferencesStore.shared.showsIsland, !isWide { island }
+            goals
+        }
+    }
+
+    private var isWide: Bool { WideLayout.hasRoomForTwo(width) }
+
+    /// On a wide screen the island fills the page and the goals float over it.
+    private var floatsOnIsland: Bool {
+        isWide && AppPreferencesStore.shared.showsIsland && !GoalStore.shared.goals.isEmpty
+    }
+
+    private var island: some View {
+        IslandCard(fillsScreen: isWide, coveredSide: isWide ? WideLayout.panelShare(of: width) : 0) { showsIsland = true }
+            .matchedTransitionSource(id: "island", in: zoom)
+    }
+
+    private var goals: some View {
         let store = GoalStore.shared
         return VStack(alignment: .leading, spacing: 16) {
-            if AppPreferencesStore.shared.showsIsland {
-                IslandCard { showsIsland = true }.matchedTransitionSource(id: "island", in: zoom)
-            }
             if !store.active.isEmpty {
                 VStack(spacing: 8) { ForEach(store.active) { row($0) } }
             }

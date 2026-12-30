@@ -42,6 +42,7 @@ struct ExerciseProgressScreen: View {
             .padding(.horizontal, 16)
             .padding(.top, 8)
             .padding(.bottom, 24)
+            .readableWidth()
         }
         .background(Color.DS.bg1)
         .navigationTitle(exerciseName)

@@ -175,6 +175,45 @@ struct GoalRingsRow: View {
     }
 }
 
+/// The same goals as a list, for next to the day on a wide screen.
+struct GoalRingsList: View {
+    let day: CalendarDay
+    let onWrite: (Goal) -> Void
+    let onOpen: (Goal) -> Void
+    let onCheckOff: (Goal) -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(GoalStore.shared.active) { goal in
+                GoalRingButton(goal: goal, day: day, onWrite: onWrite, onOpen: onOpen, onCheckOff: onCheckOff) {
+                    HStack(spacing: 12) {
+                        GoalRing(goal: goal, day: day, size: 44)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(goal.name)
+                                .font(.DS.sans(size: 15, weight: .semibold))
+                                .foregroundStyle(Color.DS.ink)
+                                .multilineTextAlignment(.leading)
+                            GoalWeekDots(goal: goal, day: day)
+                        }
+                        Spacer(minLength: 8)
+                        Text("\(GoalStore.shared.doneCount(goal.id, inWeekOf: day)) of \(goal.target)")
+                            .font(.DS.sans(size: 13))
+                            .foregroundStyle(Color.DS.fg2)
+                            .contentTransition(.numericText())
+                    }
+                    .padding(.vertical, 9)
+                    .contentShape(Rectangle())
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+        .background(Color.DS.bg2, in: .rect(cornerRadius: 14))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Goals this week")
+    }
+}
+
 /// Shows on a note which goals it counts toward.
 struct GoalTags: View {
     let noteId: UUID?

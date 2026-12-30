@@ -5,8 +5,8 @@ struct BuildSheet: View {
     static let height: Float = 0.56
     /// Told how much of the island the sheet covers.
     let onCover: (Float) -> Void
+    let onClose: () -> Void
 
-    @Environment(\.dismiss) private var dismiss
     @State private var picked: IslandItem?
     @State private var tint = ""
 
@@ -20,7 +20,7 @@ struct BuildSheet: View {
             .navigationTitle("What should we build?")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Not now") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Not now") { onClose() } }
             }
             .safeAreaInset(edge: .bottom) { if let picked, let island = store.current { choice(picked, island) } }
         }
@@ -139,7 +139,7 @@ struct BuildSheet: View {
             Button {
                 IslandStore.shared.pick(item, tint: tint)
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
-                dismiss()
+                onClose()
             } label: {
                 Text(isBuilding ? "Keep building" : "Start building")
                     .font(.DS.sans(size: 16, weight: .semibold))

@@ -23,11 +23,18 @@ import SwiftUI
 /// left, idx 1 → right, …) is dropped — the user can hand-balance via
 /// the Free view's drag-to-reorder when they want a specific arrangement.
 ///
-/// `columns` and `spacing` are configurable; the rest of the app uses
-/// 2 columns and 12pt to match the design system's outer gutter.
+/// Without `columns` it's two on a phone, and three or four where there's
+/// room, such as an open iPhone Duo or an iPad. `spacing` is 12pt to match
+/// the design system's outer gutter.
 struct MasonryLayout: Layout {
-    var columns: Int = 2
+    var columns: Int? = nil
     var spacing: CGFloat = 12
+
+    static func columns(fitting width: CGFloat) -> Int {
+        // Some layout passes ask for the size with no limit on the width.
+        guard width.isFinite else { return 2 }
+        return min(max(Int(width / 290), 2), 4)
+    }
 
     func sizeThatFits(
         proposal: ProposedViewSize,
@@ -71,6 +78,7 @@ struct MasonryLayout: Layout {
 
     private func pack(width: CGFloat, subviews: Subviews) -> PackResult {
         let columnWidth = computeColumnWidth(width: width)
+        let columns = columns ?? Self.columns(fitting: width)
         var columnHeights = Array(repeating: CGFloat(0), count: columns)
         var positions = [CGPoint]()
         positions.reserveCapacity(subviews.count)
@@ -105,6 +113,7 @@ struct MasonryLayout: Layout {
     }
 
     private func computeColumnWidth(width: CGFloat) -> CGFloat {
+        let columns = columns ?? Self.columns(fitting: width)
         guard columns > 0 else { return width }
         let totalSpacing = CGFloat(columns - 1) * spacing
         return max(0, (width - totalSpacing) / CGFloat(columns))

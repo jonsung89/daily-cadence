@@ -27,25 +27,47 @@ struct OnboardingScreen: View {
 
     var body: some View {
         GeometryReader { space in
-            // The words start over the bottom of the film, where it fades out.
-            let film = max(Self.least, space.size.height - wordsHeight) + space.safeAreaInsets.top + Self.fade
-            ZStack(alignment: .top) {
-                WelcomeFilm()
-                    .frame(height: film)
-                    .ignoresSafeArea()
-                ScrollView {
-                    VStack(spacing: 0) {
-                        Spacer(minLength: Self.least)
-                        words
-                            .onGeometryChange(for: CGFloat.self, of: \.size.height) { wordsHeight = $0 }
-                    }
-                    .frame(minHeight: space.size.height)
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .scrollIndicators(.hidden)
-            }
+            if space.size.width >= 600, space.size.width > space.size.height { sideBySide(space) } else { stacked(space) }
         }
         .background(Color.DS.bg1)
+    }
+
+    /// For an open iPhone Duo or a phone on its side, where the film would be
+    /// cut down to a strip above the words.
+    private func sideBySide(_ space: GeometryProxy) -> some View {
+        HStack(spacing: 0) {
+            WelcomeFilm()
+                .overlay(alignment: .trailing) {
+                    LinearGradient(colors: [Color.DS.bg1.opacity(0), Color.DS.bg1], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: Self.fade)
+                }
+                .ignoresSafeArea()
+            ScrollView {
+                words.frame(minHeight: space.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollIndicators(.hidden)
+        }
+    }
+
+    private func stacked(_ space: GeometryProxy) -> some View {
+        // The words start over the bottom of the film, where it fades out.
+        let film = max(Self.least, space.size.height - wordsHeight) + space.safeAreaInsets.top + Self.fade
+        return ZStack(alignment: .top) {
+            WelcomeFilm()
+                .frame(height: film)
+                .ignoresSafeArea()
+            ScrollView {
+                VStack(spacing: 0) {
+                    Spacer(minLength: Self.least)
+                    words
+                        .onGeometryChange(for: CGFloat.self, of: \.size.height) { wordsHeight = $0 }
+                }
+                .frame(minHeight: space.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollIndicators(.hidden)
+        }
     }
 
     private static let fade: CGFloat = 72

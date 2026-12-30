@@ -394,6 +394,7 @@ struct PlanScreen: View {
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .padding(16)
+                .readableWidth()
             }
         }
         .background(Color.DS.bg1)
