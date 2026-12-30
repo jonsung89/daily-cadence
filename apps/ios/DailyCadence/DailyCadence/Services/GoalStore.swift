@@ -49,6 +49,16 @@ final class GoalStore {
     @ObservationIgnored private var unsentDays: [GoalDay: Int] = [:]
     /// Deleted here, still to be deleted on the server.
     @ObservationIgnored private var deleted: [UUID: Goal] = [:]
+    /// Notes taken off a day from before what's been fetched. Whether they
+    /// counted then is known once that month is here.
+    private struct Detachment: Codable {
+        let noteId: UUID
+        let key: GoalDay
+        /// The day the note is on now, if it only moved.
+        var movedTo: CalendarDay?
+    }
+    @ObservationIgnored private var detachments: [Detachment] = []
+    @ObservationIgnored private var isSettling = false
     /// Goes up with every change and every confirmed send.
     @ObservationIgnored private var revision = 0
     @ObservationIgnored private var isSending = false
@@ -56,12 +66,13 @@ final class GoalStore {
     /// the next.
     @ObservationIgnored private var session = 0
 
-    var hasUnsent: Bool { !unsentGoals.isEmpty || !unsentDays.isEmpty }
+    var hasUnsent: Bool { !unsentGoals.isEmpty || !unsentDays.isEmpty || !detachments.isEmpty }
 
     @ObservationIgnored private var userId: UUID?
     private let root: URL?
     private let server: GoalServer
     private let notesOn: (Date) -> [MockNote]
+    private let fetchNotesOn: (UUID, Date) async throws -> [MockNote]
     /// Runs after anything that can change when to remind.
     @ObservationIgnored var onChange: () -> Void = {}
     private let queue = DispatchQueue(label: "com.jonsung.DailyCadence.goals", qos: .utility)
@@ -70,11 +81,20 @@ final class GoalStore {
     /// `root` `nil` keeps everything in memory.
     init(
         root: URL?, server: GoalServer? = nil,
-        notesOn: @escaping (Date) -> [MockNote] = { TimelineStore.shared.notes(for: $0) }
+        notesOn: @escaping (Date) -> [MockNote] = { TimelineStore.shared.notes(for: $0) },
+        fetchNotesOn: ((UUID, Date) async throws -> [MockNote])? = nil
     ) {
         self.root = root
         self.server = server ?? GoalRepository.shared
         self.notesOn = notesOn
+        self.fetchNotesOn = fetchNotesOn ?? { try await Self.fetchNotes(userId: $0, on: $1) }
+    }
+
+    private static func fetchNotes(userId: UUID, on date: Date) async throws -> [MockNote] {
+        let fetchedAt = Date.now, start = Calendar.current.startOfDay(for: date)
+        guard let end = Calendar.current.date(byAdding: .day, value: 1, to: start) else { return [] }
+        let fetched = try await NotesRepository.shared.fetchNotes(userId: userId, from: start, to: end)
+        return TimelineStore.shared.withLocalChanges(fetched, day: start, fetchedAt: fetchedAt)
     }
 
     private static var defaultRoot: URL? {
@@ -203,12 +223,23 @@ final class GoalStore {
         guard !goals.isEmpty else { return }
         let day = happenedDay(note, now: now)
         let oldDay = previous?.occurredAt.map { CalendarDay($0) }
+        if previous == nil {
+            // Back from Recently Deleted before anyone looked.
+            detachments.removeAll { $0.noteId == note.id }
+        } else {
+            for index in detachments.indices where detachments[index].noteId == note.id && detachments[index].movedTo != nil {
+                detachments[index].movedTo = day
+            }
+        }
 
         for goal in goals {
             let wasCounted = oldDay.map { completion(goal.id, on: $0)?.noteId == note.id } ?? false
             if let oldDay, wasCounted, oldDay != day {
                 detach(note.id, from: goal, on: oldDay)
                 if let day { attach(note.id, to: goal, on: day) }
+            } else if let oldDay, oldDay != day, mayBeCounted(goal.id, on: oldDay) {
+                let stillCounts = choices[goal.id] ?? (goal.counts(note) || !(previous.map(goal.counts) ?? false))
+                detachLater(note.id, from: goal, on: oldDay, movedTo: stillCounts ? day : nil)
             }
             switch choices[goal.id] {
             case true?:
@@ -230,6 +261,7 @@ final class GoalStore {
     }
 
     func noteRemoved(_ note: MockNote) {
+        for index in detachments.indices where detachments[index].noteId == note.id { detachments[index].movedTo = nil }
         guard let day = note.occurredAt.map({ CalendarDay($0) }) else { return }
         for goal in goals { detach(note.id, from: goal, on: day) }
     }
@@ -251,10 +283,11 @@ final class GoalStore {
         set(completion)
     }
 
-    private func detach(_ noteId: UUID, from goal: Goal, on day: CalendarDay) {
+    private func detach(_ noteId: UUID, from goal: Goal, on day: CalendarDay, notes: [MockNote]? = nil) {
+        if mayBeCounted(goal.id, on: day) { return detachLater(noteId, from: goal, on: day) }
         guard var completion = completion(goal.id, on: day), completion.noteId == noteId else { return }
         // Another note that day may count just as well.
-        let other = notesOn(day.date()).first {
+        let other = (notes ?? notesOn(day.date())).first {
             $0.id != noteId && goal.counts($0) && happenedDay($0, now: .now) == day
         }
         completion.noteId = other?.id
@@ -262,6 +295,58 @@ final class GoalStore {
             set(completion)
         } else {
             uncheck(goal.id, on: day)
+        }
+    }
+
+    /// Nothing here says the day was done, but its month hasn't been fetched.
+    private func mayBeCounted(_ goalId: UUID, on day: CalendarDay) -> Bool {
+        guard completion(goalId, on: day) == nil, unsentDays[GoalDay(goalId: goalId, day: day)] == nil,
+              !loadedMonths.contains(day.monthStart) else { return false }
+        return !hasLoaded || months.contains { $0.goalId == goalId && $0.month == day.monthStart && $0.daysDone > 0 }
+    }
+
+    private func detachLater(_ noteId: UUID, from goal: Goal, on day: CalendarDay, movedTo: CalendarDay? = nil) {
+        let key = GoalDay(goalId: goal.id, day: day)
+        guard !detachments.contains(where: { $0.noteId == noteId && $0.key == key }) else { return }
+        detachments.append(Detachment(noteId: noteId, key: key, movedTo: movedTo))
+        store()
+        Task { await settle() }
+    }
+
+    /// Fetches the months `detachments` are about and finishes them. What
+    /// can't be fetched stays for the next time.
+    private func settle() async {
+        guard !isSettling, let userId, !detachments.isEmpty else { return }
+        isSettling = true
+        let session = session
+        defer { if self.session == session { isSettling = false } }
+        var failed: Set<GoalDay> = []
+        while let next = detachments.first(where: { !failed.contains($0.key) }) {
+            let day = next.key.day
+            await loadMonth(containing: day.date())
+            guard self.session == session else { return }
+            guard loadedMonths.contains(day.monthStart) else {
+                failed.insert(next.key)
+                continue
+            }
+            var notes: [MockNote] = []
+            if completion(next.key.goalId, on: day)?.noteId == next.noteId {
+                do {
+                    notes = try await fetchNotesOn(userId, day.date())
+                } catch {
+                    failed.insert(next.key)
+                    continue
+                }
+                guard self.session == session else { return }
+            }
+            // It may have changed or been called off meanwhile.
+            guard let index = detachments.firstIndex(where: { $0.noteId == next.noteId && $0.key == next.key }) else { continue }
+            let movedTo = detachments.remove(at: index).movedTo
+            if let goal = goal(next.key.goalId), completion(goal.id, on: day)?.noteId == next.noteId, movedTo != day {
+                detach(next.noteId, from: goal, on: day, notes: notes)
+                if let movedTo { attach(next.noteId, to: goal, on: movedTo) }
+            }
+            store()
         }
     }
 
@@ -287,7 +372,10 @@ final class GoalStore {
     private func changed() {
         store()
         onChange()
-        Task { await send() }
+        Task {
+            await send()
+            await settle()
+        }
     }
 
     /// Sends what's waiting. What fails stays for the next time: when the
@@ -348,7 +436,9 @@ final class GoalStore {
     /// Sends what's waiting, and loads again if that failed before.
     func retry() async {
         guard let userId else { return }
-        if loadFailed { await load(userId: userId) } else { await send() }
+        if loadFailed { return await load(userId: userId) }
+        await send()
+        await settle()
     }
 
     // MARK: - Loading
@@ -385,6 +475,7 @@ final class GoalStore {
                 loadFailed = false
                 store()
                 onChange()
+                Task { await settle() }
                 return
             } catch {
                 guard self.userId == userId, !Task.isCancelled else { return }
@@ -450,6 +541,7 @@ final class GoalStore {
         var months: [GoalMonth]
         var unsentGoals: Set<UUID>
         var unsentDays: Set<GoalDay>
+        var detachments: [Detachment]?
     }
 
     /// Switches to `userId` and reads back their goals from this iPhone.
@@ -467,6 +559,7 @@ final class GoalStore {
             months = saved.months
             for id in saved.unsentGoals { revision += 1; unsentGoals[id] = revision }
             for key in saved.unsentDays { revision += 1; unsentDays[key] = revision }
+            detachments = saved.detachments ?? []
         } catch {
             log.error("Unreadable goals file: \(error.localizedDescription)")
         }
@@ -488,7 +581,7 @@ final class GoalStore {
 
     private func close() {
         session += 1
-        (isLoading, isSending) = (false, false)
+        (isLoading, isSending, isSettling) = (false, false, false)
         userId = nil
         goals = []
         completions = [:]
@@ -496,6 +589,7 @@ final class GoalStore {
         loadedMonths = []
         unsentGoals = [:]
         unsentDays = [:]
+        detachments = []
         deleted = [:]
         hasLoaded = false
         loadFailed = false
@@ -517,7 +611,7 @@ final class GoalStore {
         guard let userId, let root, let file = file(for: userId) else { return }
         let saved = Saved(
             goals: goals, deleted: Array(deleted.values), completions: completions.values.flatMap(\.values),
-            months: months, unsentGoals: Set(unsentGoals.keys), unsentDays: Set(unsentDays.keys)
+            months: months, unsentGoals: Set(unsentGoals.keys), unsentDays: Set(unsentDays.keys), detachments: detachments
         )
         do {
             let encoder = PropertyListEncoder()

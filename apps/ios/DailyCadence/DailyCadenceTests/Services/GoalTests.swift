@@ -57,7 +57,7 @@ struct GoalStoreTests {
     private let server = FakeGoalServer()
 
     private func makeStore(root: URL? = nil, notes: [MockNote] = []) -> GoalStore {
-        let store = GoalStore(root: root, server: server) { _ in notes }
+        let store = GoalStore(root: root, server: server, notesOn: { _ in notes }, fetchNotesOn: { _, _ in notes })
         store.open(for: userId)
         return store
     }
@@ -263,6 +263,81 @@ struct GoalStoreTests {
         #expect(store.total(goal.id) == 2 && store.isDone(goal.id, on: old))
     }
 
+    // MARK: Days from before what's been fetched
+
+    /// A goal done four months ago by `note`, known here only as a count.
+    private func oldDay(notes: [MockNote] = [], byHand: Bool = false) async -> (GoalStore, Goal, MockNote, CalendarDay) {
+        let date = Calendar.current.date(byAdding: .month, value: -4, to: .now)!
+        let goal = Goal(name: "Run", counts: [.run], createdAt: date.addingTimeInterval(-86_400 * 9))
+        let note = run(at: date), day = CalendarDay(date)
+        server.goals[goal.id] = goal
+        server.days[goal.id] = [day: GoalCompletion(goalId: goal.id, day: day, noteId: note.id, byHand: byHand)]
+        server.months = [GoalMonth(goalId: goal.id, month: day.monthStart, daysDone: 1)]
+        let store = makeStore(notes: notes)
+        await store.load(userId: userId)
+        #expect(store.completion(goal.id, on: day) == nil && store.total(goal.id) == 1)
+        return (store, goal, note, day)
+    }
+
+    @Test func deletingAnOldNoteTakesItsDay() async throws {
+        let (store, goal, note, day) = await oldDay()
+        store.noteRemoved(note)
+        try await settle(store)
+        #expect(server.days[goal.id]?[day] == nil)
+        #expect(store.total(goal.id) == 0)
+    }
+
+    @Test func deletingAnOldNoteKeepsADayCheckedByHandOrCountedByAnother() async throws {
+        let (store, goal, note, day) = await oldDay(byHand: true)
+        store.noteRemoved(note)
+        try await settle(store)
+        #expect(server.days[goal.id]?[day]?.noteId == nil && store.total(goal.id) == 1)
+
+        let other = run("Evening run", at: day.date().addingTimeInterval(3600))
+        let (second, goal2, note2, day2) = await oldDay(notes: [other])
+        second.noteRemoved(note2)
+        try await settle(second)
+        #expect(server.days[goal2.id]?[day2]?.noteId == other.id)
+    }
+
+    @Test func deletingAnOldNoteOfflineIsFinishedAfterReopening() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (_, goal, note, day) = await oldDay()
+        let store = makeStore(root: root)
+        await store.load(userId: userId)
+        server.isOffline = true
+        store.noteRemoved(note)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(store.hasUnsent)
+        store.flush()
+
+        server.isOffline = false
+        let reopened = makeStore(root: root)
+        await reopened.load(userId: userId)
+        try await settle(reopened)
+        #expect(server.days[goal.id]?[day] == nil)
+    }
+
+    @Test func undoingTheDeletionOfAnOldNoteKeepsItsDay() async throws {
+        let (store, goal, note, day) = await oldDay()
+        store.noteRemoved(note)
+        store.noteSaved(note)
+        try await settle(store)
+        #expect(server.days[goal.id]?[day]?.noteId == note.id && store.total(goal.id) == 1)
+    }
+
+    @Test func movingAnOldNoteMovesItsDay() async throws {
+        let (store, goal, note, day) = await oldDay()
+        var moved = note
+        moved.occurredAt = .now
+        store.noteSaved(moved, replacing: note)
+        try await settle(store)
+        #expect(server.days[goal.id]?[day] == nil)
+        #expect(server.days[goal.id]?[.today]?.noteId == note.id)
+        #expect(store.total(goal.id) == 1)
+    }
+
     @Test func signingOutForgetsEverything() async throws {
         let store = makeStore(), goal = runGoal
         store.save(goal)
@@ -289,6 +364,15 @@ struct GoalModelTests {
         #expect(!GoalSource.run.matches(note("Running late", .general)))
         #expect(GoalSource.walk.matches(note("Walked the river loop", .activity)))
         #expect(!GoalSource.walk.matches(note("Easy run", .workout)))
+    }
+
+    @Test func aWorkoutFromAppleHealthIsAWorkout() {
+        let session = HealthSession(recordings: [HealthWorkout(
+            id: UUID(), activityName: "Cycling", systemImage: "bicycle", start: .now, end: .now,
+            energyKcal: nil, distanceMeters: nil, sourceName: "Apple Watch"
+        )])
+        #expect(GoalSource.workout.matches(HealthAutoImporter.note(for: session)))
+        #expect(!GoalSource.workout.matches(note("Cycling", .activity)))
     }
 
     @Test func calendarDaysRoundTrip() {
@@ -354,6 +438,11 @@ struct GoalModelTests {
         let goal = Goal(name: "Run", weekdays: [2, 4], reminderMinutes: 17 * 60)
         #expect(days(goal) == ["2027-01-04", "2027-01-06", "2027-01-11", "2027-01-13"])
         #expect(days(goal, done: ["2027-01-04"]).first == "2027-01-06")
+    }
+
+    @Test func setDaysGoQuietOnceTheWeekIsFull() {
+        let goal = Goal(name: "Run", weekdays: [2, 4], reminderMinutes: 17 * 60)
+        #expect(days(goal, done: ["2027-01-04", "2027-01-05"]) == ["2027-01-11", "2027-01-13"])
     }
 
     @Test func aTimeThatPassedIsNotReminded() {

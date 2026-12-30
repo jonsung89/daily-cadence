@@ -3,7 +3,7 @@ import Foundation
 /// A kind of note that counts toward a goal by itself. The raw values are
 /// stored on the server; add new ones, don't rename.
 ///
-/// Workouts from Apple Health come in as notes, so they need nothing extra.
+/// Workouts from Apple Health come in as Activity notes.
 enum GoalSource: String, Codable, CaseIterable, Identifiable {
     case any, run, walk, strength, workout, activity, meal, recipe, book, sleep, mood, media, pets
 
@@ -49,7 +49,7 @@ enum GoalSource: String, Codable, CaseIterable, Identifiable {
             && !note.timelineTitle.lowercased().contains("errand")
         case .walk:     Self.isExercise(note) && Self.mentions(["walk", "walking", "walked", "hike", "hiking", "hiked"], in: note)
         case .strength: Self.isStrength(note)
-        case .workout:  note.type == .workout
+        case .workout:  note.type == .workout || (note.type == .activity && note.healthImportUUID != nil)
         case .activity: note.type == .activity
         case .meal:     note.type == .meal
         case .recipe:   note.type == .recipe

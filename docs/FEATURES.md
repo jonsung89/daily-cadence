@@ -688,6 +688,8 @@ Trash button in Library's toolbar. Deleted notes, most recent first, each with *
 - **A goal** is something to do on 1 to 7 days a week, on any days or on set days. It counts **once a day**. A missed day takes nothing away, and nothing counts misses.
 - **Starting one:** 16 ready-made goals (10 shown, the rest under More ideas) or one in your own words. Nothing is picked beforehand. The form has the name, icon and color, how often, what counts, a reminder and an optional plan.
 - **What counts:** kinds of note count without asking, so a run note counts for Run. Any goal can also be checked off by hand: the ring on Today, the goal's own page (any of the last five weeks, or an earlier day) or Goals in the note editor. Unchecking a day keeps it unchecked even if a note would count.
+- **"Any workout"** includes workouts Apple Health brought in or matched, though those cards are Activity notes.
+- **Deleting, moving or changing an older note** takes back its day too. If that month isn't on the phone, it's fetched first, or once there's a connection. A day checked by hand, or that another note counts for, stays.
 - **Goals tab:** the island, then each goal with its ring and week. A goal's page has the week, plan, last five weeks, the latest days and what counts. Pause, edit and delete are there. Deleting keeps notes.
 - **On a wide screen** the island fills the whole Goals tab and the goals float over its right side, so checking one off and watching it land happen together. See "Wide screens".
 - **Today** shows a ring per goal. Tapping it checks the goal off, with "Write about it" to add a note.

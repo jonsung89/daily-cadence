@@ -33,10 +33,24 @@ final class ProgressStore {
     @ObservationIgnored private var isStale = true
     @ObservationIgnored private var loadedAt = Date.distantPast
     @ObservationIgnored private var isLoading = false
+    /// Goes up with every sign-out, so work for the last user can't hold up
+    /// the next.
+    @ObservationIgnored private var session = 0
     private let root: URL?
+    /// The marks since the first date and the notes since the second.
+    private let fetch: (UUID, Date, Date) async throws -> ([Mark], [LookBackNote])
     private let log = Logger(subsystem: "com.jonsung.DailyCadence", category: "ProgressStore")
 
-    init(root: URL?) { self.root = root }
+    init(root: URL?, fetch: ((UUID, Date, Date) async throws -> ([Mark], [LookBackNote]))? = nil) {
+        self.root = root
+        self.fetch = fetch ?? { try await Self.fetchNotes(userId: $0, yearAgo: $1, lastYear: $2) }
+    }
+
+    private static func fetchNotes(userId: UUID, yearAgo: Date, lastYear: Date) async throws -> ([Mark], [LookBackNote]) {
+        async let marks = NotesRepository.shared.fetchMarks(userId: userId, since: yearAgo)
+        async let notes = NotesRepository.shared.fetchLookBack(userId: userId, types: [.mood, .sleep, .book], since: lastYear)
+        return try await (marks, notes)
+    }
 
     private static var defaultRoot: URL? {
         guard !DevFlags.isUnitTesting else { return nil }
@@ -51,16 +65,16 @@ final class ProgressStore {
         open(for: userId)
         guard !isLoading, force || isStale || loadedAt < .now - 600 else { return }
         isLoading = true
-        defer { isLoading = false }
+        let session = session
+        defer { if self.session == session { isLoading = false } }
         let calendar = Calendar.current, today = calendar.startOfDay(for: .now)
         guard let yearAgo = calendar.date(byAdding: .day, value: -366, to: today),
               let lastYear = calendar.date(from: DateComponents(year: calendar.component(.year, from: today) - 1)) else { return }
         isStale = false
         do {
-            async let marks = NotesRepository.shared.fetchMarks(userId: userId, since: yearAgo)
-            async let notes = NotesRepository.shared.fetchLookBack(userId: userId, types: [.mood, .sleep, .book], since: lastYear)
-            let saved = try await Saved(marks: marks, notes: notes)
-            guard self.userId == userId else { return }
+            let (marks, notes) = try await fetch(userId, yearAgo, lastYear)
+            let saved = Saved(marks: marks, notes: notes)
+            guard self.session == session else { return }
             (self.marks, self.notes) = (saved.marks, saved.notes)
             (hasLoaded, loadFailed, loadedAt) = (true, false, .now)
             history = [:]
@@ -69,7 +83,7 @@ final class ProgressStore {
                 try? JSONEncoder().encode(saved).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             }
         } catch {
-            guard self.userId == userId else { return }
+            guard self.session == session else { return }
             (isStale, loadFailed) = (true, true)
             log.error("Couldn't load: \(error.localizedDescription)")
         }
@@ -92,6 +106,8 @@ final class ProgressStore {
     }
 
     func resetForUserChange() {
+        session += 1
+        isLoading = false
         (marks, notes, history) = ([], [], [:])
         (userId, hasLoaded, loadFailed, isStale, loadedAt) = (nil, false, false, true, .distantPast)
     }

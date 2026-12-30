@@ -78,6 +78,10 @@ final class GoalReminderScheduler {
             var week = Goal.week(of: today, calendar: calendar)
             while let first = week.first, first < end {
                 let done = week.count { isDone(goal.id, $0) }
+                guard done < goal.target else {
+                    week = week.map { $0.adding(7) }
+                    continue
+                }
                 let days: [CalendarDay]
                 if goal.weekdays.isEmpty {
                     let count = max(1, min(7, goal.timesPerWeek))
@@ -88,7 +92,7 @@ final class GoalReminderScheduler {
                 let open = days.filter { $0 >= today && !isDone(goal.id, $0) }
                     .compactMap { fireDate(on: $0, minutes: minutes) }
                     .filter { $0 > now }
-                    .prefix(goal.weekdays.isEmpty ? max(0, goal.timesPerWeek - done) : 7)
+                    .prefix(goal.weekdays.isEmpty ? goal.timesPerWeek - done : 7)
                 result += open.filter { CalendarDay($0) < end }.map { Planned(goalId: goal.id, date: $0) }
                 week = week.map { $0.adding(7) }
             }
