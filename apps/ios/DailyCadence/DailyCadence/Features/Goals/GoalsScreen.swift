@@ -46,7 +46,7 @@ struct GoalsScreen: View {
                     }
                     ToolbarSpacer(.fixed, placement: .topBarTrailing)
                 }
-                ToolbarItem(placement: .topBarTrailing) { ProfileButton() }
+                ProfileToolbarItem()
             }
             .navigationDestination(for: UUID.self) { id in
                 GoalScreen(goalId: id, onOpenDay: onOpenDay)
@@ -81,7 +81,7 @@ struct GoalsScreen: View {
                 if AppPreferencesStore.shared.showsIsland, !isWide { island }
                 if store.goals.isEmpty { empty } else { goals }
             }
-            .padding(.horizontal, 16)
+            .pagePadding()
             .padding(.vertical, floatsOnIsland ? 16 : 8)
             .readableWidth()
             .onGeometryChange(for: CGFloat.self, of: \.size.height) { pageHeight = $0 }

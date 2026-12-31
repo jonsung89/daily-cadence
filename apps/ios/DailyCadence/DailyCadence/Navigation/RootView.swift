@@ -61,7 +61,7 @@ struct RootView: View {
     @State private var openProgress: CGFloat = 0
 
     var body: some View {
-        gatedContent
+        gatedContent.readsPageMargin()
     }
 
     /// Auth + onboarding gate. Three terminal states once `isReady`:

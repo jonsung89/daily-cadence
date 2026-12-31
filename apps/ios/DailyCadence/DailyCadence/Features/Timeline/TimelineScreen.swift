@@ -322,21 +322,21 @@ struct TimelineScreen: View {
                 VStack(alignment: .leading, spacing: 12) {
                     if !isWide {
                         header
-                            .padding(.horizontal, 16)
+                            .pagePadding()
 
                         if TimelineStore.shared.isViewingToday {
                             GoalLineRow { goalLine = $0 }
-                                .padding(.horizontal, 16)
+                                .pagePadding()
                         }
                     }
 
                     if cardsOrderBarVisible {
                         resetOrderRow
-                            .padding(.horizontal, 16)
+                            .pagePadding()
                     }
 
                     content
-                        .padding(.horizontal, 16)
+                        .pagePadding()
                         .simultaneousGesture(
                             DragGesture(minimumDistance: 30)
                                 .onEnded { value in
@@ -354,7 +354,7 @@ struct TimelineScreen: View {
                     if notes.count >= 3, creationBaseline == nil, editingNote == nil {
                         TipView(cardActionsTip)
                             .tipBackground(Color.DS.bg2)
-                            .padding(.horizontal, 16)
+                            .pagePadding()
                     }
                 }
                 .padding(.vertical, 6)
@@ -379,7 +379,7 @@ struct TimelineScreen: View {
         .noticeToast(onView: selectDay, onOpenGoal: onOpenGoal, aboveBottomBar: true)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             captureBar
-                .padding(.horizontal, 16)
+                .pagePadding()
                 .padding(.vertical, 6)
                 .readableWidth()
                 .background {
@@ -417,7 +417,7 @@ struct TimelineScreen: View {
                 header
                 if TimelineStore.shared.isViewingToday { GoalLineRow { goalLine = $0 } }
             }
-            .padding(.leading, 16)
+            .pagePadding(.leading)
             .padding(.vertical, 6)
         }
         .scrollBounceBehavior(.basedOnSize)
@@ -480,10 +480,10 @@ struct TimelineScreen: View {
                     } label: {
                         Image(systemName: viewMode == .timeline ? "square.grid.2x2" : "list.bullet")
                             .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
-                            .frame(width: 44, height: 44)
+                            .frame(width: 20, height: 30)
                     }
-                    .buttonStyle(.plain)
-                    .glassEffect(.regular.interactive(), in: .circle)
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.circle)
                     .accessibilityLabel(viewMode == .timeline ? "Show board" : "Show timeline")
                     ProfileButton()
                         .glassEffect(.regular.interactive(), in: .circle)
@@ -543,11 +543,11 @@ struct TimelineScreen: View {
             }
         } label: {
             Image(systemName: boardLayout.systemImage)
-                .frame(width: 44, height: 44)
+                .frame(width: 20, height: 30)
         }
         .menuStyle(.button)
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
         .accessibilityLabel("Board layout")
         .accessibilityValue(boardLayout.title)
     }
@@ -963,7 +963,7 @@ struct TimelineScreen: View {
             Text(TimelineStore.shared.selectedDate.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))
                 .font(.DS.sans(size: 15, weight: .semibold))
                 .foregroundStyle(Color.DS.ink)
-                .padding(.horizontal, 16)
+                .pagePadding()
                 .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
                 .contentShape(Rectangle())
         }

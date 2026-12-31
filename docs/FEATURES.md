@@ -133,7 +133,7 @@ The content (colors, type, cards, copy) is DailyCadence's own on every platform.
 
 **Owns:** `Navigation/RootView.swift`, `Navigation/RootTab.swift`
 
-- System `TabView`: **Today**, **Calendar**, **Goals**, **Progress**, and **Library** as the separate search button (`role: .search`). Settings opens from the round profile button at the top of each tab. It shrinks when scrolling down (`.tabBarMinimizeBehavior(.onScrollDown)`).
+- System `TabView`: **Today**, **Calendar**, **Goals**, **Progress**, and **Library** as the separate search button (`role: .search`). Settings opens from the round profile button at the top of each tab. A profile photo fills the whole circle. Cards, titles and bar buttons share the phone's own side margin (16 points, 20 on larger iPhones). It shrinks when scrolling down (`.tabBarMinimizeBehavior(.onScrollDown)`).
 - The first tab's label + icon **mirror the user's chosen default Today view** — if the user picked Board, the first tab reads **Board** with `square.grid.2x2`; otherwise **Timeline** with `list.bullet`. Updates live when the preference changes.
 - Each feature screen owns its own `NavigationStack` so per-tab navigation history is independent (iOS standard).
 - Tabs stay alive, so each keeps its place when you leave it.

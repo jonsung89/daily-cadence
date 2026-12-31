@@ -52,10 +52,10 @@ struct CalendarScreen: View {
                 .font(.DS.serif(size: 32, weight: .bold))
                 .foregroundStyle(Color.DS.ink)
                 .accessibilityAddTraits(.isHeader)
-                .padding(.horizontal, 16)
+                .pagePadding()
                 .frame(maxWidth: .infinity, alignment: .leading)
             CalendarDayHeader(day: selectedDay, onOpenDay: onOpenDay)
-                .padding(.horizontal, 16)
+                .pagePadding()
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -63,11 +63,11 @@ struct CalendarScreen: View {
     private var weeks: some View {
         VStack(spacing: 0) {
             weekdayRow
-                .padding(.horizontal, 16)
+                .pagePadding()
                 .padding(.top, 8)
 
             monthGrid
-                .padding(.horizontal, 16)
+                .pagePadding()
                 .padding(.top, 6)
         }
     }
@@ -81,7 +81,7 @@ struct CalendarScreen: View {
             .id(selectedDay)
             .transition(reduceMotion ? .opacity : .offset(y: 8).combined(with: .opacity))
         }
-        .padding(.horizontal, 16)
+        .pagePadding()
         .padding(.top, hasOwnHeader ? 8 : isWide ? 0 : 10)
         .padding(.bottom, 24)
     }
@@ -198,7 +198,7 @@ struct CalendarScreen: View {
             }
         }
         ToolbarSpacer(.fixed, placement: .topBarTrailing)
-        ToolbarItem(placement: .topBarTrailing) { ProfileButton() }
+        ProfileToolbarItem()
     }
 
     private var isDisplayingCurrentMonth: Bool {

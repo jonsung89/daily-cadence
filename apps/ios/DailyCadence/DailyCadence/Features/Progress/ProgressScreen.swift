@@ -45,12 +45,13 @@ struct ProgressScreen: View {
                     if tiles.isEmpty, !hasStrength, goals.isEmpty, logged.isEmpty { nothingYet }
                     health
                 }
-                .padding(16)
+                .pagePadding()
+                .padding(.vertical, 16)
             }
             .tracksWide($isWide)
             .background(Color.DS.bg1)
             .navigationTitle("Progress")
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { ProfileButton() } }
+            .toolbar { ProfileToolbarItem() }
             .refreshable { await load(force: true) }
             .task(id: AuthStore.shared.currentUserId) { await load() }
             .onChange(of: scenePhase) { if scenePhase == .active { Task { await load() } } }
