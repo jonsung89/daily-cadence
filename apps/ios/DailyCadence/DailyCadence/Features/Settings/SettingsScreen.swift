@@ -1,7 +1,7 @@
 import SwiftUI
 import UserNotifications
 
-/// The Settings tab.
+/// Settings, opened from the round button at the top right of every tab.
 ///
 /// Phase B scope: a real Settings surface with the Primary color picker
 /// wired up. Additional rows (notifications, data, profile, sign out) land
@@ -21,12 +21,14 @@ struct SettingsScreen: View {
     /// (open Settings.app).
     @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             List {
                 profileSection
                 todaySection
+                goalsSection
                 appearanceSection
                 notificationsSection
                 aboutSection
@@ -37,6 +39,9 @@ struct SettingsScreen: View {
             .scrollContentBackground(.hidden)
             .background(Color.DS.bg1)
             .navigationTitle("Settings")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
             .task { await refreshNotificationStatus() }
             .onChange(of: scenePhase) { _, newPhase in
                 if newPhase == .active {
@@ -82,8 +87,8 @@ struct SettingsScreen: View {
             Text("Notifications")
         } footer: {
             Text(notificationStatus == .notDetermined
-                 ? "Get an alert for the reminders you set on your notes."
-                 : "Tap to manage in Settings. You only get alerts for reminders you set on a note.")
+                 ? "Get an alert for the reminders you set on your notes and goals."
+                 : "Tap to manage in Settings. You only get alerts for reminders you set on a note or a goal.")
         }
     }
 
@@ -175,6 +180,19 @@ struct SettingsScreen: View {
             Text("Today")
         } footer: {
             Text("Picks which view the Today tab opens in by default.")
+        }
+    }
+
+    private var goalsSection: some View {
+        @Bindable var prefs = AppPreferencesStore.shared
+        return Section {
+            Toggle("Show my island", isOn: $prefs.showsIsland)
+                .foregroundStyle(Color.DS.ink)
+                .listRowBackground(Color.DS.bg2)
+        } header: {
+            Text("Goals")
+        } footer: {
+            Text("Your island grows as you do things for your goals. It keeps growing while it's hidden.")
         }
     }
 

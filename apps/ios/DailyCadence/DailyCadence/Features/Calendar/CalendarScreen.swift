@@ -11,6 +11,7 @@ struct CalendarScreen: View {
     @ScaledMetric(relativeTo: .body) private var cellHeight = 56.0
     @Namespace private var selectionMarker
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     /// +1 when navigating forward (next month slides in from trailing),
     /// -1 backward. Drives the asymmetric slide transition.
@@ -21,37 +22,90 @@ struct CalendarScreen: View {
     /// Day cell currently held down (scale feedback, mirrors week strip).
     @State private var pressingDay: Date? = nil
 
+    /// Puts the day next to the month instead of under it.
+    @State private var isWide = false
+
     private let cal = Calendar.current
 
     var body: some View {
         NavigationStack {
             month
                 .navigationTitle(MonthGridModel.title(for: displayedMonth))
+                .toolbar(removing: hasOwnHeader ? .title : nil)
+                .navigationBarTitleDisplayMode(hasOwnHeader ? .inline : .automatic)
                 .toolbar { toolbar }
         }
     }
 
-    private var month: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                weekdayRow
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
+    /// The month's name shares a line with the day's on a wide screen that's
+    /// also tall. On a sideways iPhone it stays in the bar to save height.
+    private var hasOwnHeader: Bool { isWide && verticalSizeClass != .compact }
 
-                monthGrid
-                    .padding(.horizontal, 16)
-                    .padding(.top, 6)
+    /// The month has a whole side to itself there.
+    private var rowHeight: CGFloat {
+        max(44, hasOwnHeader ? cellHeight * 1.2 : cellHeight)
+    }
 
-                ZStack(alignment: .topLeading) {
-                    CalendarDayPreview(day: selectedDay, onOpenDay: onOpenDay)
-                        .id(selectedDay)
-                        .transition(reduceMotion ? .opacity : .offset(y: 8).combined(with: .opacity))
-                }
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            Text(MonthGridModel.title(for: displayedMonth))
+                .font(.DS.serif(size: 32, weight: .bold))
+                .foregroundStyle(Color.DS.ink)
+                .accessibilityAddTraits(.isHeader)
                 .padding(.horizontal, 16)
-                .padding(.top, 10)
-            }
-            .padding(.bottom, 24)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            CalendarDayHeader(day: selectedDay, onOpenDay: onOpenDay)
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private var weeks: some View {
+        VStack(spacing: 0) {
+            weekdayRow
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+
+            monthGrid
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+        }
+    }
+
+    private var chosenDay: some View {
+        ZStack(alignment: .topLeading) {
+            VStack(spacing: 8) {
+                CalendarDayPreview(day: selectedDay, showsHeader: !hasOwnHeader, onOpenDay: onOpenDay)
+                GoalDayRows(day: selectedDay)
+            }
+            .id(selectedDay)
+            .transition(reduceMotion ? .opacity : .offset(y: 8).combined(with: .opacity))
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, hasOwnHeader ? 8 : isWide ? 0 : 10)
+        .padding(.bottom, 24)
+    }
+
+    private var month: some View {
+        Group {
+            if isWide {
+                VStack(spacing: 0) {
+                    if hasOwnHeader { header }
+                    HStack(spacing: 0) {
+                        ScrollView { weeks.padding(.bottom, 24) }
+                        ScrollView { chosenDay }
+                    }
+                }
+            } else {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        weeks
+                        chosenDay
+                    }
+                }
+            }
+        }
+        .tracksWide($isWide)
         .background(Color.DS.bg1)
         .sensoryFeedback(.selection, trigger: selectedDay)
         .onChange(of: MonthSummaryStore.shared.byMonth[displayedMonth]) { _, summary in
@@ -79,6 +133,9 @@ struct CalendarScreen: View {
                 userId: userId,
                 month: MonthGridModel.addMonths(1, to: month, calendar: cal)
             )
+        }
+        .task(id: GoalLoadKey(month: displayedMonth, hasLoaded: GoalStore.shared.hasLoaded)) {
+            await GoalStore.shared.loadMonth(containing: displayedMonth)
         }
         .sheet(isPresented: $isJumpPickerPresented) {
             DatePickerSheet(
@@ -140,6 +197,8 @@ struct CalendarScreen: View {
                 navigate(to: MonthGridModel.addMonths(1, to: displayedMonth, calendar: cal))
             }
         }
+        ToolbarSpacer(.fixed, placement: .topBarTrailing)
+        ToolbarItem(placement: .topBarTrailing) { ProfileButton() }
     }
 
     private var isDisplayingCurrentMonth: Bool {
@@ -210,7 +269,7 @@ struct CalendarScreen: View {
                     if let day {
                         dayCell(day)
                     } else {
-                        Color.clear.frame(height: max(44, cellHeight))
+                        Color.clear.frame(height: rowHeight)
                     }
                 }
             }
@@ -264,9 +323,10 @@ struct CalendarScreen: View {
                     .font(.DS.sans(size: 14, weight: isSelected || isToday ? .bold : .medium))
                     .foregroundStyle(isSelected || isToday ? Color.DS.sageDeep : Color.DS.ink.opacity(hasActivity ? 0.95 : 0.65))
                 dotsRow(types)
+                if !GoalStore.shared.goals.isEmpty { GoalDayMarks(day: normalized) }
             }
             .frame(maxWidth: .infinity)
-            .frame(height: max(44, cellHeight))
+            .frame(height: rowHeight)
             .background {
                 if isSelected {
                     let fill = RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -341,6 +401,7 @@ struct CalendarScreen: View {
             let names = NoteType.allCases.filter(types.contains).map(\.title)
             parts.append("Logged: \(names.joined(separator: ", "))")
         }
+        if let goals = GoalDayMarks.spoken(for: day) { parts.append(goals) }
         if let emoji { parts.append("Marked \(emoji)") }
         return parts.joined(separator: ". ")
     }
@@ -351,6 +412,13 @@ struct CalendarScreen: View {
 private struct MonthLoadKey: Equatable {
     let userId: UUID?
     let month: Date
+}
+
+/// Older months are only worth asking for once the goals are known.
+/// Asks for a month's goal days again once the goals are here.
+struct GoalLoadKey: Equatable {
+    let month: Date
+    let hasLoaded: Bool
 }
 
 /// `Date` needs `Identifiable` for `.sheet(item:)` on the mark picker.

@@ -35,7 +35,7 @@ struct FontLoaderTests {
         // If the font file changes, this expectation protects the logomark
         // from silently falling back to the default Manrope weight.
         #expect(UIFont(name: "Manrope-ExtraBold", size: 72) != nil,
-                "Manrope-ExtraBold named instance must resolve (used by DailyCadenceLogomark)")
+                "Manrope-ExtraBold named instance must resolve (used by the quote app icons)")
     }
 
     @Test func interVariableFontAcceptsWeightAxis() {

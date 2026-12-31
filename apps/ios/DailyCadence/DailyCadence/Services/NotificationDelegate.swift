@@ -53,6 +53,9 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
                 NotificationRouter.shared.pendingTap = .init(noteId: noteId, occurredAt: occurredAt)
             }
         }
+        if let goalId = (userInfo["goalId"] as? String).flatMap(UUID.init(uuidString:)) {
+            Task { @MainActor in NotificationRouter.shared.pendingGoalId = goalId }
+        }
         completionHandler()
     }
 }

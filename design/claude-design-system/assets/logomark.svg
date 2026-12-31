@@ -1,30 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56" fill="none">
-  <!--
-    Daily Cadence logomark — sage tile + oversized opening double quote.
-    Mirrors `preview/logo.html`. Replaces the stale sunrise-over-horizon
-    SVG that shipped in the v2 export (Claude Design export sync bug).
-
-    Glyph: Manrope 800 "\u201C" (opening left double quote), nudged down
-    0.18em so the ink optically centers in the tile (quote marks sit in
-    the upper half of their em-box by default).
-  -->
+  <!-- The app icon's plant on a shaded sage tile. Mirrors `DailyCadenceLogomark.swift`. -->
   <defs>
-    <style>
-      @import url('https://fonts.googleapis.com/css2?family=Manrope:wght@800&amp;display=swap');
-      .dc-quote {
-        font-family: 'Manrope', system-ui, sans-serif;
-        font-weight: 800;
-        font-size: 58px;
-        fill: #EAE6E1;
-      }
-    </style>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6B8F7F"/>
+      <stop offset="1" stop-color="#4F6F62"/>
+    </linearGradient>
   </defs>
-  <rect width="56" height="56" rx="18.48" fill="#5A7B6D"/>
-  <text
-    x="28"
-    y="28"
-    text-anchor="middle"
-    dominant-baseline="central"
-    dy="0.18em"
-    class="dc-quote">&#8220;</text>
+  <rect width="56" height="56" rx="18.48" fill="url(#tile)"/>
+  <path d="M28.00 46.87Q34.27 25.48 29.88 9.22M28.00 30.61Q21.73 22.06 17.34 24.62Q24.86 30.61 28.00 30.61M29.57 19.49Q35.53 11.79 38.04 13.50Q33.02 19.49 29.57 19.49" stroke="#F8F3E8" stroke-width="1.57" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

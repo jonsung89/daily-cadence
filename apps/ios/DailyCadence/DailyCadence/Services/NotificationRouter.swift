@@ -31,5 +31,8 @@ final class NotificationRouter {
     /// + cleared by `RootView`.
     var pendingTap: Tap?
 
+    /// A goal's reminder was tapped. Same path as `pendingTap`.
+    var pendingGoalId: UUID?
+
     private init() {}
 }

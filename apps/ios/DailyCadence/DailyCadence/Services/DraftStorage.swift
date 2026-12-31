@@ -82,7 +82,7 @@ final class DraftStorage {
         guard after.snapshot != before.snapshot,
               let note = after.makeNote(from: original, defaultDate: saved.defaultDate) else { return }
         log.info("Saving an edit left open: \(original.id)")
-        timeline.update(note, replacing: original)
+        timeline.update(note, replacing: original, goals: after.goals)
     }
 
     /// Writes a draft, unless it's already stored as it is.

@@ -262,6 +262,7 @@ struct KeepCard: View {
             } else {
                 CardOpenArea(action: onExpandStack) { contentView }
             }
+            GoalTags(noteId: note.id, occurredAt: note.occurredAt)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)

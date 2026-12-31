@@ -35,10 +35,13 @@ struct NoteDraftPreset: Hashable, Sendable {
     let details: NoteDetails?
     let bodyText: String?
     let tags: [String]?
+    /// The goal this note is for.
+    let goalId: UUID?
 
     init(
         noteType: NoteType, occurredAt: Date?, titleSeed: String?, navTitle: String,
-        details: NoteDetails? = nil, bodyText: String? = nil, tags: [String]? = nil
+        details: NoteDetails? = nil, bodyText: String? = nil, tags: [String]? = nil,
+        goalId: UUID? = nil
     ) {
         self.noteType = noteType
         self.occurredAt = occurredAt
@@ -47,6 +50,20 @@ struct NoteDraftPreset: Hashable, Sendable {
         self.details = details
         self.bodyText = bodyText
         self.tags = tags
+        self.goalId = goalId
+    }
+
+    /// Writing about a goal: a note of the kind that suits it.
+    /// `day` is the one it was done on, when that may not be the one on
+    /// screen.
+    static func about(_ goal: Goal, on day: Date? = nil, viewing: Date? = nil) -> NoteDraftPreset {
+        let isElsewhere = day.map { day in viewing.map { !Calendar.current.isDate($0, inSameDayAs: day) } ?? true } ?? false
+        let log = log(goal.noteType)
+        return NoteDraftPreset(
+            noteType: log.noteType, occurredAt: isElsewhere ? day.map { NoteEditorScreen.combine(day: $0, timeOfDay: .now) } : nil,
+            titleSeed: log.titleSeed, navTitle: goal.name,
+            details: log.details, goalId: goal.id
+        )
     }
 
     static func log(_ type: NoteType) -> NoteDraftPreset {

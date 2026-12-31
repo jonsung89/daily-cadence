@@ -128,6 +128,10 @@ final class NoteDraftStore {
     var workoutActivity: String? = nil
     var workoutEffort: WorkoutEffort? = nil
 
+    /// Goals the user turned on or off for this note. The ones left out
+    /// follow the goal's own rules.
+    var goals: [UUID: Bool] = [:]
+
     /// Whether the editor shows the workout page. A note that was logged as a
     /// workout and moved to another type still does, or what's in it would be
     /// saved but invisible.
@@ -166,6 +170,7 @@ final class NoteDraftStore {
         var workoutActivity: String?
         var workoutEffort: WorkoutEffort?
         var details: NoteDetails?
+        var goals: [UUID: Bool]
     }
 
     var snapshot: Snapshot {
@@ -183,7 +188,8 @@ final class NoteDraftStore {
             workoutDurationSeconds: savedDuration,
             workoutActivity: workoutActivity,
             workoutEffort: workoutEffort,
-            details: details.cleaned
+            details: details.cleaned,
+            goals: goals
         )
     }
 
@@ -207,6 +213,7 @@ final class NoteDraftStore {
         var details: NoteDetails? = nil
         var suggestedMeal: NoteDetails.Meal? = nil
         var convertedLegacyList: Bool? = nil
+        var goals: [UUID: Bool]? = nil
     }
 
     var contents: Contents {
@@ -219,7 +226,8 @@ final class NoteDraftStore {
                 workoutDurationSeconds: workoutDurationSeconds,
                 workoutActivity: workoutActivity, workoutEffort: workoutEffort,
                 details: details, suggestedMeal: suggestedMeal,
-                convertedLegacyList: convertedLegacyList ? true : nil
+                convertedLegacyList: convertedLegacyList ? true : nil,
+                goals: goals.isEmpty ? nil : goals
             )
         }
         set {
@@ -241,6 +249,7 @@ final class NoteDraftStore {
             details = newValue.details ?? NoteDetails()
             suggestedMeal = newValue.suggestedMeal
             convertedLegacyList = newValue.convertedLegacyList ?? false
+            goals = newValue.goals ?? [:]
         }
     }
 
@@ -317,7 +326,11 @@ final class NoteDraftStore {
     /// else about the note (its Health import id, the reminder it recurred
     /// from, its pin) stays as it was.
     func makeNote(from original: MockNote? = nil, defaultDate: Date, now: Date = .now) -> MockNote? {
-        guard canSave else { return nil }
+        canSave ? preview(from: original, defaultDate: defaultDate, now: now) : nil
+    }
+
+    /// The same note, even while there's nothing in it yet.
+    func preview(from original: MockNote? = nil, defaultDate: Date, now: Date = .now) -> MockNote {
         var blocks = savedBody
         let title = resolveTitle(takingFrom: &blocks)
 
@@ -469,6 +482,7 @@ final class NoteDraftStore {
         workoutDurationSeconds = nil
         workoutActivity = nil
         workoutEffort = nil
+        goals = [:]
     }
 
     /// Starts a fresh draft with the defaults for this entry point.
@@ -479,6 +493,7 @@ final class NoteDraftStore {
         title = preset.titleSeed ?? ""
         details = preset.details ?? NoteDetails()
         tags = preset.tags ?? []
+        if let goal = preset.goalId { goals = [goal: true] }
         if let text = preset.bodyText {
             body = [.paragraph(AttributedString(text))]
         }

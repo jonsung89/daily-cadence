@@ -124,24 +124,38 @@ final class ExerciseRepository {
     // MARK: - workout_sets view reads
 
     /// Most-recent logged info per exercise, for the picker's "Last: Mar 15
-    /// · 225 lb × 5" captions. Windows over the newest `windowLimit` set
-    /// rows rather than aggregating server-side.
+    /// · 225 lb × 5" captions and Progress's exercise list, so it has every
+    /// exercise that was ever logged.
     ///
-    /// **When this breaks:** an exercise whose last log is older than the
-    /// newest 400 sets shows no caption (roughly 2–3 months of daily
-    /// lifting). Fix at that point: a `last_logged` SQL function
-    /// (`select distinct on (exercise_id) ...`) exposed via RPC — one
-    /// round-trip, no window. Tracked in PROGRESS 🧭 Next.
+    /// Reads the newest `windowLimit` sets, then the newest sets of the
+    /// exercises that weren't among them, until none are left. Most people
+    /// need one request.
     func fetchLastLogged(userId: UUID, windowLimit: Int = 400) async throws -> [UUID: ExerciseLastLogged] {
-        let rows: [WorkoutSetRow] = try await client
-            .from("workout_sets")
-            .select()
-            .eq("user_id", value: userId)
-            .not("occurred_at", operator: .is, value: "null")
-            .order("occurred_at", ascending: false)
-            .limit(windowLimit)
-            .execute()
-            .value
+        var result: [UUID: ExerciseLastLogged] = [:]
+        while true {
+            var query = client
+                .from("workout_sets")
+                .select()
+                .eq("user_id", value: userId)
+                .not("occurred_at", operator: .is, value: "null")
+                .not("exercise_id", operator: .is, value: "null")
+            if !result.isEmpty {
+                query = query.not("exercise_id", operator: .in, value: "(\(result.keys.map(\.uuidString).joined(separator: ",")))")
+            }
+            let rows: [WorkoutSetRow] = try await query
+                .order("occurred_at", ascending: false)
+                .limit(windowLimit)
+                .execute()
+                .value
+            let found = Self.lastLogged(rows)
+            result.merge(found) { first, _ in first }
+            if rows.count < windowLimit || found.isEmpty { break }
+        }
+        log.info("Last-logged info for \(result.count) exercises")
+        return result
+    }
+
+    private static func lastLogged(_ rows: [WorkoutSetRow]) -> [UUID: ExerciseLastLogged] {
         var result: [UUID: ExerciseLastLogged] = [:]
         for row in rows {
             guard let exerciseId = row.exercise_id, let date = row.occurred_at else { continue }
@@ -165,7 +179,6 @@ final class ExerciseRepository {
                 )
             }
         }
-        log.info("Last-logged info for \(result.count) exercises (window \(rows.count) sets)")
         return result
     }
 

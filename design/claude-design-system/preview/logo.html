@@ -2,7 +2,6 @@
 <link rel="stylesheet" href="card.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@800&display=swap" rel="stylesheet">
 <style>
   body { font-family: var(--font-serif); }
   .wrap { max-width: 1120px; margin: 0 auto; }
@@ -12,11 +11,9 @@
   .swatch-row { display: flex; align-items: center; justify-content: center; gap: 10px; font-family: var(--font-mono); font-size: 10px; color: var(--fg-2); letter-spacing: 0.08em; margin: 0 auto 30px; }
   .sw { width: 14px; height: 14px; border-radius: 4px; border: 1px solid rgba(44,38,32,0.08); }
 
-  /* The centered tile system. The opening double quote sits in the upper half
-     of the em-box visually, so translate(-50%,-50%) is NOT visually centered.
-     We nudge DOWN by ~0.18em so the ink center aligns with the tile center. */
+  /* The app icon's plant, on a tile shaded the same way. */
   .tile {
-    background: #5A7B6D;
+    background: linear-gradient(#6B8F7F, #4F6F62);
     border-radius: 33%;
     position: relative;
     flex: 0 0 auto;
@@ -24,14 +21,15 @@
   }
   .tile.ink { background: #EAE6E1; }
   .mark {
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, calc(-50% + 0.18em));
-    font-family: 'Manrope', system-ui, sans-serif;
-    font-weight: 800;
-    line-height: 1;
-    color: #EAE6E1;
+    display: block;
+    width: 100%;
+    height: 100%;
+    fill: none;
+    color: #F8F3E8;
+    stroke: currentColor;
+    stroke-width: 1.57;
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
   .tile.ink .mark { color: #2C2620; }
 
@@ -48,7 +46,6 @@
     margin-bottom: 22px;
   }
   .hero-tile { width: 128px; height: 128px; }
-  .hero-tile .mark { font-size: 132px; }
   .wordmark { font-family: var(--font-serif); font-weight: 500; font-size: 30px; letter-spacing: -0.01em; color: var(--fg-1); }
 
   /* Scale + context row */
@@ -77,10 +74,11 @@
 
   .note { text-align: center; font-family: var(--font-mono); font-size: 10px; color: var(--fg-2); letter-spacing: 0.1em; text-transform: uppercase; margin-top: 8px; }
 </style></head><body>
+<svg width="0" height="0" style="position:absolute"><defs><path id="plant" d="M28.00 46.87Q34.27 25.48 29.88 9.22M28.00 30.61Q21.73 22.06 17.34 24.62Q24.86 30.61 28.00 30.61M29.57 19.49Q35.53 11.79 38.04 13.50Q33.02 19.49 29.57 19.49"/></defs></svg>
 <div class="wrap">
 <div class="card">
-  <div class="hdr">Daily Cadence — locked</div>
-  <p class="intro">Manrope 800 opening double quote, centered horizontally <em>and</em> vertically in a soft-radius sage tile (33%). The glyph sits in the upper half of its em-box by default, so it's nudged down ~0.18em to true-center the <em>ink</em> in the tile.</p>
+  <div class="hdr">DailyCadence — locked</div>
+  <p class="intro">The plant from the app icon, centered in a soft-radius sage tile (33%). It is drawn larger and thicker than on the icon so it stays clear at small sizes.</p>
   <div class="swatch-row">
     <span class="sw" style="background:#5A7B6D"></span> sage
     <span class="sw" style="background:#EAE6E1"></span> pale taupe
@@ -91,52 +89,51 @@
   <!-- Hero -->
   <div class="hero-block">
     <div class="tile hero-tile">
-      <span class="mark">&ldquo;</span>
+      <svg class="mark" viewBox="0 0 56 56"><use href="#plant"/></svg>
     </div>
-    <div class="wordmark">Daily Cadence</div>
+    <div class="wordmark">DailyCadence</div>
   </div>
 
   <!-- Scale ladder -->
   <div class="row">
     <div class="size-cell">
-      <div class="tile" style="width:16px; height:16px;"><span class="mark" style="font-size:16px;">&ldquo;</span></div>
+      <div class="tile" style="width:16px; height:16px;"><svg class="mark" viewBox="0 0 56 56"><use href="#plant"/></svg></div>
       <span class="px">16 · favicon</span>
     </div>
     <div class="size-cell">
-      <div class="tile" style="width:24px; height:24px;"><span class="mark" style="font-size:25px;">&ldquo;</span></div>
+      <div class="tile" style="width:24px; height:24px;"><svg class="mark" viewBox="0 0 56 56"><use href="#plant"/></svg></div>
       <span class="px">24</span>
     </div>
     <div class="size-cell">
-      <div class="tile" style="width:32px; height:32px;"><span class="mark" style="font-size:33px;">&ldquo;</span></div>
+      <div class="tile" style="width:32px; height:32px;"><svg class="mark" viewBox="0 0 56 56"><use href="#plant"/></svg></div>
       <span class="px">32</span>
     </div>
     <div class="size-cell">
-      <div class="tile" style="width:48px; height:48px;"><span class="mark" style="font-size:50px;">&ldquo;</span></div>
+      <div class="tile" style="width:48px; height:48px;"><svg class="mark" viewBox="0 0 56 56"><use href="#plant"/></svg></div>
       <span class="px">48</span>
     </div>
     <div class="size-cell">
-      <div class="tile" style="width:72px; height:72px;"><span class="mark" style="font-size:74px;">&ldquo;</span></div>
-      <span class="px">72 · app icon</span>
+      <div class="tile" style="width:72px; height:72px;"><svg class="mark" viewBox="0 0 56 56"><use href="#plant"/></svg></div>
+      <span class="px">72</span>
     </div>
   </div>
 
   <!-- In-context: ink + light -->
   <div class="row" style="margin-top:18px;">
     <div class="ctx">
-      <div class="tile ink" style="width:30px; height:30px;"><span class="mark" style="font-size:31px;">&ldquo;</span></div>
-      <span class="n">Daily Cadence</span>
+      <div class="tile ink" style="width:30px; height:30px;"><svg class="mark" viewBox="0 0 56 56"><use href="#plant"/></svg></div>
+      <span class="n">DailyCadence</span>
     </div>
     <div class="ctx" style="background:#5A7B6D;">
-      <div class="tile ink" style="width:30px; height:30px;"><span class="mark" style="font-size:31px;">&ldquo;</span></div>
-      <span class="n" style="color:#F5F3F0;">Daily Cadence</span>
+      <div class="tile ink" style="width:30px; height:30px;"><svg class="mark" viewBox="0 0 56 56"><use href="#plant"/></svg></div>
+      <span class="n" style="color:#F5F3F0;">DailyCadence</span>
     </div>
     <div class="ctx" style="background:#F5F3F0; border:1px solid var(--border-1);">
-      <div class="tile" style="width:30px; height:30px;"><span class="mark" style="font-size:31px;">&ldquo;</span></div>
-      <span class="n" style="color:#2C2620;">Daily Cadence</span>
+      <div class="tile" style="width:30px; height:30px;"><svg class="mark" viewBox="0 0 56 56"><use href="#plant"/></svg></div>
+      <span class="n" style="color:#2C2620;">DailyCadence</span>
     </div>
   </div>
 
-  <p class="note">Horizontally + vertically centered — ink, not em-box</p>
 </div>
 </div>
 </body></html>

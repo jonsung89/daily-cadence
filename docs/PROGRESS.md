@@ -1,6 +1,8 @@
 # DailyCadence — Progress
 
-**Last updated:** 2026-12-29
+**Last updated:** 2026-12-30
+
+**Previous update:** 2026-12-29. Apple Health matching merged to `main` in PR #4.
 
 **Previous update:** 2026-12-28. Easier posting merged to `main` in PR #3.
 
@@ -2233,6 +2235,15 @@ On `claude/health-matching`, not merged, not in TestFlight. No migration.
 
 ## 🚧 In flight
 
+**Wide layouts for iPhone Duo (2026-12-30), on `claude/goals`, not merged.** Today, Calendar, Goals, goal pages, Progress and the island use two parts side by side from 700 pt. See FEATURES "Wide screens". Checked on an iPad simulator with the window cut to estimated Duo sizes (951×669, 669×951, 466×678) and by turning an iPhone, not on a Duo or its simulator. That needs Xcode 27.1 and macOS 26.6 or later. Until then an open Duo shows the app in a smaller centered window. Fixed on the way: the island was cropped or blank after a phone turned (RealityKit draws at the size from one change ago, see `IslandUIView.fit`), and a crash when the island went away while clothes were loading.
+
+**Goals around the new year (2026-12-30), on `claude/goals`, not merged.** From October a new goal can start today or on January 1 (`Goal.startsOn`, `goals.starts_on` in the database). When a year ends, "Choose goals for 2027" decides which goals go on to the next island and pauses the rest. The reading plan asks about "a year" or names the year. See FEATURES "Goals" and "Island".
+
+**Goals, island, plans and the new Progress screen (2026-12-30), on `claude/goals`, not merged.** See FEATURES "Goals", "Island" and "Progress and Apple Health". Two kittens, modeled on Jon's cats, replaced the sleeping grey cat (`IslandKitten`, `IslandCat`, `IslandCats`). They only wander and play, so nothing about them is saved. The sign-in page was redone around a video, a pencil sketch of the brand plant that grows into the island and then a year in fast forward (`WelcomeFilm`), with new wording, replacing the line drawing (`SignInIllustration`, removed). All the versions tried and the tools that make the video are in `design/sign-in-animations`. The app icon has brighter lines on a shaded green, and all 16 icon choices got the same shading (`scripts/render-app-icons.swift`); the other ideas are in `design/app-icon-ideas`. The logo on the sign-in page is now the same plant, not the quote mark. Two icon bugs were fixed: setup switched people from the plant to the quote, and the sage quote choice showed the plant on the Home Screen. The wave that takes the sandcastle was a flat white disc sticking out of the beach, and now follows the sand. Two sign-out bugs were fixed: Settings reopened at the next sign-in, and a task being acted out kept drawing the last person's island. **Before launch:** "By continuing you agree to our terms" doesn't link to any terms yet.
+- **Database:** `supabase/migrations/20261230000001_goals.sql` was run on the live project on 2026-12-30, by itself. The project has no migration history, so `supabase db push` would run every file again. Run new files one at a time, or repair the history first.
+- **Still to check:** on a real iPhone, and Apple's on-device model on a phone with Apple Intelligence. The simulator runs used a stand-in for it. The SQL hasn't been run.
+- Dashboard was replaced: no Today/Week switch, no reminder list, and days in a row moved into "Days you wrote".
+
 **Apple Health matching.** Checked in the simulator with test data (light, dark, large text, board). Not tried with a real Watch, WHOOP or Oura.
 
 **Easier posting.** Merged. Not yet tried on a phone. Reduce Motion is in the code but not checked by eye.
@@ -2275,7 +2286,7 @@ _Audited 2026-04-29. TestFlight internal shipped 🎉. Next blockers are App Sto
 - ~~**Unit tests wrote to the live backend**~~ — ✅ found + sealed 2026-07-22: the test host app bootstrapped `AuthStore` from the simulator keychain's real session, so every store test's optimistic-persist Task INSERTed fixture rows ("First"/"X"/"Today's note"…) into the dev account — ~78 junk rows accumulated across runs since at least 07-16 (surfaced as "duplicate" cards on the timeline). Fix: `DevFlags.isUnitTesting` (XCTest-loaded check) keeps the unit-test host signed out (`AuthStore.bootstrap` early-return; every persist path guards on `currentUserId`). UI tests are unaffected (XCTest never loads into the app process). One-shot `TestDataJanitor` (`-devPurgeTestFixtureNotes`, DEBUG-only) swept the residue, keeping only real-payload notes (workout entries / media). Post-fix suite run verified: 315 green, zero new rows.
 
 - ~~**Swift 6 concurrency warnings in reminders + media code**~~ — ✅ cleared 2026-07-22 (`487e2a3`): scheduler → `@MainActor` class, `ResolvedMediaImage` capture fix, default-arg isolation pattern across stores. Build is warning-free; keep it that way (new warnings = review blockers).
-- **Exercise last-logged captions window** — `ExerciseRepository.fetchLastLogged` windows the newest 400 set rows; an exercise last logged further back than that shows no "Last: …" caption in the picker (~2–3 months of daily lifting). Fix when it bites: a `distinct on (exercise_id)` SQL function exposed via RPC — one round-trip, no window.
+- ~~**Exercise last-logged captions window**~~ — ✅ 2026-12-30: after the newest 400 sets, `ExerciseRepository.fetchLastLogged` asks for the exercises that weren't among them until none are left, so older ones keep their caption and stay in All exercises.
 - **`fetchActiveDays` (streak) pulls up to a year of `occurred_at` rows** — ≤ ~5k timestamps for a daily logger, single narrow column. If it ever shows in the profiler: `count(distinct date_trunc('day', occurred_at))`-style RPC.
 - **FEATURES.md staleness audit** — 2026-12-25 brought navigation, Today, editor, reminders, Library, stores and settings in line. Phase-numbered detail in the Board sections still reads like a changelog.
 - ~~**Offline reading**~~ — ✅ 2026-12-25: a copy of all notes on disk (`LibraryStore`). Text only; photos offline depend on iOS's cache.
@@ -2327,7 +2338,6 @@ _Audited 2026-04-29. TestFlight internal shipped 🎉. Next blockers are App Sto
 - ~~Calendar view (wireframe Screen 6)~~ — ✅ shipped 2026-07-22
 - ~~Dashboard widgets (wireframe Screen 7)~~ — ✅ shipped 2026-07-22 (v1 fixed order)
 - **Dashboard customization (wireframe Screen 8)** — reorder + show/hide widgets, persisted per user (UserDefaults first; `user_settings` when that table lands). The v1 dashboard's fixed order is the placeholder.
-- **Dashboard Month scope** — Today/Week shipped; Month needs a 30-day Health fetch + month aggregates.
 - **Direct WHOOP + Oura integrations (Phase 2)** — for vendor-only fields that never reach Apple Health (WHOOP recovery % / strain, Oura readiness). Concrete steps: WHOOP = register an OAuth2 app on developer.whoop.com, authorization-code + rotating refresh tokens (needs a token-refresh home — the future Next.js service or an Edge Function); Oura = personal access tokens work for the household Phase-1 scale (Settings field + direct REST), full OAuth later if it ever goes multi-user public.
 - ~~**Auto-import Health workouts as journal notes**~~ — ✅ shipped 2026-07-22 (second round): automatic, with provenance chip + tombstone dedupe. Follow-ups: a Settings toggle to disable auto-import; a "convert import → full workout log" action that pre-fills the workout editor from the session.
 - **Exercise catalog management UI** — rename / re-tag / soft-delete exercises (Settings or picker context menu). Repository methods (`update`, `softDelete`) already exist; UI doesn't.

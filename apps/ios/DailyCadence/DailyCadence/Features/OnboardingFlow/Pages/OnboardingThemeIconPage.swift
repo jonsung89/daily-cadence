@@ -4,7 +4,7 @@ import UIKit
 /// Single page that picks both theme color AND app icon at once. They
 /// share an underlying palette (8 entries, same ids), so picking
 /// "Blush" sets `ThemeStore.primary = blush` AND triggers
-/// `setAlternateIconName("BlushPink")`. The Settings-side pickers stay
+/// `setAlternateIconName("PlantBlush")`. The Settings-side pickers stay
 /// independent for users who want them different later.
 struct OnboardingThemeIconPage: View {
     let pageIndex: Int
@@ -39,7 +39,7 @@ struct OnboardingThemeIconPage: View {
     /// abstract trio dots, because users associate this choice with
     /// "what my home screen will look like."
     private func iconHero(for current: PrimarySwatch) -> some View {
-        let choice = AppIconChoice.from(themeId: current.id) ?? .sage
+        let choice = AppIconChoice.from(themeId: current.id) ?? .plantSage
         return VStack(spacing: Spacing.s2) {
             ThemeIconPreview(choice: choice, size: 110)
                 .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))

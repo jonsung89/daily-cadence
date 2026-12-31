@@ -56,7 +56,7 @@ enum DevFlags {
         #endif
     }
 
-    /// `-devInitialTab <today|calendar|progress|library|settings>` —
+    /// `-devInitialTab <today|calendar|goals|progress|library|settings>` —
     /// open the app on a specific tab. Lets headless simulator runs
     /// (simctl launch + screenshot) inspect any tab without UI-test
     /// tap choreography.
@@ -69,6 +69,56 @@ enum DevFlags {
         return args[index + 1]
         #else
         return nil
+        #endif
+    }
+
+    /// `-devIsland <weather>,<season>,<hour>` — a set sky over the island, for
+    /// screenshots and for checking weather without waiting for it.
+    static var islandSky: IslandSky? {
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        guard let index = args.firstIndex(of: "-devIsland"), args.indices.contains(index + 1) else { return nil }
+        let parts = args[index + 1].split(separator: ",").map(String.init)
+        guard parts.count == 3, let weather = IslandSky.Weather(rawValue: parts[0]), let season = IslandSky.Season(rawValue: parts[1]), let hour = Float(parts[2]) else { return nil }
+        var sky = IslandSky()
+        (sky.weather, sky.season, sky.hour) = (weather, season, hour)
+        return sky
+        #else
+        return nil
+        #endif
+    }
+
+    /// `-devPlanWriter` — made-up answers and steps in place of Apple's
+    /// on-device model, which most simulators don't have.
+    static var planWriter: PlanWriter? {
+        #if DEBUG
+        guard ProcessInfo.processInfo.arguments.contains("-devPlanWriter") else { return nil }
+        var writer = PlanWriter()
+        writer.isReady = { true }
+        writer.askOptions = { _ in
+            try await Task.sleep(for: .seconds(1.2))
+            return .init(levels: ["Never tried", "I can sew a button", "A few simple things", "I make my own clothes"],
+                         obstacles: ["No machine yet", "No time", "I lose patience", "Patterns confuse me", "Unlock your potential!"],
+                         reasons: ["Fix my own clothes", "Make gifts", "Something just for me", "Wear things that fit"])
+        }
+        writer.askSteps = { _ in
+            try await Task.sleep(for: .seconds(1.2))
+            return .init(stages: ["Straight lines on scrap fabric", "One simple project, like a tote bag", "Something you can wear"],
+                         firstWeek: "Start with 15 minutes and a few straight lines.", badDay: "Tired? Sewing on one button counts",
+                         milestone: "Finish a tote bag", tip: "Pick patterns marked for beginners")
+        }
+        return writer
+        #else
+        return nil
+        #endif
+    }
+
+    /// `-devYearIsOver` — the island's year has ended, to see the review.
+    static var yearIsOver: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("-devYearIsOver")
+        #else
+        false
         #endif
     }
 }

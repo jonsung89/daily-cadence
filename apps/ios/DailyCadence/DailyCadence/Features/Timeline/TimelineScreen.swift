@@ -11,6 +11,7 @@ struct TimelineScreen: View {
     @State private var isAddSheetPresented = false
     @State private var addChoice: AddSheet.Choice?
     @State private var isKeyboardVisible = false
+    @State private var isWide = false
     @State private var deletedFeedback = 0
     @State private var creationBaseline: Set<UUID>?
     @State private var lastDay = TimelineStore.shared.selectedDate
@@ -56,6 +57,10 @@ struct TimelineScreen: View {
     /// A note just added here, to bring into view.
     @State private var addedNoteId: UUID?
     @State private var lastAddedBefore: UUID?
+
+    @State private var isNewGoalPresented = false
+
+    var onOpenGoal: (Goal) -> Void = { _ in }
 
     @Environment(\.mediaTapHandler) private var mediaTapHandler
 
@@ -138,96 +143,20 @@ struct TimelineScreen: View {
 
     var body: some View {
         NavigationStack {
-            ScrollViewReader { scroller in
-                ScrollView {
-                    // Not lazy: a lazy stack guesses the height of cards it
-                    // hasn't drawn, and with photo cards reporting where they are
-                    // the two kept correcting each other and froze the app. A day
-                    // is a handful of notes.
-                    VStack(alignment: .leading, spacing: 12) {
-                        header
-                            .padding(.horizontal, 16)
-
-                        if cardsOrderBarVisible {
-                            resetOrderRow
-                                .padding(.horizontal, 16)
-                        }
-
-                        content
-                            .padding(.horizontal, 16)
-                            .simultaneousGesture(
-                                DragGesture(minimumDistance: 30)
-                                    .onEnded { value in
-                                        guard viewMode == .timeline || boardLayout != .grouped || notes.isEmpty else { return }
-                                        let dx = value.translation.width
-                                        let dy = value.translation.height
-                                        guard abs(dx) > abs(dy) * 1.5, abs(dx) > 60 else { return }
-                                        let forward = layoutDirection == .leftToRight ? dx < 0 : dx > 0
-                                        shiftDay(forward ? 1 : -1)
-                                    }
-                            )
-                            .id(TimelineStore.shared.selectedDate)
-                            .transition(.opacity)
-
-                        if notes.count >= 3, creationBaseline == nil, editingNote == nil {
-                            TipView(cardActionsTip)
-                                .tipBackground(Color.DS.bg2)
-                                .padding(.horizontal, 16)
-                        }
-                    }
-                    .padding(.vertical, 6)
-                }
-                .onChange(of: addedNoteId) { _, id in
-                    guard let id else { return }
-                    addedNoteId = nil
-                    withAnimation(reduceMotion ? nil : .smooth) { scroller.scrollTo(id, anchor: .center) }
-                }
+            HStack(spacing: 0) {
+                if isWide { sidePanel }
+                day
             }
+            .tracksWide($isWide)
             .background(Color.DS.bg1)
             .toolbarVisibility(.hidden, for: .navigationBar)
-            // The big date is about this tall.
-            .onScrollGeometryChange(for: Bool.self) {
-                $0.contentOffset.y + $0.contentInsets.top > 48
-            } action: { _, isPast in
-                withAnimation(.easeOut(duration: 0.18)) { isHeaderScrolledAway = isPast }
-            }
-            .overlay(alignment: .top) {
-                if isHeaderScrolledAway { scrolledDate.transition(.opacity) }
-            }
-            .noticeToast(onView: selectDay, aboveBottomBar: true)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                captureBar
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 6)
-                    .background {
-                        // Cards fade out behind the bar, so its text stays readable.
-                        LinearGradient(
-                            stops: [.init(color: Color.DS.bg1.opacity(0), location: 0),
-                                    .init(color: Color.DS.bg1.opacity(0.9), location: 0.35),
-                                    .init(color: Color.DS.bg1, location: 1)],
-                            startPoint: .top, endPoint: .bottom
-                        )
-                        .padding(.top, -20)
-                        .ignoresSafeArea(edges: .bottom)
-                        .allowsHitTesting(false)
-                    }
-                    .opacity(isKeyboardVisible ? 0 : 1)
-                    .allowsHitTesting(!isKeyboardVisible)
-                    .accessibilityHidden(isKeyboardVisible)
-            }
-            .overlay(alignment: .top) {
-                if isLoadingNotes {
-                    LoadingBar()
-                        .transition(.opacity)
-                }
-            }
-            .animation(.easeOut(duration: 0.18), value: isLoadingNotes)
-            .animation(.easeOut(duration: 0.18), value: viewMode)
-            .animation(.easeOut(duration: 0.18), value: boardLayout)
         }
         .environment(\.todayEditorNamespace, zoomNamespace)
         .onChange(of: AppPreferencesStore.shared.defaultTodayView) { _, mode in
             viewMode = mode
+        }
+        .task(id: GoalLoadKey(month: TimelineStore.shared.selectedDate, hasLoaded: GoalStore.shared.hasLoaded)) {
+            await GoalStore.shared.loadMonth(containing: TimelineStore.shared.selectedDate)
         }
         .onChange(of: TimelineStore.shared.selectedDate) { _, date in
             prepareDayArrival(date)
@@ -243,6 +172,7 @@ struct TimelineScreen: View {
         .sheet(isPresented: $isAddSheetPresented, onDismiss: openAddChoice) {
             AddSheet { addChoice = $0 }
         }
+        .sheet(isPresented: $isNewGoalPresented) { NewGoalSheet() }
         // Dev/UI-test entry: present the Workout editor directly (see
         // DevFlags.presentWorkoutEditor).
         .task {
@@ -364,6 +294,134 @@ struct TimelineScreen: View {
         }
     }
 
+    /// The day's notes, with the bar for adding one.
+    private var day: some View {
+        ScrollViewReader { scroller in
+            ScrollView {
+                // Not lazy: a lazy stack guesses the height of cards it
+                // hasn't drawn, and with photo cards reporting where they are
+                // the two kept correcting each other and froze the app. A day
+                // is a handful of notes.
+                VStack(alignment: .leading, spacing: 12) {
+                    if !isWide {
+                        header
+                            .padding(.horizontal, 16)
+
+                        if !GoalStore.shared.active(on: CalendarDay(TimelineStore.shared.selectedDate)).isEmpty {
+                            GoalRingsRow(
+                                day: CalendarDay(TimelineStore.shared.selectedDate),
+                                onWrite: writeAbout, onOpen: onOpenGoal, onCheckOff: announceCheckOff
+                            )
+                        } else if TimelineStore.shared.isViewingToday {
+                            NewYearCard { isNewGoalPresented = true }
+                                .padding(.horizontal, 16)
+                        }
+                    }
+
+                    if cardsOrderBarVisible {
+                        resetOrderRow
+                            .padding(.horizontal, 16)
+                    }
+
+                    content
+                        .padding(.horizontal, 16)
+                        .simultaneousGesture(
+                            DragGesture(minimumDistance: 30)
+                                .onEnded { value in
+                                    guard viewMode == .timeline || boardLayout != .grouped || notes.isEmpty else { return }
+                                    let dx = value.translation.width
+                                    let dy = value.translation.height
+                                    guard abs(dx) > abs(dy) * 1.5, abs(dx) > 60 else { return }
+                                    let forward = layoutDirection == .leftToRight ? dx < 0 : dx > 0
+                                    shiftDay(forward ? 1 : -1)
+                                }
+                        )
+                        .id(TimelineStore.shared.selectedDate)
+                        .transition(.opacity)
+
+                    if notes.count >= 3, creationBaseline == nil, editingNote == nil {
+                        TipView(cardActionsTip)
+                            .tipBackground(Color.DS.bg2)
+                            .padding(.horizontal, 16)
+                    }
+                }
+                .padding(.vertical, 6)
+                // A board fills a wide space with more columns instead.
+                .readableWidth(viewMode == .timeline ? WideLayout.readable : .infinity)
+            }
+            .onChange(of: addedNoteId) { _, id in
+                guard let id else { return }
+                addedNoteId = nil
+                withAnimation(reduceMotion ? nil : .smooth) { scroller.scrollTo(id, anchor: .center) }
+            }
+        }
+        // The big date is about this tall.
+        .onScrollGeometryChange(for: Bool.self) {
+            $0.contentOffset.y + $0.contentInsets.top > 48
+        } action: { _, isPast in
+            withAnimation(.easeOut(duration: 0.18)) { isHeaderScrolledAway = isPast }
+        }
+        .overlay(alignment: .top) {
+            if isHeaderScrolledAway, !isWide { scrolledDate.transition(.opacity) }
+        }
+        .noticeToast(onView: selectDay, onWrite: { writeAbout($0, on: $1) }, aboveBottomBar: true)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            captureBar
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+                .readableWidth()
+                .background {
+                    // Cards fade out behind the bar, so its text stays readable.
+                    LinearGradient(
+                        stops: [.init(color: Color.DS.bg1.opacity(0), location: 0),
+                                .init(color: Color.DS.bg1.opacity(0.9), location: 0.35),
+                                .init(color: Color.DS.bg1, location: 1)],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                    .padding(.top, -20)
+                    .ignoresSafeArea(edges: .bottom)
+                    .allowsHitTesting(false)
+                }
+                .opacity(isKeyboardVisible ? 0 : 1)
+                .allowsHitTesting(!isKeyboardVisible)
+                .accessibilityHidden(isKeyboardVisible)
+        }
+        .overlay(alignment: .top) {
+            if isLoadingNotes {
+                LoadingBar()
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.18), value: isLoadingNotes)
+        .animation(.easeOut(duration: 0.18), value: viewMode)
+        .animation(.easeOut(duration: 0.18), value: boardLayout)
+    }
+
+    /// On a wide screen the date, week and goals stay in view next to the
+    /// notes, so another day or a goal is one tap away however far the notes
+    /// have been scrolled.
+    private var sidePanel: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                header
+                if !GoalStore.shared.active(on: CalendarDay(TimelineStore.shared.selectedDate)).isEmpty {
+                    GoalRingsList(
+                        day: CalendarDay(TimelineStore.shared.selectedDate),
+                        onWrite: writeAbout, onOpen: onOpenGoal, onCheckOff: announceCheckOff
+                    )
+                } else if TimelineStore.shared.isViewingToday {
+                    NewYearCard { isNewGoalPresented = true }
+                }
+            }
+            .padding(.leading, 16)
+            .padding(.vertical, 6)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollIndicators(.hidden)
+        .scrollClipDisabled()
+        .frame(width: dynamicTypeSize.isAccessibilitySize ? 400 : 330)
+    }
+
     // MARK: - Header
 
     private var header: some View {
@@ -381,9 +439,13 @@ struct TimelineScreen: View {
                             .tracking(0.88)
                             .textCase(.uppercase)
                             .foregroundStyle(Color.DS.fg2)
-                        Text(dateTitle)
-                            .font(.DS.serif(size: 28, weight: .bold))
-                            .foregroundStyle(Color.DS.ink)
+                        ViewThatFits(in: .horizontal) {
+                            Text(TimelineStore.shared.selectedDate.formatted(.dateTime.month(.wide).day()))
+                                .lineLimit(1)
+                            Text(TimelineStore.shared.selectedDate.formatted(.dateTime.month(.abbreviated).day()))
+                        }
+                        .font(.DS.serif(size: 28, weight: .bold))
+                        .foregroundStyle(Color.DS.ink)
                     }
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
@@ -419,6 +481,8 @@ struct TimelineScreen: View {
                     .buttonStyle(.plain)
                     .glassEffect(.regular.interactive(), in: .circle)
                     .accessibilityLabel(viewMode == .timeline ? "Show board" : "Show timeline")
+                    ProfileButton()
+                        .glassEffect(.regular.interactive(), in: .circle)
                 }
             }
             weekStrip
@@ -502,10 +566,6 @@ struct TimelineScreen: View {
         if let tomorrow = cal.date(byAdding: .day, value: 1, to: today),
            date == tomorrow { return "Tomorrow · \(weekday)" }
         return weekday
-    }
-
-    private var dateTitle: String {
-        TimelineStore.shared.selectedDate.formatted(.dateTime.month(.wide).day())
     }
 
     // MARK: - Content
@@ -1055,8 +1115,20 @@ struct TimelineScreen: View {
         case .again(let note): openNewNote(preset: .again(note), source: .add)
         case .gallery: openGallery(source: .add)
         case .camera: openCamera(source: .add)
+        case .goal: isNewGoalPresented = true
         case nil: break
         }
+    }
+
+    private func writeAbout(_ goal: Goal) { openNewNote(preset: .about(goal)) }
+
+    /// From the toast, which stays up when the day on screen changes.
+    private func writeAbout(_ goal: Goal, on day: Date) {
+        openNewNote(preset: .about(goal, on: day, viewing: TimelineStore.shared.selectedDate))
+    }
+
+    private func announceCheckOff(_ goal: Goal) {
+        TimelineStore.shared.notice = .checkedOff(goal, TimelineStore.shared.selectedDate)
     }
 
     // The editor writes to the local outbox synchronously on save.

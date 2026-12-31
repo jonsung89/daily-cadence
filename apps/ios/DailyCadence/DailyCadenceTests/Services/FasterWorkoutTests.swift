@@ -122,6 +122,17 @@ struct OfflineExerciseTests {
         #expect(reopened.exercises.map(\.id) == [added.id])
     }
 
+    @Test func anExerciseFromLongAgoIsStillFound() async throws {
+        let squat = UUID(), row = UUID(), press = UUID()
+        server.addSets(450, of: squat, kg: 100, at: "2026-12-01T10:00:00Z")
+        server.addSets(420, of: row, kg: 60, at: "2026-06-01T10:00:00Z")
+        server.addSets(3, of: press, kg: 40, at: "2026-02-01T10:00:00Z")
+        let store = makeStore()
+        await store.load(userId: userId)
+        #expect(store.lastLogged.mapValues(\.weightKg) == [squat: 100, row: 60, press: 40])
+        #expect(server.requests.count { $0.path.hasSuffix("/workout_sets") } == 3)
+    }
+
     @Test func aLostReplyDoesNotAddItTwice() async throws {
         let store = makeStore()
         store.open(for: userId)

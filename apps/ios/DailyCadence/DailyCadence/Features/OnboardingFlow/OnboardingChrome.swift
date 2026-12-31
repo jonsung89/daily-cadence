@@ -99,6 +99,7 @@ struct OnboardingChrome<Hero: View, Control: View>: View {
                 // Bottom spacer reserves room for the footer chrome.
                 Color.clear.frame(height: footerReservedHeight)
             }
+            .readableWidth(Self.widest)
         }
         .scrollIndicators(.hidden)
         .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
@@ -121,6 +122,9 @@ struct OnboardingChrome<Hero: View, Control: View>: View {
     /// padding + the device's bottom safe area).
     private var footerReservedHeight: CGFloat { 130 }
 
+    /// Keeps the button and choices close together on a wide screen.
+    private static var widest: CGFloat { 500 }
+
     private var topBarLayer: some View {
         topBar
             .padding(.horizontal, Spacing.s5)
@@ -131,6 +135,7 @@ struct OnboardingChrome<Hero: View, Control: View>: View {
     private var footerLayer: some View {
         footer
             .padding(.horizontal, Spacing.s5)
+            .readableWidth(Self.widest)
             .padding(.top, Spacing.s3)
             .padding(.bottom, Spacing.s5)
     }

@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>App icon ideas</title>
+<meta name="claude:search" content="Six new app icon ideas for DailyCadence next to the current one, each shown large, at Home Screen size, in dark mode and as the logo on the sign-in page.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Playfair+Display:wght@600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f5f3f0,#1a1714);--ink:light-dark(#2c2620,#f5f3f0);--soft:light-dark(#6b645c,#b5ada3);--line:light-dark(#ddd7cf,#38322c);--sage:light-dark(#4d6b5e,#9fc0b0)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif}
+main{max-width:1240px;margin:auto;padding:clamp(24px,4vw,56px) max(18px,4vw)}
+h1,h2{font-family:"Playfair Display",Georgia,serif;font-weight:600;margin:0;text-wrap:balance}h1{font-size:clamp(28px,4vw,40px);line-height:1.1}h2{font-size:23px;line-height:1.2}
+p{margin:6px 0 0;max-width:62ch;color:var(--soft)}
+svg,img{display:block;width:100%;height:auto}
+.i{border-radius:22.4%;overflow:hidden;aspect-ratio:1}
+.homes{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:28px 0 12px}
+.home{border-radius:26px;padding:22px clamp(12px,2vw,26px);background:linear-gradient(160deg,#cfe0e6,#e9dfd2 60%,#e2c9b8);color:#26211c;display:grid;grid-template-columns:repeat(7,1fr);gap:clamp(8px,1.4vw,20px)}
+.home.night{background:linear-gradient(160deg,#1c2540,#2a2c40 60%,#3d2f38);color:#f4efe8}
+.home div{text-align:center;font-size:12px;line-height:1.3}.home .i{max-width:64px;margin:0 auto 6px}
+section{display:grid;grid-template-columns:200px minmax(0,1fr) 250px;gap:clamp(18px,3vw,44px);align-items:center;padding:30px 0;border-top:1px solid var(--line)}
+.logo{display:flex;align-items:center;justify-content:center;gap:10px;background:#f5f3f0;color:#2c2620;border:1px solid var(--line);border-radius:16px;padding:22px 12px;font:600 20px/1 "Playfair Display",Georgia,serif}.logo .i{width:36px}
+.tag{display:inline-block;font-size:13px;font-weight:600;color:var(--bg);background:var(--sage);border-radius:99px;padding:3px 11px;margin-bottom:8px}
+@media(max-width:520px){.home{grid-template-columns:repeat(4,1fr)}}@media(max-width:820px){.homes{grid-template-columns:1fr}section{grid-template-columns:120px minmax(0,1fr)}.logo{grid-column:1/-1}}
+</style></head><body><main>
+<h1>App icon ideas</h1>
+<p>The one you have now, then six new ones. All but the island use the brand plant.</p>
+<div class="homes"><div class="home" id="day"></div><div class="home night" id="night"></div></div>
+<p>On the Home Screen, in light and dark mode.</p>
+<div id="list" style="margin-top:30px"></div>
+</main><script>
+const stem='M496 822Q592 545 534 292',left='M549 590Q396 372 268 452Q402 634 549 590Z',right='M553 454Q606 250 790 282Q718 462 553 454Z';
+const plant=(c,w=40,fill=c)=>`<g stroke="${c}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="${stem}"/><path d="${left}" fill="${fill}"/><path d="${right}" fill="${fill}"/></g>`;
+let n=0;const svg=(defs,body)=>{const k='g'+n++;return`<svg viewBox="0 0 1024 1024" role="img" aria-hidden="true"><defs>${defs.replaceAll('ID',k)}</defs>${body.replaceAll('ID',k)}</svg>`};
+const grad=(s,a,b,c)=>`<linearGradient id="ID${s}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${a}"/>${c?`<stop offset=".55" stop-color="${b}"/><stop offset="1" stop-color="${c}"/>`:`<stop offset="1" stop-color="${b}"/>`}</linearGradient>`;
+const full='<rect width="1024" height="1024" fill="url(#IDa)"/>';
+const rays=(c,w,x,y,r1,r2)=>Array.from({length:9},(_,i)=>{const a=Math.PI*(1+(i+.5)/9),r=r2+(i%2?26:0);return`<path d="M${x+Math.cos(a)*r1} ${y+Math.sin(a)*r1}L${x+Math.cos(a)*r} ${y+Math.sin(a)*r}" stroke="${c}" stroke-width="${w}" stroke-linecap="round"/>`}).join('');
+const tree=(x,y,s,c1,c2,t)=>`<g transform="translate(${x} ${y}) scale(${s})"><path d="M-26 10Q-12 -110 -20 -220H20Q12 -110 26 10Z" fill="${t}"/><circle cx="-112" cy="-262" r="104" fill="${c2}"/><circle cx="114" cy="-258" r="100" fill="${c2}"/><circle cx="0" cy="-372" r="136" fill="${c1}"/><circle cx="4" cy="-238" r="112" fill="${c1}"/></g>`;
+const line=(c,o)=>`<path d="M512 832Q605.8 512 540.1 268.8M512 588.8Q418.2 460.8 352.5 499.2Q465.1 588.8 512 588.8M535.5 422.4Q624.6 307.2 662.1 332.8Q587 422.4 535.5 422.4" fill="none" stroke="${c}" stroke-opacity="${o}" stroke-width="19.5" stroke-linecap="round" stroke-linejoin="round"/>`;
+const deep=()=>grad('a','#6b8f7f','#4f6f62'),dark=()=>grad('a','#24332d','#141c19');
+const kinds=[
+ {name:'What you have now',text:'The lines are thin and see-through, so the plant nearly disappears at Home Screen size. The lower leaf also floats off the stem.',day:()=>'<img src="now.png" alt="">',night:()=>'<img src="now.png" alt="">'},
+ {name:'Current plant, new background',text:'Exactly the plant you have now, on the green from the cleaned-up version.',day:()=>svg(deep(),full+line('#eae6e1',.55)),night:()=>svg(dark(),full+line('#eae6e1',.55))},
+ {name:'Same again, with brighter lines',text:'The same drawing and line thickness, but the lines are solid cream instead of see-through.',day:()=>svg(deep(),full+line('#f8f3e8',1)),night:()=>svg(dark(),full+line('#a9cbbb',1))},
+ {name:'Sunrise',pick:1,text:'The brand plant in front of a rising sun, like the start of the new sign-in animation. The warm circle makes it easy to spot, and the plant stays readable when it’s tiny.',
+  day:()=>svg(grad('a','#54776a','#86a797')+grad('b','#fae5b4','#efbd76'),full+'<circle cx="524" cy="520" r="318" fill="url(#IDb)"/><path d="M0 806Q512 690 1024 806V1024H0Z" fill="#3c594d"/>'+plant('#2f4a3f',44)),
+  night:()=>svg(grad('a','#121a26','#2b3f4a')+grad('b','#f6dca4','#dd9f5f'),full+'<circle cx="524" cy="520" r="318" fill="url(#IDb)"/><path d="M0 806Q512 690 1024 806V1024H0Z" fill="#17251f"/>'+plant('#22382f',44))},
+ {name:'The same plant, cleaned up',text:'The smallest change. Same drawing and same green, with solid leaves, a thicker stem and both leaves attached.',
+  day:()=>svg(grad('a','#6b8f7f','#4f6f62'),full+plant('#f8f3e8',46)),
+  night:()=>svg(grad('a','#24332d','#141c19'),full+plant('#a9cbbb',46))},
+ {name:'Little island',text:'Where the plant ends up. It’s the most playful, but it says “island game” before it says “daily log”.',
+  day:()=>svg(grad('a','#9bd3ea','#e6f3ee')+grad('s','#58b2cc','#3f97b5'),full+'<circle cx="790" cy="250" r="86" fill="#fbdf92"/><path d="M0 640H1024V1024H0Z" fill="url(#IDs)"/><ellipse cx="512" cy="748" rx="372" ry="112" fill="#f3dfae"/><ellipse cx="512" cy="716" rx="318" ry="92" fill="#93c166"/>'+tree(500,728,1.18,'#6fa654','#5b9148','#8a6045')),
+  night:()=>svg(grad('a','#18244a','#46588c')+grad('s','#2c4a70','#1d3354'),full+'<circle cx="790" cy="250" r="78" fill="#f4f0de"/><path d="M0 640H1024V1024H0Z" fill="url(#IDs)"/><ellipse cx="512" cy="748" rx="372" ry="112" fill="#a79c8e"/><ellipse cx="512" cy="716" rx="318" ry="92" fill="#4c7a58"/>'+tree(500,728,1.18,'#437257','#37614b','#5a4740'))},
+ {name:'Pencil sketch',text:'The first moment of the sign-in animation. It’s calm and looks like a journal, though it’s quieter on a busy Home Screen.',
+  day:()=>svg(grad('a','#fbf9f5','#efeae2'),full+`<g fill="none"><path d="M566 720A134 134 0 0 1 834 720" stroke="#d99a4e" stroke-width="26" stroke-linecap="round"/>${rays('#d99a4e',22,700,720,178,208)}<path d="M150 722Q300 706 420 722T920 722" stroke="#3f5a4f" stroke-width="22" stroke-linecap="round" opacity=".55"/></g>`+`<g transform="translate(-92 -92)">${plant('#3f5a4f',36,'#cfe0d4')}</g>`),
+  night:()=>svg(grad('a','#2a2622','#171412'),full+`<g fill="none"><path d="M566 720A134 134 0 0 1 834 720" stroke="#e8b871" stroke-width="26" stroke-linecap="round"/>${rays('#e8b871',22,700,720,178,208)}<path d="M150 722Q300 706 420 722T920 722" stroke="#c6d8ce" stroke-width="22" stroke-linecap="round" opacity=".5"/></g>`+`<g transform="translate(-92 -92)">${plant('#c6d8ce',36,'#3f5a4f')}</g>`)},
+];
+const icon=h=>`<div class="i">${h}</div>`,short=['Now','New green','Brighter','Sunrise','Cleaned up','Island','Pencil'];
+for(const id of ['day','night'])document.getElementById(id).innerHTML=kinds.map((k,i)=>`<div>${icon(k[id]())}${short[i]}</div>`).join('');
+document.getElementById('list').innerHTML=kinds.map((k,i)=>`<section>${icon(k.day())}<div>${k.pick?'<span class="tag">My pick</span>':''}<h2>${k.name}</h2><p>${k.text}</p></div><div class="logo">${i?icon(k.day()):'<div class="i" style="background:#5a7b6d;color:#ece7e0;font:800 40px/60px Inter;text-align:center">“</div>'}DailyCadence</div></section>`).join('');
+</script></body></html>

@@ -14,7 +14,7 @@ Log your workouts, meals, sleep, mood, and activities throughout your day on a c
 - Sleep and mood tracking
 - Customizable note types with colors, icons, and themes
 - Progress charts and calendar views
-- Customizable dashboard widgets
+- Goals with optional plans, and an island that grows as you keep them
 
 ## Tech Stack
 

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A 2-column masonry grid for Google Keep-style cards.
+/// A masonry grid, two columns on a phone and more where there's room, for Google Keep-style cards.
 ///
 /// Backed by `MasonryLayout` (Phase E.4.5) — a custom `Layout` that
 /// shortest-column-first-packs each subview at its **intrinsic** height
@@ -27,7 +27,7 @@ struct KeepGrid<Item: Identifiable, Content: View>: View {
 
     var body: some View {
         // Two columns split words in half at the largest text sizes.
-        MasonryLayout(columns: dynamicTypeSize.isAccessibilitySize ? 1 : 2, spacing: spacing) {
+        MasonryLayout(columns: dynamicTypeSize.isAccessibilitySize ? 1 : nil, spacing: spacing) {
             ForEach(items) { item in
                 content(item)
             }

@@ -741,6 +741,19 @@ final class StubServer: @unchecked Sendable {
         ["muscle_groups": [String](), "created_at": "2026-01-01T00:00:00Z", "deleted_at": NSNull()].merging(json) { $1 }
     }
 
+    /// The `workout_sets` view, newest first.
+    private var sets: [[String: Any]] = []
+    func addSets(_ count: Int, of exercise: UUID, kg: Double, at date: String) {
+        lock.withLock {
+            for index in 0..<count {
+                sets.append([
+                    "note_id": UUID().uuidString, "user_id": UUID().uuidString, "occurred_at": date, "exercise_id": exercise.uuidString,
+                    "exercise_name": "Lift", "entry_index": 0, "set_index": index, "weight_kg": kg, "reps": 5,
+                ])
+            }
+        }
+    }
+
     private(set) var backgrounds: [String: [String: Any]] = [:]
     func addBackgroundPhoto(_ id: UUID, path: String) {
         lock.withLock {
@@ -792,7 +805,12 @@ final class StubServer: @unchecked Sendable {
             if url.path.hasSuffix("/backgrounds"), method == "POST" {
                 return (201, json.merging(["id": UUID().uuidString]) { old, _ in old })
             }
-            if url.path.hasSuffix("/workout_sets") { return (200, [Any]()) }
+            if url.path.hasSuffix("/workout_sets") {
+                let items = url.queryItems ?? []
+                let skipped = items.filter { $0.name == "exercise_id" }.compactMap(\.value).joined().lowercased()
+                let limit = items.first { $0.name == "limit" }?.value.flatMap(Int.init) ?? 1000
+                return (200, Array(sets.filter { !skipped.contains(($0["exercise_id"] as! String).lowercased()) }.prefix(limit)))
+            }
             if url.path.hasSuffix("/exercises") {
                 func name(_ row: [String: Any]) -> String { (row["name"] as! String).lowercased() }
                 if method == "GET" {

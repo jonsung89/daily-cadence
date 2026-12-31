@@ -94,6 +94,8 @@ final class TimelineStore {
     var notice: Notice?
 
     enum Notice: Equatable {
+        /// A goal was checked off on this day, with nothing written about it.
+        case checkedOff(Goal, Date)
         /// The note belongs to a different day than the one on screen.
         case savedToOtherDay(Date)
         case deleted(MockNote)
@@ -199,6 +201,10 @@ final class TimelineStore {
     func retry() {
         guard let userId = currentUserId() else { return }
         Task { await ExerciseStore.shared.sendUnsent() }
+        Task {
+            await GoalStore.shared.retry()
+            await IslandStore.shared.retry()
+        }
         if loadFailed {
             Task { await load(userId: userId) }
         } else {
@@ -343,6 +349,13 @@ final class TimelineStore {
         return notesByDay[key] ?? []
     }
 
+    /// A day's notes, or `nil` while the server hasn't answered for it, when
+    /// an empty list wouldn't mean there are none.
+    func knownNotes(for day: Date) -> [MockNote]? {
+        let key = Calendar.current.startOfDay(for: day)
+        return fetchedDays.contains(key) ? loadedNotes(for: key) : nil
+    }
+
     /// Phase F.1.2.pageflip — fills `notesByDay[day]` from the
     /// server without touching `selectedDate` / `notes` / `hasLoaded`.
     /// Used by `RootView` to warm the cache for ±N days adjacent
@@ -353,7 +366,8 @@ final class TimelineStore {
     /// will surface any real error.
     func prefetch(userId: UUID, day: Date) async {
         let key = Calendar.current.startOfDay(for: day)
-        guard notesByDay[key] == nil else { return }
+        // Someone else may have signed in since this was asked for.
+        guard notesByDay[key] == nil, currentUserId() == userId else { return }
         do {
             outbox.open(for: userId)
             let started = Date.now
@@ -434,7 +448,8 @@ final class TimelineStore {
     // MARK: - Mutations (sync surface, async persist)
 
     /// Shows a new note on its day and saves it in the background.
-    func add(_ note: MockNote) {
+    /// `goals` are the ones the user turned on or off for it.
+    func add(_ note: MockNote, goals: [UUID: Bool] = [:]) {
         let note = ExerciseStore.shared.withCurrentIds(note)
         show(note)
         lastAddedNoteId = note.id
@@ -443,6 +458,7 @@ final class TimelineStore {
             $0.note = note
             $0.needsInsert = true
         }
+        GoalStore.shared.noteSaved(note, choices: goals)
         announceIfElsewhere(note)
     }
 
@@ -452,7 +468,7 @@ final class TimelineStore {
     /// Replaces a note with `updated`, moving it to another day if its date
     /// changed. Works for any note, whichever day is on screen.
     /// `original` is what it was before, for a note that may not be loaded.
-    func update(_ updated: MockNote, replacing original: MockNote? = nil) {
+    func update(_ updated: MockNote, replacing original: MockNote? = nil, goals: [UUID: Bool] = [:]) {
         let updated = ExerciseStore.shared.withCurrentIds(updated)
         guard !outbox.isClosed else {
             // An editor saving as a forced sign-out closes it. Keep the text
@@ -474,6 +490,7 @@ final class TimelineStore {
                 change.status.cancelledAt = NoteStatusChange.Value(updated.cancelledAt)
             }
         }
+        GoalStore.shared.noteSaved(updated, replacing: previous, choices: goals)
         if previous.flatMap(day(of:)) != day(of: updated) { announceIfElsewhere(updated) }
     }
 
@@ -552,6 +569,7 @@ final class TimelineStore {
             record(noteId) { $0.status.merge(.deleted(true)) }
         }
         Task { await LocalReminderScheduler.shared.cancel(noteId: noteId) }
+        GoalStore.shared.noteRemoved(removed)
         notice = .deleted(removed)
     }
 
@@ -562,6 +580,7 @@ final class TimelineStore {
         hide(card.id)
         PinStore.shared.forget(card.id)
         record(card.id) { $0.status.merge(.deleted(true)) }
+        GoalStore.shared.noteRemoved(card)
     }
 
     /// Brings a deleted note back, from the undo toast or Recently Deleted.
@@ -577,6 +596,7 @@ final class TimelineStore {
             change.insertOnlyIfMissing = false
             change.status.merge(.deleted(false))
         }
+        GoalStore.shared.noteSaved(note)
         announceIfElsewhere(note)
     }
 
@@ -637,6 +657,7 @@ final class TimelineStore {
     func markCompleted(noteId: UUID) {
         guard let original = findLoadedNote(by: noteId) else { return }
         changeStatus(noteId, .completed())
+        if let done = findLoadedNote(by: noteId) { GoalStore.shared.noteSaved(done) }
         Task { await LocalReminderScheduler.shared.cancel(noteId: noteId) }
 
         // `nextOccurrence` always gives the same id for the same note, so
@@ -661,13 +682,20 @@ final class TimelineStore {
     /// Marks a reminder as "didn't happen". It won't fire.
     func markCancelled(noteId: UUID) {
         changeStatus(noteId, .cancelled())
+        if let cancelled = findLoadedNote(by: noteId) { GoalStore.shared.noteRemoved(cancelled) }
         Task { await LocalReminderScheduler.shared.cancel(noteId: noteId) }
     }
 
     /// Puts a done or cancelled reminder back. The scheduler re-registers its
     /// notifications once the server has the change.
     func clearReminderResolution(noteId: UUID) {
+        let before = findLoadedNote(by: noteId)
         changeStatus(noteId, .unresolved)
+        guard let before, let note = findLoadedNote(by: noteId) else { return }
+        // Done early and undone: it hasn't happened after all. Cancelled and
+        // put back: it counts again if its time has passed.
+        if let at = note.occurredAt, at > .now { GoalStore.shared.noteRemoved(note) }
+        else if before.cancelledAt != nil { GoalStore.shared.noteSaved(note) }
     }
 
     private func changeStatus(_ noteId: UUID, _ status: NoteStatusChange) {
@@ -835,6 +863,7 @@ final class TimelineStore {
             if change.isDeletion || change.note?.workoutEntries.isEmpty == false {
                 ExerciseStore.shared.markStale()
             }
+            ProgressStore.shared.markStale()
             settled = settled.filter { $0.value.at > .now - 60 }
             settled[noteId] = (.now, change.following(settled[noteId]?.change))
             if outbox.changes[noteId]?.revision == change.revision {

@@ -91,7 +91,7 @@ struct CardsBoardView: View {
     var onRequestEditMediaDetails: ((UUID) -> Void)? = nil
 
     var body: some View {
-        MasonryLayout(columns: 2, spacing: 12) {
+        MasonryLayout(spacing: 12) {
             ForEach(notes) { note in
                 KeepCard(
                     note: note,

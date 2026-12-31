@@ -1,0 +1,547 @@
+import Foundation
+import simd
+import Testing
+@testable import DailyCadence
+
+private func goal(_ name: String, _ color: GoalColor = .clay, perWeek: Int = 3) -> Goal {
+    Goal(name: name, color: color, timesPerWeek: perWeek)
+}
+
+private func island() -> Island { Island(year: 2027, start: CalendarDay("2027-01-01")!, name: "Clover", seed: 7) }
+
+@MainActor
+struct IslandTests {
+    @Test func everyTaskAddsAFlowerAndAPiece() {
+        let run = goal("Run"), read = goal("Read", .dusk)
+        var island = island()
+        island.update(counts: [:], goals: [run, read])
+        island.pick(.bench, tint: "#5a7b6d", perWeek: 3)
+        #expect(island.build?.needed == 5)
+        island.update(counts: [run.id: 2, read.id: 1], goals: [run, read])
+        #expect(island.order == [0, 0, 1])
+        #expect(island.plots.map(\.tasks) == [2, 1])
+        #expect(island.progress == 3)
+        #expect(island.scene.order.count == 3)
+    }
+
+    @Test func growsWithoutABuild() {
+        let run = goal("Run")
+        var island = island()
+        island.update(counts: [run.id: 30], goals: [run])
+        #expect(island.tasks == 30)
+        // Its own tree, and one more for the first 25.
+        #expect(island.treeCount == 2)
+        #expect(island.built.isEmpty && island.build == nil)
+    }
+
+    @Test func finishesABuildAndKeepsItAfterUnchecking() {
+        let run = goal("Run")
+        var island = island()
+        island.update(counts: [:], goals: [run])
+        island.pick(.fire, tint: "", perWeek: 3)
+        island.update(counts: [run.id: 5], goals: [run])
+        #expect(island.has(.fire) && island.build == nil)
+        island.update(counts: [run.id: 4], goals: [run])
+        #expect(island.has(.fire))
+        #expect(island.tasks == 4)
+        // The next small one is full size.
+        #expect(island.needed(.bench, perWeek: 3) == 8)
+    }
+
+    @Test func changingTheBuildKeepsWhatWasDone() {
+        let run = goal("Run")
+        var island = island()
+        island.update(counts: [:], goals: [run])
+        island.pick(.bench, tint: "", perWeek: 3)
+        island.update(counts: [run.id: 3], goals: [run])
+        island.pick(.fire, tint: "", perWeek: 3)
+        #expect(island.progress == 3)
+        // Never finished just by switching.
+        island.update(counts: [run.id: 4], goals: [run])
+        island.pick(.bench, tint: "", perWeek: 3)
+        #expect(island.progress == 4 && !island.has(.bench))
+    }
+
+    @Test func aDeletedGoalKeepsItsTree() {
+        let run = goal("Run"), read = goal("Read", .dusk)
+        var island = island()
+        island.update(counts: [run.id: 3, read.id: 2], goals: [run, read])
+        island.update(counts: [read.id: 4], goals: [read])
+        #expect(island.plots.map(\.tasks) == [3, 4])
+    }
+
+    @Test func aGoalDeletedBeforeTheIslandBeganStillGrowsIt() {
+        let run = goal("Run"), read = goal("Read", .dusk)
+        var old = island()
+        old.update(counts: [run.id: 3, read.id: 1], goals: [run, read])
+        var new = island()
+        new.update(counts: [run.id: 2, read.id: 1], goals: [read], earlier: old.plots)
+        #expect(new.tasks == 3 && new.plots.map(\.goalId) == [read.id, run.id])
+        #expect(new.plots[1].flower == old.plots[0].flower && new.plots[1].fruit == old.plots[0].fruit)
+    }
+
+    @Test func uncheckingTakesBackTheLatestFlowerOfThatGoal() {
+        let run = goal("Run"), read = goal("Read", .dusk)
+        var island = island()
+        island.update(counts: [run.id: 1], goals: [run, read])
+        island.update(counts: [run.id: 1, read.id: 1], goals: [run, read])
+        island.update(counts: [run.id: 2, read.id: 1], goals: [run, read])
+        island.update(counts: [run.id: 1, read.id: 1], goals: [run, read])
+        #expect(island.order == [0, 1])
+    }
+
+    @Test func goalsWithTheSameColorGetDifferentFlowers() {
+        let goals = (0..<4).map { goal("Goal \($0)", .clay) }
+        var island = island()
+        island.update(counts: [:], goals: goals)
+        #expect(Set(island.plots.map(\.flower)).count == 4)
+    }
+
+    @Test func showsNewTasksAfterTheOldOnes() {
+        let run = goal("Run"), read = goal("Read", .dusk)
+        var island = island()
+        island.update(counts: [run.id: 4], goals: [run, read])
+        island.seen = 4
+        island.update(counts: [run.id: 4, read.id: 2], goals: [run, read])
+        #expect(island.thirsty == [1])
+        #expect(island.sceneBeforeNew.plots.map(\.tasks) == [4, 0])
+        #expect(island.scene.plots.map(\.tasks) == [4, 2])
+    }
+
+    @Test func survivesSomethingItDoesNotKnow() throws {
+        var island = island()
+        island.update(counts: [:], goals: [goal("Run")])
+        island.built = [.init(item: .bench, tint: "#fff")]
+        var text = String(decoding: try JSONEncoder().encode(island), as: UTF8.self)
+        text = text.replacingOccurrences(of: "\"built\":[", with: "\"built\":[{\"item\":\"submarine\",\"tint\":\"\"},")
+        let read = try JSONDecoder().decode(Island.self, from: Data(text.utf8))
+        #expect(read.built.map(\.item) == [.bench])
+        #expect(read.name == "Clover")
+    }
+
+    @Test func joiningLosesNothingBuilt() {
+        var a = island(), b = island()
+        a.built = [.init(item: .bench, tint: "")]
+        b.built = [.init(item: .fire, tint: "")]
+        (b.hasLook, b.look.hair, b.name) = (true, .bob, "Peach")
+        let joined = a.joined(with: b)
+        #expect(joined.builtItems == [.bench, .fire])
+        #expect(joined.look.hair == .bob && joined.name == "Peach")
+    }
+
+    @Test func aFinishedYearKeepsItsCount() {
+        let run = goal("Run")
+        var finished = island(), behind = island()
+        finished.update(counts: [run.id: 1], goals: [run])
+        finished.isFinished = true
+        behind.update(counts: [run.id: 2], goals: [run])
+        behind.seen = 2
+        for joined in [finished.joined(with: behind), behind.joined(with: finished)] {
+            #expect(joined.tasks == 1 && joined.plots.map(\.tasks) == [1])
+            #expect(joined.isFinished && joined.seen <= 1)
+        }
+    }
+
+    @Test func decemberStartsNextYearsIsland() {
+        #expect(Island.start(on: CalendarDay("2026-12-30")!).year == 2027)
+        #expect(Island.start(on: CalendarDay("2026-12-30")!).start.string == "2026-12-01")
+        #expect(Island.start(on: CalendarDay("2027-06-15")!).year == 2027)
+    }
+
+    @Test func stagesOpenAfterFour() {
+        #expect(IslandItem.stage(built: []) == 0)
+        #expect(IslandItem.stage(built: Set(IslandItem.stages[0].items.prefix(3))) == 0)
+        #expect(IslandItem.stage(built: Set(IslandItem.stages[0].items.prefix(4))) == 1)
+        #expect(IslandItem.stage(built: Set(IslandItem.allCases)) == IslandItem.stages.count - 1)
+        // Everything can be built.
+        #expect(Set(IslandItem.stages.flatMap(\.items)) == Set(IslandItem.allCases))
+    }
+}
+
+private final class FakeIslandServer: IslandServer {
+    var stored: [Int: Island] = [:]
+    var isDown = false
+
+    func save(_ island: Island, userId: UUID) async throws {
+        if isDown { throw URLError(.notConnectedToInternet) }
+        stored[island.year] = island
+    }
+
+    func fetchIslands(userId: UUID) async throws -> [Island] {
+        if isDown { throw URLError(.notConnectedToInternet) }
+        return stored.values.sorted { $0.year < $1.year }
+    }
+}
+
+private final class NoGoalServer: GoalServer {
+    func save(_ goal: Goal, userId: UUID) async throws {}
+    func save(_ completion: GoalCompletion, userId: UUID) async throws {}
+    func remove(_ goalId: UUID, day: CalendarDay, userId: UUID) async throws {}
+    var goals: [Goal] = []
+    var months: [GoalMonth] = []
+    var isDown = false
+    func fetchGoals(userId: UUID) async throws -> [Goal] {
+        if isDown { throw URLError(.notConnectedToInternet) }
+        return goals
+    }
+    func fetchCompletions(userId: UUID, from start: CalendarDay, to end: CalendarDay?) async throws -> [GoalCompletion] { [] }
+    func fetchMonths(userId: UUID) async throws -> [GoalMonth] { months }
+}
+
+@MainActor
+struct IslandStoreTests {
+    private let user = UUID()
+    private let root = URL.temporaryDirectory.appending(path: "IslandStoreTests-\(UUID().uuidString)")
+    private let server = FakeIslandServer()
+
+    private func make() -> (IslandStore, GoalStore) {
+        let goals = GoalStore(root: nil, server: NoGoalServer())
+        goals.open(for: user)
+        let store = IslandStore(root: root, server: server, goals: { goals })
+        store.open(for: user)
+        return (store, goals)
+    }
+
+    @Test func appearsWithTheFirstGoalAndGrows() async {
+        let (store, goals) = make()
+        await store.load(userId: user)
+        #expect(store.current == nil)
+        let run = goal("Run")
+        goals.save(run)
+        store.refresh()
+        #expect(store.current?.plots.count == 1)
+        goals.checkOff(run.id, on: .today)
+        store.refresh()
+        #expect(store.current?.tasks == 1)
+        goals.uncheck(run.id, on: .today)
+        store.refresh()
+        #expect(store.current?.tasks == 0)
+    }
+
+    @Test func keepsChangesMadeOffline() async {
+        let (store, goals) = make()
+        server.isDown = true
+        await store.load(userId: user)
+        goals.save(goal("Run"))
+        store.refresh()
+        store.setLook(.surprise())
+        store.pick(.bench, tint: "")
+        let made = store.current
+        store.flush()
+        // The app starts again.
+        let (again, _) = make()
+        #expect(again.current == made)
+        #expect(again.hasUnsent)
+        server.isDown = false
+        await again.send()
+        #expect(!again.hasUnsent)
+        #expect(server.stored[made!.year] == made)
+    }
+
+    @Test func takesTheIslandFromAnotherPhone() async {
+        var other = island()
+        other.built = [.init(item: .bench, tint: "")]
+        other.hasLook = true
+        server.stored = [2027: other]
+        let (store, _) = make()
+        await store.load(userId: user)
+        #expect(store.current == other)
+        #expect(!store.hasUnsent)
+    }
+
+    /// Built on one iPhone while another still has an older copy.
+    @Test func anIPhoneThatIsBehindDoesNotUndoTheOther() async throws {
+        let (behind, goals) = make()
+        await behind.load(userId: user)
+        let run = goal("Run")
+        goals.save(run)
+        behind.refresh()
+        await behind.send()
+        var ahead = try #require(behind.current)
+        ahead.built = [.init(item: .bench, tint: "")]
+        ahead.pick(.fire, tint: "", perWeek: 3)
+        (ahead.name, ahead.look, ahead.hasLook) = ("Renamed", .surprise(), true)
+        server.stored[ahead.year] = ahead
+
+        goals.checkOff(run.id, on: .today)
+        behind.refresh()
+        for _ in 0..<50 where behind.hasUnsent { await behind.send(); await Task.yield() }
+        for island in [server.stored[ahead.year], behind.current] {
+            #expect(island?.has(.bench) == true && island?.build?.item == .fire)
+            #expect(island?.name == "Renamed" && island?.look == ahead.look && island?.tasks == 1)
+        }
+        // What's changed here still wins.
+        behind.rename("Mine")
+        for _ in 0..<50 where behind.hasUnsent { await behind.send(); await Task.yield() }
+        #expect(server.stored[ahead.year]?.name == "Mine" && server.stored[ahead.year]?.has(.bench) == true)
+    }
+
+    @Test func aNewPhoneThatStartsOfflineJoinsTheOldIsland() async {
+        let (store, goals) = make()
+        server.isDown = true
+        await store.load(userId: user)
+        goals.save(goal("Run"))
+        store.refresh()
+        var old = store.current!
+        old.built = [.init(item: .bench, tint: "")]
+        server.stored = [old.year: old]
+        server.isDown = false
+        await store.retry()
+        #expect(store.current?.has(.bench) == true && server.stored[old.year]?.has(.bench) == true)
+    }
+
+    @Test func tellsWhenSomethingIsFinished() async {
+        let (store, goals) = make()
+        await store.load(userId: user)
+        let run = goal("Run")
+        goals.save(run)
+        store.refresh()
+        store.pick(.bench, tint: "")
+        for day in 0..<5 {
+            goals.checkOff(run.id, on: CalendarDay.today.monthStart.adding(day))
+            store.refresh()
+        }
+        #expect(store.justBuilt == .bench)
+        #expect(store.current?.has(.bench) == true)
+    }
+
+    @Test func sailsToANewYearAndKeepsTheOldIsland() async {
+        let (store, goals) = make()
+        await store.load(userId: user)
+        goals.save(goal("Run"))
+        store.refresh(today: CalendarDay("2026-06-01")!)
+        store.setLook(.surprise())
+        let old = store.current!
+        #expect(store.nextYear(today: CalendarDay("2026-12-31")!) == nil)
+        store.sail(today: CalendarDay("2026-12-31")!)
+        #expect(store.islands.count == 1)
+        store.sail(today: CalendarDay("2027-01-01")!)
+        #expect(store.islands.map(\.year) == [2026, 2027])
+        #expect(store.islands[0].isFinished)
+        #expect(store.current?.look == old.look && store.current?.hasLook == true)
+        #expect(store.current?.built.isEmpty == true)
+    }
+
+    /// Days done on another iPhone since this one last looked.
+    @Test func movingOnCountsTheLatestDaysFirst() async {
+        let goalServer = NoGoalServer(), run = goal("Run"), read = goal("Read"), draw = goal("Draw")
+        // Long enough ago that only the month's count is fetched.
+        let old = CalendarDay.today.year - 1, june = CalendarDay("\(old)-06-01")!, january = CalendarDay("\(old + 1)-01-01")!
+        goalServer.goals = [run, read]
+        goalServer.months = [GoalMonth(goalId: run.id, month: june, daysDone: 2)]
+        let goals = GoalStore(root: nil, server: goalServer)
+        let store = IslandStore(root: root, server: server, goals: { goals })
+        await goals.load(userId: user)
+        store.open(for: user)
+        server.stored[old] = Island(year: old, start: CalendarDay("\(old)-01-01")!, name: "Clover", seed: 7)
+        await store.load(userId: user)
+        #expect(store.current?.tasks == 2)
+
+        goalServer.goals.append(draw)
+        goalServer.months = [GoalMonth(goalId: run.id, month: june, daysDone: 5)]
+        goalServer.isDown = true
+        #expect(await !store.moveOn(with: [run.id], today: january))
+        #expect(store.islands.count == 1 && !store.islands[0].isFinished && goals.paused.isEmpty)
+        goalServer.isDown = false
+        #expect(await store.moveOn(with: [run.id], today: january))
+        #expect(store.islands[0].isFinished && store.islands[0].tasks == 5)
+        #expect(goals.paused.map(\.id) == [read.id], "Nobody chose to leave the new one behind")
+        #expect(Set(store.current!.plots.map(\.goalId)) == [run.id, draw.id])
+    }
+
+    @Test func onlyTheChosenGoalsGoOnToTheNewYear() async {
+        let (store, goals) = make()
+        await store.load(userId: user)
+        let run = goal("Run"), read = goal("Read"), rest = goal("Rest"), draw = goal("Draw")
+        for goal in [run, read, rest, draw] { goals.save(goal) }
+        goals.setPaused(true, rest.id)
+        goals.setPaused(true, draw.id)
+        store.refresh(today: CalendarDay("2026-06-01")!)
+        store.sail(with: [run.id, rest.id], today: CalendarDay("2026-12-31")!)
+        #expect(goals.active.count == 2, "Nothing is paused before the year is over")
+        store.sail(with: [run.id, rest.id], today: CalendarDay("2027-01-01")!)
+        #expect(Set(goals.active.map(\.id)) == [run.id, rest.id])
+        #expect(Set(store.current!.plots.map(\.goalId)) == [run.id, rest.id])
+        // One that comes back later gets its spot then.
+        goals.setPaused(false, read.id)
+        store.refresh(today: CalendarDay("2027-02-01")!)
+        #expect(store.current?.plots.count == 3)
+        #expect(Set(store.islands[0].plots.map(\.goalId)) == [run.id, read.id])
+    }
+
+    @Test func aGoalForNextYearGrowsOnTheNextIsland() async {
+        let (store, goals) = make()
+        await store.load(userId: user)
+        // This year stands in for the new one, so its days can be done.
+        let january = CalendarDay("\(CalendarDay.today.year)-01-01")!
+        var read = goal("Read")
+        read.startsOn = january
+        goals.save(read)
+        store.refresh(today: january.adding(-60))
+        #expect(store.current == nil, "An island for a goal that hasn't begun would end up empty")
+        let run = goal("Run")
+        goals.save(run)
+        store.refresh(today: january.adding(-60))
+        #expect(store.current?.plots.map(\.goalId) == [run.id])
+        // Done in January, before moving on.
+        goals.checkOff(read.id, on: january)
+        store.refresh(today: january)
+        #expect(store.current?.tasks == 1)
+        store.sail(today: january)
+        #expect(store.islands[0].plots.map(\.goalId) == [run.id] && store.islands[0].tasks == 0)
+        #expect(store.current?.plots.first { $0.goalId == read.id }?.tasks == 1)
+    }
+
+    @Test func takingBackASpotKeepsTheOthersInOrder() {
+        let run = goal("Run"), read = goal("Read"), walk = goal("Walk")
+        var island = island()
+        island.update(counts: [run.id: 1, walk.id: 2], goals: [run, read, walk])
+        island.removeEmptyPlot(of: read.id)
+        island.removeEmptyPlot(of: walk.id)
+        #expect(island.plots.map(\.goalId) == [run.id, walk.id] && island.order.sorted() == [0, 1, 1])
+    }
+
+    @Test func aGoalDeletedInJanuaryCountsForTheNewYearOnly() async {
+        let (store, goals) = make()
+        await store.load(userId: user)
+        // This year stands in for the new one, so its days can be done.
+        let today = CalendarDay.today, january = CalendarDay("\(today.year)-01-01")!
+        let run = goal("Run")
+        goals.save(run)
+        store.refresh(today: january.adding(-60))
+        goals.checkOff(run.id, on: january.adding(-3))
+        goals.checkOff(run.id, on: january)
+        store.refresh(today: january)
+        #expect(store.current?.tasks == 2)
+        goals.delete(run.id)
+        store.refresh(today: january)
+        store.sail(today: january)
+        #expect(store.islands.map(\.year) == [today.year - 1, today.year])
+        #expect(store.islands.map(\.tasks) == [1, 1])
+        #expect(store.islands[1].plots.first?.flower == store.islands[0].plots.first?.flower)
+    }
+
+    @Test func forgetsEverythingWhenTheAccountIsDeleted() async {
+        let (store, goals) = make()
+        await store.load(userId: user)
+        goals.save(goal("Run"))
+        store.refresh()
+        store.erase(userId: user)
+        store.flush()
+        #expect(store.current == nil)
+        #expect(!FileManager.default.fileExists(atPath: root.appending(path: "\(user.uuidString.lowercased()).json").path()))
+    }
+}
+
+@MainActor
+struct YearReviewTests {
+    @Test func addsUpTheYear() {
+        let run = goal("Run"), read = goal("Read", .dusk)
+        var island = Island(year: 2027, start: CalendarDay("2026-12-01")!, name: "Clover", seed: 7)
+        island.update(counts: [run.id: 5, read.id: 9], goals: [run, read])
+        let monthly: [UUID: [CalendarDay: Int]] = [
+            run.id: [CalendarDay("2026-12-01")!: 2, CalendarDay("2027-05-01")!: 3], read.id: [CalendarDay("2027-05-01")!: 9],
+        ]
+        let review = YearReview(island: island, monthly: monthly, goals: [read])
+        #expect(review.lines.map(\.total) == [9, 5])
+        #expect(review.lines[1].goal == nil)
+        #expect(review.lines[1].months[0] == 2)
+        #expect(review.total == 14)
+        #expect(review.fullestMonth == 5)
+    }
+
+    @Test func findsAFavoriteDayOnlyWhenThereIsOne() {
+        let store = GoalStore(root: nil, server: NoGoalServer())
+        store.open(for: UUID())
+        let run = goal("Run"), read = goal("Read")
+        store.save(run)
+        store.save(read)
+        // 2026-09-01 is a Tuesday.
+        let tuesday = CalendarDay("2026-09-01")!
+        for week in 0..<8 {
+            store.checkOff(run.id, on: tuesday.adding(week * 7))
+            for day in [0, 2, 4] { store.checkOff(read.id, on: tuesday.adding(week * 7 + day)) }
+        }
+        #expect(store.favoriteWeekday(run.id) == 3)
+        #expect(store.favoriteWeekday(read.id) == nil)
+        #expect(store.quietSince(run, today: tuesday.adding(49 + 9)) == nil)
+        #expect(store.quietSince(run, today: tuesday.adding(49 + 10)) == tuesday.adding(49))
+
+        var never = goal("Draw")
+        never.createdAt = tuesday.date()
+        store.save(never)
+        #expect(store.quietSince(never, today: tuesday.adding(9)) == nil)
+        #expect(store.quietSince(never, today: tuesday.adding(10)) == tuesday)
+    }
+}
+
+/// The kittens and the little person, played forward without drawing.
+@MainActor
+struct IslandCatsTests {
+    private func world(_ weather: IslandSky.Weather = .sunny, hour: Float = 14) async -> IslandWorld {
+        let world = IslandWorld()
+        var scene = IslandScene()
+        (scene.sky.weather, scene.sky.hour) = (weather, hour)
+        await world.show(scene, animated: false)
+        return world
+    }
+
+    private func play(_ world: IslandWorld, seconds: Float, until isDone: () -> Bool = { false }) -> Bool {
+        for _ in 0..<Int(seconds * 30) {
+            world.update(1 / 30)
+            if isDone() { return true }
+        }
+        return false
+    }
+
+    @Test func oneNapsOnABellyWhileSomeoneReads() async throws {
+        let world = await world(), life = try #require(world.life), cats = try #require(world.cats)
+        life.start(.grassReading)
+        func isOnBelly() -> Bool { life.isLying && IslandKitten.allCases.contains { simd_distance(cats.spot(of: $0), life.belly) < 0.25 } }
+        #expect(play(world, seconds: 20, until: isOnBelly))
+        // And it gets off again when they stand up.
+        #expect(play(world, seconds: 40) { !life.isLying && !cats.doing.contains(.belly) })
+    }
+
+    @Test func climbsTheRoofAndComesBackDown() async throws {
+        let world = await world(), cats = try #require(world.cats)
+        cats.start(.roof, for: .tabby)
+        #expect(play(world, seconds: 25) { cats.spot(of: .tabby).y > 2.8 })
+        #expect(play(world, seconds: 60) { cats.spot(of: .tabby).y < 1 })
+    }
+
+    /// Ten minutes in each kind of weather: no getting stuck, no walking
+    /// through the house or into the sea.
+    @Test(arguments: [(IslandSky.Weather.sunny, Float(14)), (.rain, 14), (.snow, 21)])
+    func neverGetStuckOrLost(_ weather: IslandSky.Weather, _ hour: Float) async throws {
+        let world = await world(weather, hour: hour), cats = try #require(world.cats)
+        var seen: Set<IslandCats.Doing> = [], since: [Float] = [0, 0], before = cats.doing, longest: Float = 0, farthest = -Float.infinity, isIndoors = false
+        for _ in 0..<(600 * 30) {
+            world.update(1 / 30)
+            for (i, kitten) in IslandKitten.allCases.enumerated() {
+                let doing = cats.doing[i], at = cats.spot(of: kitten)
+                seen.insert(doing)
+                since[i] = doing == before[i] ? since[i] + 1 / 30 : 0
+                longest = max(longest, since[i])
+                farthest = max(farthest, IslandLand.shore(at.x, at.z, IslandLand.main))
+                let local = IslandHome.turned.inverse.act(at - IslandHome.at) / IslandHome.scale
+                isIndoors = isIndoors || (abs(local.x) < 0.95 && abs(local.z) < 0.7 && local.y < 1)
+            }
+            before = cats.doing
+        }
+        #expect(farthest < -0.1)
+        #expect(!isIndoors)
+        #expect(longest < 90)
+        #expect(seen.count >= 6)
+        if weather == .rain { #expect(!seen.contains(.roof)) }
+    }
+
+    @Test func holdStillWhenMotionIsReduced() async throws {
+        let world = await world(), cats = try #require(world.cats)
+        world.isStill = true
+        world.update(1 / 30)
+        let at = cats.spot(of: .black)
+        _ = play(world, seconds: 20)
+        #expect(cats.spot(of: .black) == at)
+    }
+}

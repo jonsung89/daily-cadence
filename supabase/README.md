@@ -21,6 +21,8 @@ These migrations follow [Supabase CLI](https://supabase.com/docs/guides/cli) con
 supabase db push    # applies all unrun migrations to the linked project
 ```
 
+The live project was set up by hand and has no migration history, so there `db push` would run every file again. Run one file with `supabase db query --remote -f <file>` instead.
+
 For ad-hoc / dashboard application: open the SQL editor in the Supabase dashboard and paste the file contents in order. Migrations are idempotent (`if not exists`, `do $$ begin … exception when duplicate_object then null; end $$;`, `drop policy if exists`) so re-running is safe.
 
 ## Schema decisions

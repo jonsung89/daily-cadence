@@ -27,6 +27,8 @@ struct LibraryScreen: View {
                             Label("Recently Deleted", systemImage: "trash")
                         }
                     }
+                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                    ToolbarItem(placement: .topBarTrailing) { ProfileButton() }
                 }
                 .searchable(text: $filter.query, prompt: "Search notes")
         }

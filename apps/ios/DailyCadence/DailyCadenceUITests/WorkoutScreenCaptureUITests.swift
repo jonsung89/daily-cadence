@@ -189,14 +189,6 @@ final class WorkoutScreenCaptureUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 3.0)
             snap(app, "32-dashboard-connected")
         }
-
-        // Week scope.
-        let weekSegment = app.buttons["This Week"].firstMatch
-        if weekSegment.waitForExistence(timeout: 3) {
-            weekSegment.tap()
-            Thread.sleep(forTimeInterval: 1.0)
-            snap(app, "33-dashboard-week")
-        }
     }
 
     @MainActor

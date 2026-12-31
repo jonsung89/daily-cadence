@@ -43,6 +43,15 @@ struct HealthMathTests {
         #expect(byDay == [cal.startOfDay(for: date(21, hour: 12)): 8.0])
     }
 
+    @Test func overlappingSamplesFromOneSourceCountOnce() {
+        let samples = [
+            HealthMath.SleepSample(start: date(20, hour: 23), end: date(21, hour: 7), sourceId: "ring", isAsleep: true),
+            HealthMath.SleepSample(start: date(21, hour: 1), end: date(21, hour: 3), sourceId: "ring", isAsleep: true),
+            HealthMath.SleepSample(start: date(21, hour: 6), end: date(21, hour: 8), sourceId: "ring", isAsleep: true),
+        ]
+        #expect(HealthMath.sleepHoursByDay(samples, calendar: cal) == [cal.startOfDay(for: date(21, hour: 12)): 9.0])
+    }
+
     @Test func multiSourceTakesMaxNotSum() {
         // WHOOP and Watch both recorded the same night. Watch says 7 h
         // (two segments), WHOOP says 7.5 h. Report 7.5 — never 14.5.
@@ -73,15 +82,6 @@ struct HealthMathTests {
         ]
         let byDay = HealthMath.sleepHoursByDay(samples, calendar: cal)
         #expect(byDay.count == 2)
-    }
-
-    // MARK: - Averages
-
-    @Test func averageSkipsNils() throws {
-        let avg = try #require(HealthMath.average([7.0, nil, 8.0, nil]))
-        #expect(abs(avg - 7.5) < 0.001)
-        #expect(HealthMath.average([nil, nil]) == nil)
-        #expect(HealthMath.average([]) == nil)
     }
 
     // MARK: - Activity presentation
