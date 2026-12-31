@@ -1,8 +1,8 @@
 import RealityKit
 import simd
 
-/// Where the island is seen from. It eases between set views, and someone can
-/// turn it with a drag and move closer with a pinch.
+/// Where the island is seen from. It eases between set views, and hands can
+/// move, turn, tilt and zoom it (see `IslandHands`).
 @MainActor
 final class IslandCamera {
     struct View: Equatable {
@@ -29,9 +29,14 @@ final class IslandCamera {
     private var zoomTo: Float = 1
     private var slide = Vec3.zero, slideTo = Vec3.zero
     /// Someone to stay with, and how much closer to be.
-    var following: (() -> (Vec3, Float))?
-    private var tilt: Float = 0
-    private var isHeld = false
+    private(set) var following: (() -> (Vec3, Float))?
+    private var tilt: Float = 0, tiltTo: Float = 0
+    /// Moved by hand, so it stays put until the app moves it again.
+    private var isTaken = false
+    /// The slow drift from side to side.
+    private var sway: Float = 0
+    /// How fast it still moves after letting go, in screens a second.
+    private var gliding = SIMD2<Float>.zero
     private static let field: Float = 26
 
     init() {
@@ -46,61 +51,98 @@ final class IslandCamera {
     func look(_ view: View, animated: Bool = true) {
         self.view = view
         following = nil
-        (zoomTo, slideTo) = (1, .zero)
-        turnTo = 0
+        release()
+        // The short way back, however often it was turned around.
+        turn = remainder(turn, 2 * .pi)
+        (zoomTo, slideTo, turnTo, tiltTo) = (1, .zero, 0, 0)
         if !animated {
             shown = view
-            (zoom, slide, turn, tilt) = (1, .zero, 0, 0)
+            (zoom, slide, turn, tilt, sway) = (1, .zero, 0, 0, 0)
             (hidden, hiddenSide) = (covered, coveredSide)
-            aim(0, isStill: true)
+            aim()
         }
     }
+
+    /// Goes to someone and stays with them, from the side it's seen from now.
+    func follow(_ someone: @escaping () -> (Vec3, Float)) {
+        release()
+        following = someone
+    }
+
+    private func release() { (isTaken, gliding) = (false, .zero) }
 
     private var turnTo: Float = 0
 
     // MARK: Hands
 
-    private var turnFrom: Float = 0, zoomFrom: Float = 1
-
-    func dragBegan() { turnFrom = turn }
-    func dragged(by width: Float) {
-        turn = clamp(turnFrom - width * 0.006, -1.3, 1.3)
-        turnTo = turn
-    }
-
-    func pinchBegan() {
-        (zoomFrom, isHeld) = (zoom, true)
+    /// Stops where it is, for hands to take over.
+    func take() {
+        guard !isTaken else { return }
+        isTaken = true
         following = nil
+        view = shown
+        (zoomTo, slideTo, turnTo, tiltTo) = (zoom, slide, turn, tilt)
     }
 
-    /// Moves closer around the spot under the fingers, given as -1 to 1 across
-    /// and up the screen.
-    func pinched(by scale: Float, around point: SIMD2<Float>) {
-        let before = ground(under: point)
-        zoom = clamp(zoomFrom * scale, 0.7, 7)
-        zoomTo = zoom
-        aim(0, isStill: true)
-        if let before, let after = ground(under: point) {
-            slide.x = clamp(slide.x + clamp(before.x - after.x, -3, 3), -11, 11)
-            slide.z = clamp(slide.z + clamp(before.z - after.z, -3, 3), -9, 8)
+    func stop() { gliding = .zero }
+    func glide(_ speed: SIMD2<Float>) { gliding = simd_clamp(speed, [-4, -4], [4, 4]) }
+
+    /// Moves the island along with a finger. Points are -1 to 1 across and up.
+    func pan(from: SIMD2<Float>, to: SIMD2<Float>) {
+        let far = distance / zoom
+        if let before = ground(under: from), let after = ground(under: to),
+           max(simd_distance(before, entity.position), simd_distance(after, entity.position)) < far * 1.8 {
+            shift(before - after)
+        } else {
+            // In the sky or near the horizon, where a little is a long way.
+            let half = far * tan(Self.field * .pi / 360), yaw = shown.yaw + turn + sway, pitch = shown.pitch + tilt
+            let by = from - to, right = Vec3(cos(yaw), 0, -sin(yaw)), ahead = Vec3(-sin(yaw), 0, -cos(yaw))
+            shift(right * by.x * half * aspect + ahead * by.y * half / max(0.3, sin(pitch)))
         }
-        slideTo = slide
-        aim(0, isStill: true)
     }
 
-    func pinchEnded() { isHeld = false }
+    func turn(by angle: Float) {
+        turn += angle
+        turnTo = turn
+        aim()
+    }
 
-    func zoom(by factor: Float) {
-        following = nil
-        zoomTo = clamp(zoomTo * factor, 0.7, 7)
-        if zoomTo <= 1 { slideTo = .zero }
+    /// From almost level to almost straight down.
+    func tilt(by angle: Float) {
+        tilt = clamp(shown.pitch + tilt + angle, 0.12, 1.25) - shown.pitch
+        tiltTo = tilt
+        aim()
+    }
+
+    /// Zooms and turns around the spot under the fingers, which stays there.
+    func pinch(by scale: Float, twist: Float, from: SIMD2<Float>, to: SIMD2<Float>) {
+        let before = ground(under: from)
+        zoom = limited(zoom * scale)
+        turn += twist
+        (zoomTo, turnTo) = (zoom, turn)
+        aim()
+        if let before, let after = ground(under: to) { shift(simd_clamp(before - after, Vec3(repeating: -3), Vec3(repeating: 3))) }
+    }
+
+    private func shift(_ by: Vec3) {
+        let at = shown.target + slide + by
+        slide = [clamp(at.x, -10, 11) - shown.target.x, slide.y, clamp(at.z, -8, 7) - shown.target.z]
+        slideTo = slide
+        aim()
+    }
+
+    /// Between right up close and the whole island, whatever it's looking at.
+    private func limited(_ zoom: Float) -> Float {
+        clamp(zoom, distance / (distance(of: .all) * 1.1), distance / (distance(of: .home) / 7))
     }
 
     // MARK: Every frame
 
-    private var distance: Float {
+    private var distance: Float { distance(of: shown) }
+
+    private func distance(of view: View) -> Float {
         let t = tan(Self.field * .pi / 360)
-        return max(shown.wide / 2 / (t * aspect * (1 - hiddenSide)), shown.tall / 2 / (t * (1 - hidden)))
+        return max(view.wide / 2 / (t * aspect * (1 - hiddenSide)), view.tall / 2 / (t * (1 - hidden)))
     }
 
     func update(_ dt: Float, time: Float, isStill: Bool) {
@@ -113,22 +155,25 @@ final class IslandCamera {
         turn += (turnTo - turn) * e
         hidden += (covered - hidden) * e
         hiddenSide += (coveredSide - hiddenSide) * e
-        var tiltTo: Float = 0
         if let (at, far) = following?() {
-            zoomTo = clamp(distance / (6.4 * (aspect < 0.8 ? 1.25 : 1) * far), 1, 7)
+            zoomTo = limited(distance / (6.4 * (aspect < 0.8 ? 1.25 : 1) * far))
             slideTo = [at.x - shown.target.x + (far > 1.2 ? 0.5 : 0), 0.85 - shown.target.y + (far - 1) * 1.15, at.z - shown.target.z]
             tiltTo = (far > 1.2 ? 0.15 : 0.42) - shown.pitch
         }
         tilt += (tiltTo - tilt) * min(1, dt * 3)
-        if !isHeld {
-            zoom += (zoomTo - zoom) * q
-            slide += (slideTo - slide) * q
+        zoom += (zoomTo - zoom) * q
+        slide += (slideTo - slide) * q
+        if isStill { sway = 0 } else if !isTaken { sway += (0.07 * sin(time * 0.13) / zoom - sway) * e }
+        if isStill { gliding = .zero } else if gliding != .zero {
+            pan(from: .zero, to: gliding * dt)
+            gliding *= exp(-dt * 5)
+            if simd_length(gliding) < 0.02 { gliding = .zero }
         }
-        aim(time, isStill: isStill || isHeld)
+        aim()
     }
 
-    private func aim(_ time: Float, isStill: Bool) {
-        let d = distance / zoom, pitch = shown.pitch + tilt, yaw = shown.yaw + turn + (isStill ? 0 : 0.07 * sin(time * 0.13) / zoom)
+    private func aim() {
+        let d = distance / zoom, pitch = shown.pitch + tilt, yaw = shown.yaw + turn + sway
         let target = shown.target + slide
         entity.look(at: target, from: target + Vec3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)) * d, relativeTo: nil)
         // A flake or a drop right by the lens would fill the screen.

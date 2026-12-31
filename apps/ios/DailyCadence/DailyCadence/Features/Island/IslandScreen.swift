@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// The whole island. Drag to look around, pinch to move closer, and tap a
-/// tree, a thing or your little person.
+/// The whole island. It moves like a map, and a tree, a thing or your little
+/// person can be tapped. Only its X closes it: a pinch or a swipe down belongs
+/// to the map.
 struct IslandScreen: View {
     let onOpenGoal: (UUID) -> Void
 
@@ -17,6 +18,8 @@ struct IslandScreen: View {
     @State private var name = ""
     /// The year being looked back on.
     @State private var review: Int?
+    /// The camera is staying with the little person.
+    @State private var isWithPerson = false
     /// Just sailed here.
     @State private var hasArrived = false
 
@@ -32,7 +35,7 @@ struct IslandScreen: View {
         ZStack {
             Color(red: 0.55, green: 0.8, blue: 0.86).ignoresSafeArea()
             if stage.isOpen {
-                IslandView(stage: stage, onTap: tap)
+                IslandView(stage: stage, onTap: tap) { if isWithPerson { isWithPerson = false } }
                     .ignoresSafeArea()
                     .opacity(stage.isReady ? 1 : 0)
                     .animation(.easeOut(duration: 0.3), value: stage.isReady)
@@ -45,6 +48,7 @@ struct IslandScreen: View {
                     if sheet == nil { top(island).transition(.opacity) }
                     Spacer()
                     if sheet == nil {
+                        findPerson.frame(maxWidth: .infinity, alignment: .trailing).padding(.bottom, 10)
                         // In a corner on a wide screen, so the island shows.
                         bottom(island)
                             .frame(maxWidth: isWide ? 420 : .infinity)
@@ -152,7 +156,7 @@ struct IslandScreen: View {
             .accessibilityAddTraits(.isHeader)
             Spacer()
             Menu {
-                if stage.visiting == nil {
+                if stage.visiting == nil, store.current != nil {
                     Button("Change your look", systemImage: "person.crop.circle") { openLook() }
                     Button("Rename island", systemImage: "pencil") {
                         name = island.name
@@ -179,6 +183,26 @@ struct IslandScreen: View {
         .foregroundStyle(Color.DS.ink)
     }
 
+    private var findPerson: some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            if finished == nil { tapped = nil }
+            goToPerson()
+        } label: {
+            round("figure.stand").foregroundStyle(isWithPerson ? Color.DS.fgOnAccent : Color.DS.ink)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(isWithPerson ? Glass.regular.tint(Color.DS.sage).interactive() : Self.glass.interactive(), in: .circle)
+        .accessibilityLabel("Find your little person")
+        .accessibilityAddTraits(isWithPerson ? .isSelected : [])
+    }
+
+    private func goToPerson() {
+        let life = stage.world.life
+        stage.world.camera.follow { [weak life] in (life?.place ?? .zero, life?.fun.now?.far ?? 1) }
+        isWithPerson = true
+    }
+
     private func round(_ symbol: String) -> some View {
         Image(systemName: symbol)
             .font(.system(size: 16, weight: .semibold))
@@ -194,6 +218,11 @@ struct IslandScreen: View {
             panel {
                 detail("\(island.name) island, \(String(island.year))", summary(island))
                 wide("Look back at \(String(island.year))") { review = island.year }
+            }
+        } else if store.current == nil {
+            panel {
+                detail("Welcome to your island", "Pick a goal to plant your first tree. Every time you do it, a flower opens here and the tree grows.")
+                wide("Pick a goal") { dismiss() }
             }
         } else if store.nextYear() != nil {
             panel {
@@ -378,12 +407,14 @@ struct IslandScreen: View {
 
     private func look(_ view: IslandCamera.View) {
         tapped = nil
+        isWithPerson = false
         stage.world.camera.look(view)
     }
 
     private func tap(_ what: IslandWorld.Tapped) {
         guard sheet == nil, finished == nil, let island = stage.island else { return }
         let camera = stage.world.camera, life = stage.world.life
+        isWithPerson = false
         switch what {
         case .tree(let index):
             guard index < island.plots.count else { return }
@@ -392,7 +423,7 @@ struct IslandScreen: View {
         case .thing(let item): camera.look(.item(item, hasLand: island.has(.land)))
         case .person:
             life?.hop()
-            camera.following = { [weak life] in (life?.place ?? .zero, life?.fun.now?.far ?? 1) }
+            goToPerson()
         }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         if stage.visiting == nil { tapped = what }
@@ -408,12 +439,14 @@ struct IslandScreen: View {
         store.justBuilt = nil
         tapped = nil
         finished = item
+        isWithPerson = false
         stage.world.camera.look(.item(item, hasLand: store.current?.has(.land) == true))
     }
 
     private func openLook() {
         tapped = nil
         stage.isQuiet = true
+        isWithPerson = false
         stage.world.life?.standForPicture()
         cover(LookEditor.height)
         stage.world.camera.look(.person)
@@ -430,6 +463,7 @@ struct IslandScreen: View {
     private func openBuild() {
         tapped = nil
         stage.isQuiet = true
+        isWithPerson = false
         cover(BuildSheet.height)
         stage.world.camera.look(.home)
         sheet = .build

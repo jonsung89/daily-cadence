@@ -16,12 +16,15 @@ struct IslandCard: View {
 
     var body: some View {
         let stage = IslandStage.shared
-        if let island = IslandStore.shared.current {
+        if let island = IslandStore.shared.shown {
             Button(action: onOpen) {
                 if fillsScreen { whole(island) } else { card(island) }
             }
             .buttonStyle(.plain)
+            // Its place is kept, so what's below doesn't jump.
+            .allowsHitTesting(!isWaiting)
             .accessibilityElement(children: .ignore)
+            .accessibilityHidden(isWaiting)
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel("\(island.name) island")
             .accessibilityValue("\(status(island)). \(island.spoken)")
@@ -34,6 +37,8 @@ struct IslandCard: View {
             .task(id: isVisible) { if isVisible { await stage.keepTime() } }
         }
     }
+
+    private var isWaiting: Bool { IslandStore.shared.isWaiting }
 
     private func card(_ island: Island) -> some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -74,8 +79,8 @@ struct IslandCard: View {
             .overlay {
                 if isVisible, !stage.isOpen, scenePhase != .background {
                     IslandView(stage: stage, isTouchable: false)
-                        .opacity(stage.isReady ? 1 : 0)
-                        .animation(.easeOut(duration: 0.35), value: stage.isReady)
+                        .opacity(stage.isReady && !isWaiting ? 1 : 0)
+                        .animation(.easeOut(duration: 0.35), value: stage.isReady && !isWaiting)
                 }
             }
             .allowsHitTesting(false)
@@ -98,6 +103,7 @@ struct IslandCard: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Color.DS.fg2)
         }
+        .opacity(isWaiting ? 0 : 1)
     }
 
     private func show() {
@@ -112,6 +118,7 @@ struct IslandCard: View {
 
     private func status(_ island: Island) -> String {
         if IslandStore.shared.nextYear() != nil { return "Your year is ready to look back on" }
+        if IslandStore.shared.current == nil { return "Pick a goal to plant your first tree" }
         if !island.hasLook { return "Someone's about to move in" }
         if let build = island.build { return "\(build.item.name), \(island.progress) of \(build.needed)" }
         return "Pick something to build"

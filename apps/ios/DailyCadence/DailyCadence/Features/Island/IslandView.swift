@@ -2,8 +2,8 @@ import Combine
 import RealityKit
 import SwiftUI
 
-/// The island, live. On the full screen, drag to look around and pinch to
-/// move closer.
+/// The island, live. On the full screen it moves like a map. See
+/// `IslandHands`.
 ///
 /// There's a single 3D view, and it moves between the card on the Goals tab
 /// and the full screen. A `RealityView` can't do that: it's rebuilt when it
@@ -13,73 +13,44 @@ struct IslandView: View {
     /// Off for a picture that shouldn't take over scrolling.
     var isTouchable = true
     var onTap: (IslandWorld.Tapped) -> Void = { _ in }
+    /// Moved by hand.
+    var onMove: () -> Void = {}
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isDragging = false
-    @State private var isPinching = false
-
-    private var world: IslandWorld { stage.world }
 
     var body: some View {
-        GeometryReader { space in
-            Seat(view: stage.view)
-                .contentShape(Rectangle())
-                .gesture(drag.simultaneously(with: pinch(in: space.size)), isEnabled: isTouchable)
-                .simultaneousGesture(tap(in: space.size), isEnabled: isTouchable)
-        }
-        .onChange(of: reduceMotion, initial: true) { _, isOn in world.isStill = isOn }
+        Seat(view: stage.view, world: stage.world, isTouchable: isTouchable, onTap: onTap, onMove: onMove)
+            .onChange(of: reduceMotion, initial: true) { _, isOn in stage.world.isStill = isOn }
     }
 
     /// Puts the one view in place and lets go of it again.
     private struct Seat: UIViewRepresentable {
         let view: IslandUIView
+        let world: IslandWorld
+        let isTouchable: Bool
+        let onTap: (IslandWorld.Tapped) -> Void
+        let onMove: () -> Void
 
         func makeUIView(context: Context) -> IslandSeat {
             let seat = IslandSeat()
             seat.accessibilityElementsHidden = true
             seat.island = view
+            seat.isMultipleTouchEnabled = true
+            seat.isUserInteractionEnabled = isTouchable
+            if isTouchable { seat.hands = IslandHands(camera: world.camera) }
             view.isUserInteractionEnabled = false
             view.sit(in: seat)
             return seat
         }
 
-        func updateUIView(_ seat: IslandSeat, context: Context) {}
+        func updateUIView(_ seat: IslandSeat, context: Context) {
+            seat.hands?.onMove = onMove
+            seat.hands?.onTap = { [world, onTap] point in
+                if let tapped = world.tap(at: point) { onTap(tapped) }
+            }
+        }
 
         static func dismantleUIView(_ seat: IslandSeat, coordinator: ()) { seat.island?.leave(seat) }
-    }
-
-    private var drag: some Gesture {
-        DragGesture(minimumDistance: 6)
-            .onChanged { value in
-                guard !isPinching else { return }
-                if !isDragging {
-                    isDragging = true
-                    world.camera.dragBegan()
-                }
-                world.camera.dragged(by: Float(value.translation.width))
-            }
-            .onEnded { _ in isDragging = false }
-    }
-
-    private func pinch(in size: CGSize) -> some Gesture {
-        MagnifyGesture()
-            .onChanged { value in
-                if !isPinching {
-                    isPinching = true
-                    world.camera.pinchBegan()
-                }
-                world.camera.pinched(by: Float(value.magnification), around: Self.point(value.startLocation, in: size))
-            }
-            .onEnded { _ in
-                isPinching = false
-                world.camera.pinchEnded()
-            }
-    }
-
-    private func tap(in size: CGSize) -> some Gesture {
-        SpatialTapGesture().onEnded { value in
-            if let tapped = world.tap(at: Self.point(value.location, in: size)) { onTap(tapped) }
-        }
     }
 
     /// A point on screen as -1 to 1 across and up.
@@ -91,10 +62,37 @@ struct IslandView: View {
 /// A place the live island can be shown in.
 final class IslandSeat: UIView {
     weak var island: IslandUIView?
+    var hands: IslandHands?
+    /// The first two fingers, in the order they came. More are left out.
+    private var fingers: [UITouch] = []
 
     override func layoutSubviews() {
         super.layoutSubviews()
         subviews.forEach { $0.frame = bounds }
+        hands?.size = bounds.size
+    }
+
+    private var points: [CGPoint] { fingers.map { $0.location(in: self) } }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        let new = touches.prefix(2 - fingers.count)
+        guard let hands, let time = touches.first?.timestamp, !new.isEmpty else { return }
+        fingers += new
+        hands.changed(to: points, at: time)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let time = touches.first?.timestamp, fingers.contains(where: touches.contains) else { return }
+        hands?.moved(to: points, at: time)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { lift(touches) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { lift(touches) }
+
+    private func lift(_ touches: Set<UITouch>) {
+        guard let time = touches.first?.timestamp, fingers.contains(where: touches.contains) else { return }
+        fingers.removeAll(where: touches.contains)
+        hands?.changed(to: points, at: time)
     }
 }
 

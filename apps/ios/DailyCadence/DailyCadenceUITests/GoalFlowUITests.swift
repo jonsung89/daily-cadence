@@ -390,6 +390,51 @@ final class GoalFlowUITests: XCTestCase {
         shot("around-7-turned", after: 1)
     }
 
+    /// The full screen moves like a map. Pinching or swiping down used to
+    /// close it; only the X does.
+    @MainActor
+    func testMovesTheIslandLikeAMap() {
+        launch(tab: "goals")
+        let card = app.buttons.matching(NSPredicate(format: "label ENDSWITH ' island'")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        shot("map-0-goals", after: 4)
+        card.tap()
+        let find = app.buttons["Find your little person"].firstMatch
+        XCTAssertTrue(find.waitForExistence(timeout: 5))
+        shot("map-1-home", after: 2)
+        let screen = app.windows.firstMatch
+        func drag(_ from: (CGFloat, CGFloat), _ to: (CGFloat, CGFloat)) {
+            let start = screen.coordinate(withNormalizedOffset: .init(dx: from.0, dy: from.1))
+            start.press(forDuration: 0.05, thenDragTo: screen.coordinate(withNormalizedOffset: .init(dx: to.0, dy: to.1)))
+        }
+        func stays(_ name: String, line: UInt = #line) {
+            shot("map-\(name)", after: 1.2)
+            XCTAssertTrue(find.isHittable, "still open after \(name)", line: line)
+        }
+        screen.pinch(withScale: 0.3, velocity: -3)
+        stays("2-out")
+        screen.pinch(withScale: 0.4, velocity: -8)
+        stays("3-out-again")
+        screen.pinch(withScale: 3, velocity: 3)
+        stays("4-in")
+        drag((0.5, 0.3), (0.5, 0.65))
+        stays("5-down")
+        screen.swipeDown(velocity: .fast)
+        stays("6-swiped-down")
+        drag((0.01, 0.4), (0.8, 0.4))
+        stays("7-from-the-edge")
+        screen.rotate(.pi / 2, withVelocity: 2)
+        stays("8-turned")
+        find.tap()
+        shot("map-9-person", after: 2.5)
+        XCTAssertTrue(find.isSelected)
+        drag((0.5, 0.4), (0.7, 0.45))
+        XCTAssertFalse(find.isSelected)
+        tap("Close")
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        XCTAssertFalse(find.exists)
+    }
+
     /// Out to the sign-in page and back. Its video gives way to
     /// the person's own.
     @MainActor

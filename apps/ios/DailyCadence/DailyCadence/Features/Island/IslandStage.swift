@@ -29,7 +29,7 @@ final class IslandStage {
 
     var island: Island? {
         let store = IslandStore.shared
-        return visiting.flatMap { year in store.islands.first { $0.year == year } } ?? store.current
+        return visiting.flatMap { year in store.islands.first { $0.year == year } } ?? store.shown
     }
 
     /// Call when anything that shows on the island may have changed.

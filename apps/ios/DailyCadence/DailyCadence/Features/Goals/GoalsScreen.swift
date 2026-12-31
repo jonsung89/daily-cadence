@@ -35,7 +35,7 @@ struct GoalsScreen: View {
             .toolbarTitleDisplayMode(floatsOnIsland ? .inline : .large)
             .navigationTitle(floatsOnIsland ? "" : "Goals")
             .toolbar {
-                if floatsOnIsland, verticalSizeClass == .compact, let island = IslandStore.shared.current {
+                if floatsOnIsland, verticalSizeClass == .compact, !IslandStore.shared.isWaiting, let island = IslandStore.shared.shown {
                     ToolbarItem(placement: .topBarLeading) {
                         Button("\(island.name) island") { showsIsland = true }
                     }
@@ -58,7 +58,9 @@ struct GoalsScreen: View {
             openedGoal = nil
         }
         .fullScreenCover(isPresented: $showsIsland) {
-            IslandScreen { path = [$0] }.navigationTransition(.zoom(sourceID: "island", in: zoom))
+            IslandScreen { path = [$0] }
+                .navigationTransition(.zoom(sourceID: "island", in: zoom))
+                .interactiveDismissDisabled()
         }
         .sheet(isPresented: $isAdding) { NewGoalSheet() }
         .sheet(item: $picked) { goal in
@@ -76,7 +78,8 @@ struct GoalsScreen: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if store.loadFailed, store.goals.isEmpty { failed }
-                if store.goals.isEmpty { empty } else { list }
+                if AppPreferencesStore.shared.showsIsland, !isWide { island }
+                if store.goals.isEmpty { empty } else { goals }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, floatsOnIsland ? 16 : 8)
@@ -124,18 +127,11 @@ struct GoalsScreen: View {
         .background(Color.DS.bg2, in: .rect(cornerRadius: 12))
     }
 
-    private var list: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            if AppPreferencesStore.shared.showsIsland, !isWide { island }
-            goals
-        }
-    }
-
     private var isWide: Bool { WideLayout.hasRoomForTwo(width) }
 
     /// On a wide screen the island fills the page and the goals float over it.
     private var floatsOnIsland: Bool {
-        isWide && AppPreferencesStore.shared.showsIsland && !GoalStore.shared.goals.isEmpty && IslandStore.shared.current != nil
+        isWide && AppPreferencesStore.shared.showsIsland && IslandStore.shared.shown != nil
     }
 
     private var island: some View {
