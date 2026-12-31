@@ -39,7 +39,7 @@ enum DemoWeekSeeder {
         notes.append(MockNote(occurredAt: day(0, 10, 15), type: .meal,
             content: .list(title: "Farmers market haul", items: ["Heirloom tomatoes", "Sourdough", "Peaches", "Basil", "Eggs"])))
         notes.append(MockNote(occurredAt: day(0, 16, 30), type: .activity,
-            content: .text(title: "Long walk · 4.1 mi", message: AttributedString("River loop with Sarah. Golden hour the whole way back."))))
+            content: .text(title: "Long walk · 4.1 mi", message: "River loop with Sarah. Golden hour the whole way back.")))
         notes.append(MockNote(occurredAt: day(0, 21, 45), type: .mood,
             content: .quote(text: "Slow mornings fix more than I give them credit for.")))
 
@@ -47,7 +47,7 @@ enum DemoWeekSeeder {
         notes.append(MockNote(occurredAt: day(1, 6, 50), type: .sleep,
             content: .stat(title: "Slept", value: "7h 10m", sub: "Up before the alarm.")))
         notes.append(MockNote(occurredAt: day(1, 7, 30), type: .workout,
-            content: .text(title: "Push day", message: AttributedString("Bench moving well. Shoulder felt fine on overhead.")),
+            content: .text(title: "Push day", message: "Bench moving well. Shoulder felt fine on overhead."),
             tags: ["push"],
             workoutEntries: [
                 WorkoutEntry(name: "Bench Press", sets: [
@@ -79,20 +79,20 @@ enum DemoWeekSeeder {
             ],
             workoutDurationSeconds: 58 * 60))
         notes.append(MockNote(occurredAt: day(1, 12, 30), type: .meal,
-            content: .text(title: "Meal prep lunch", message: AttributedString("Chicken, rice, broccoli x4 containers. Future me says thanks."))))
+            content: .text(title: "Meal prep lunch", message: "Chicken, rice, broccoli x4 containers. Future me says thanks.")))
         notes.append(MockNote(occurredAt: day(1, 21, 30), type: .book,
-            content: .text(title: "Project Hail Mary · ch. 12-15", message: AttributedString("Rocky is the best character in years. One more chapter turned into three."))))
+            content: .text(title: "Project Hail Mary · ch. 12-15", message: "Rocky is the best character in years. One more chapter turned into three.")))
 
         // ---- Tuesday (2): pets + recipe + photo
         notes.append(MockNote(occurredAt: day(2, 7, 5), type: .sleep,
             content: .stat(title: "Slept", value: "6h 45m", sub: "Late night reading. Worth it.")))
         notes.append(MockNote(occurredAt: day(2, 9, 0), type: .pets,
-            content: .text(title: "Miso · vet checkup", message: AttributedString("Annual exam clean. 11.2 lb, down half a pound. Rabies booster next visit.")),
+            content: .text(title: "Miso · vet checkup", message: "Annual exam clean. 11.2 lb, down half a pound. Rabies booster next visit."),
             tags: ["pets-vet"]))
         notes.append(MockNote(occurredAt: day(2, 13, 10), type: .meal,
-            content: .text(title: "Kimchi fried rice", message: AttributedString("Used the overripe kimchi. Fried egg on top, gochujang butter."))))
+            content: .text(title: "Kimchi fried rice", message: "Used the overripe kimchi. Fried egg on top, gochujang butter.")))
         notes.append(MockNote(occurredAt: day(2, 19, 0), type: .recipe,
-            content: .text(title: "Gochujang butter noodles", message: AttributedString("3 tbsp butter, 1 tbsp gochujang, splash of pasta water, honey. 10 minutes flat. Keeper.")),
+            content: .text(title: "Gochujang butter noodles", message: "3 tbsp butter, 1 tbsp gochujang, splash of pasta water, honey. 10 minutes flat. Keeper."),
             tags: ["weeknight"]))
         if let sunset = renderedPhoto(kind: .sunset) {
             notes.append(MockNote(occurredAt: day(2, 20, 25), type: .media,
@@ -100,15 +100,15 @@ enum DemoWeekSeeder {
                     aspectRatio: 4.0/3.0, caption: "Balcony sunset. No filter.", capturedAt: day(2, 20, 24)))))
         }
         notes.append(MockNote(occurredAt: day(2, 22, 10), type: .mood,
-            content: .text(title: "Content", message: AttributedString("Quiet day. The good kind of tired."))))
+            content: .text(title: "Content", message: "Quiet day. The good kind of tired.")))
 
         // ---- Wednesday (3): today-ish (fills around existing dev data)
         notes.append(MockNote(occurredAt: day(3, 6, 55), type: .sleep,
             content: .stat(title: "Slept", value: "7h 32m", sub: "Solid. One wake around 3.")))
         notes.append(MockNote(occurredAt: day(3, 12, 45), type: .meal,
-            content: .text(title: "Chipotle bowl", message: AttributedString("Double chicken, no rice regrets."))))
+            content: .text(title: "Chipotle bowl", message: "Double chicken, no rice regrets.")))
         notes.append(MockNote(occurredAt: day(3, 15, 20), type: .general,
-            content: .text(title: "App idea", message: AttributedString("Weekly review screen: pull the week's workouts, meals, moods into one recap card. Sunday evening ritual."))))
+            content: .text(title: "App idea", message: "Weekly review screen: pull the week's workouts, meals, moods into one recap card. Sunday evening ritual.")))
         if let latte = renderedPhoto(kind: .latte) {
             notes.append(MockNote(occurredAt: day(3, 10, 5), type: .media,
                 content: .media(MediaPayload(kind: .image, data: latte, posterData: nil,
@@ -117,15 +117,15 @@ enum DemoWeekSeeder {
 
         // ---- Thursday (4): appointment reminder (future)
         notes.append(MockNote(occurredAt: day(4, 14, 0), type: .appointment,
-            content: .text(title: "Dentist · cleaning", message: AttributedString("Ask about the night guard.")),
+            content: .text(title: "Dentist · cleaning", message: "Ask about the night guard."),
             notificationOffsets: [1440, 60],
             tags: ["dental"]))
         notes.append(MockNote(occurredAt: day(4, 18, 30), type: .activity,
-            content: .text(title: "Evening run · 5k planned", message: AttributedString("Easy pace, new shoes' first outing."))))
+            content: .text(title: "Evening run · 5k planned", message: "Easy pace, new shoes' first outing.")))
 
         // ---- Friday (5): milestone + dinner
         notes.append(MockNote(occurredAt: day(5, 19, 0), type: .milestone,
-            content: .text(title: "3 years lifting", message: AttributedString("Started with the empty bar in 2023. Squat went 45 → 225.")),
+            content: .text(title: "3 years lifting", message: "Started with the empty bar in 2023. Squat went 45 → 225."),
             notificationOffsets: [1440],
             repeatRule: RepeatRule(kind: .yearly),
             tags: ["gym"]))
@@ -134,7 +134,7 @@ enum DemoWeekSeeder {
 
         // ---- Saturday (6): hike plan
         notes.append(MockNote(occurredAt: day(6, 9, 0), type: .activity,
-            content: .text(title: "Hike · Eagle Peak trail", message: AttributedString("6.2 mi, 1,400 ft gain. Pack layers, summit wind is real.")),
+            content: .text(title: "Hike · Eagle Peak trail", message: "6.2 mi, 1,400 ft gain. Pack layers, summit wind is real."),
             notificationOffsets: [720],
             tags: ["travel"]))
 

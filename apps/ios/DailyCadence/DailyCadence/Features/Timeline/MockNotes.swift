@@ -131,6 +131,11 @@ struct MockNote: Identifiable, Hashable, Codable {
     /// `notes.pinned_at`; `PinStore` is the live source the cards read.
     var pinnedAt: Date? = nil
 
+    /// Where the user put this card among its day's cards, or `nil` if the
+    /// day hasn't been rearranged since the note was added. Mirrors
+    /// `notes.position`. See `CardOrder`.
+    var position: Double? = nil
+
     /// Server columns this device couldn't read: a background whose photo
     /// failed to download, or data written by a newer app version. The note
     /// shows without them, and saving it must leave them alone rather than
@@ -234,7 +239,10 @@ struct MockNote: Identifiable, Hashable, Codable {
             id: Self.nextOccurrenceId(for: id),
             occurredAt: rule.nextOccurrence(after: occurredAt, notBefore: now, calendar: calendar),
             type: type,
-            content: content,
+            content: {
+                if case .text(let title, let body) = content { return .text(title: title, body: body.unchecked) }
+                return content
+            }(),
             background: background,
             titleStyle: titleStyle,
             notificationOffsets: notificationOffsets,
@@ -343,22 +351,9 @@ struct MockNote: Identifiable, Hashable, Codable {
         return img
     }
 
-    /// One-step resolution to the renderable background style. This is what
-    /// `NoteCard` / `KeepCard` consume — they don't know about
-    /// `MockNote.Background`, only `NoteBackgroundStyle`. Stale swatch ids
-    /// degrade to `.none` so cards fall back to their default surface.
-    var resolvedBackgroundStyle: NoteBackgroundStyle {
-        guard let background else { return .none }
-        switch background {
-        case .color(let swatchId):
-            if let swatch = PaletteRepository.shared.swatch(id: swatchId) {
-                return .color(swatch)
-            }
-            return .none
-        case .image(let img):
-            return .image(data: img.imageData, opacity: img.opacity, cacheKey: img.cacheKey)
-        }
-    }
+    /// What `NoteCard` and `KeepCard` draw. An id this version doesn't know
+    /// becomes `.none`, so the card falls back to its default surface.
+    var resolvedBackgroundStyle: NoteBackgroundStyle { NoteBackgroundStyle(background) }
 
     // MARK: - Timeline-view degradation
     //
@@ -367,7 +362,7 @@ struct MockNote: Identifiable, Hashable, Codable {
 
     var timelineTitle: String {
         switch content {
-        case .text(let title, _):     return title
+        case .text(let title, let body): return title.isEmpty ? body.firstWords : title
         case .stat(let title, _, _):  return title
         case .list(let title, _):     return title
         case .quote(let text):        return "\u{201C}\(text)\u{201D}"
@@ -375,26 +370,24 @@ struct MockNote: Identifiable, Hashable, Codable {
         }
     }
 
-    /// Secondary line for the timeline view. Returns `AttributedString?` so
-    /// rich-text messages keep their per-run styling when collapsed onto the
-    /// timeline; the synthesized lines for stat/list variants wrap plain
-    /// strings (no attributes), which `Text(_: AttributedString)` renders the
-    /// same as a normal `Text(_: String)`.
-    ///
-    /// **Phase E.5.18 — block-aware.** For `.text` content, this collapses
-    /// the body's paragraph blocks into a single AttributedString
-    /// (separated by spaces). Inline media blocks are skipped — Timeline's
-    /// `NoteCard` doesn't render the inline images for text notes; the
-    /// full block layout is for the Board / Cards view.
-    var timelineMessage: AttributedString? {
+    /// Empty when the title would only repeat the first words of the text.
+    var cardTitle: String {
+        if case .text(let title, _) = content { return title }
+        return timelineTitle
+    }
+
+    /// The note's words without styles, for search, suggestions and one-line
+    /// previews. Photos are left out.
+    var timelineMessage: String? {
         switch content {
         case .text(_, let body):
-            return Self.flattenParagraphs(body)
+            let words = body.compactMap(\.text?.text).filter { !$0.isEmpty }
+            return words.isEmpty ? nil : words.joined(separator: "\n")
         case .stat(_, let value, let sub):
-            if let sub { return AttributedString("\(value) · \(sub)") }
-            return AttributedString(value)
+            if let sub { return "\(value) · \(sub)" }
+            return value
         case .list(_, let items):
-            return AttributedString(items.joined(separator: " · "))
+            return items.joined(separator: " · ")
         case .quote:
             return nil
         case .media:
@@ -405,32 +398,23 @@ struct MockNote: Identifiable, Hashable, Codable {
         }
     }
 
-    /// Concatenates every paragraph block's AttributedString into one,
-    /// separated by a single space (so multi-paragraph notes read as a
-    /// single line on the dense timeline rail). Returns nil when the
-    /// body has no non-empty paragraphs.
-    private static func flattenParagraphs(_ body: [TextBlock]) -> AttributedString? {
-        var combined = AttributedString("")
-        var didAppend = false
-        for block in body {
-            guard case .paragraph(let text) = block.kind, !text.characters.isEmpty else {
-                continue
-            }
-            if didAppend {
-                combined.append(AttributedString(" "))
-            }
-            combined.append(text)
-            didAppend = true
-        }
-        return didAppend ? combined : nil
-    }
-
     /// Inline media blocks for the `.text` body (Phase E.5.18). Used by
     /// the Board card scaffold to render the block list. Empty for
     /// non-text content variants.
     var textBodyBlocks: [TextBlock] {
         if case .text(_, let body) = content { return body }
         return []
+    }
+
+    /// What a Timeline card shows under its title. Older notes that hold a
+    /// number or a list get it as one line of text.
+    var timelineBlocks: [TextBlock] {
+        switch content {
+        case .text(_, let body): return body
+        case .stat, .list, .quote, .media:
+            guard let message = timelineMessage else { return [] }
+            return [TextBlock(id: id, kind: .paragraph(RichText(message)))]
+        }
     }
 
     /// Convenience accessor for the media payload, when this note is one.
@@ -475,9 +459,9 @@ extension MockNote.Content {
     /// Wraps the message into a single `.paragraph` block. Lets seed
     /// data, tests, and editor save paths that pre-date the block model
     /// keep their `text(title:message:)` call shape unchanged.
-    static func text(title: String, message: AttributedString? = nil) -> Self {
+    static func text(title: String, message: RichText? = nil) -> Self {
         let blocks: [TextBlock]
-        if let message, !message.characters.isEmpty {
+        if let message, !message.isEmpty {
             blocks = [.paragraph(message)]
         } else {
             blocks = []
@@ -514,7 +498,7 @@ enum MockNotes {
             type: .workout,
             content: .text(
                 title: "Easy run · 35 min",
-                message: AttributedString("Felt strong. Legs tight early on. Sunrise over the reservoir, cool air.")
+                message: "Felt strong. Legs tight early on. Sunrise over the reservoir, cool air."
             )
         ),
         MockNote(
@@ -530,12 +514,12 @@ enum MockNotes {
         MockNote(
             occurredAt: todayAt(12, 40),
             type: .meal,
-            content: .text(title: "Lunch", message: AttributedString("Grain bowl, salmon, greens, tahini."))
+            content: .text(title: "Lunch", message: "Grain bowl, salmon, greens, tahini.")
         ),
         MockNote(
             occurredAt: todayAt(15, 15),
             type: .activity,
-            content: .text(title: "Walk · 2.3 mi", message: AttributedString("Park loop with a podcast."))
+            content: .text(title: "Walk · 2.3 mi", message: "Park loop with a podcast.")
         ),
         MockNote(
             occurredAt: todayAt(18, 20),
@@ -545,12 +529,12 @@ enum MockNotes {
         MockNote(
             occurredAt: todayAt(21, 30),
             type: .mood,
-            content: .text(title: "Wound down easy", message: AttributedString("Read a few chapters. Early bedtime."))
+            content: .text(title: "Wound down easy", message: "Read a few chapters. Early bedtime.")
         ),
         MockNote(
             occurredAt: todayAt(22, 2),
             type: .sleep,
-            content: .text(title: "Lights out", message: AttributedString("Planning 7h again."))
+            content: .text(title: "Lights out", message: "Planning 7h again.")
         ),
     ]
 }
@@ -568,9 +552,9 @@ extension MockNotes {
             occurredAt: todayAt(8, 15),
             type: .workout,
             content: .text(title: "Morning run", body: [
-                .paragraph(AttributedString("Felt strong this morning, sun was just over the trees.")),
+                .paragraph("Felt strong this morning, sun was just over the trees."),
                 .media(payload, size: size),
-                .paragraph(AttributedString("Cooled down with a slow loop around the block.")),
+                .paragraph("Cooled down with a slow loop around the block."),
             ])
         )
     }

@@ -20,14 +20,12 @@ import Supabase
 enum NotesRepositoryError: Error, LocalizedError {
     case authNotReady
     case unknownNoteTypeSlug(String)
-    case unknownNoteTypeId(UUID)
     case mediaMissing
 
     var errorDescription: String? {
         switch self {
         case .authNotReady:                 return "Auth not ready"
         case .unknownNoteTypeSlug(let s):   return "Unknown note type slug '\(s)'"
-        case .unknownNoteTypeId(let id):    return "Unknown note type id \(id)"
         case .mediaMissing:                 return "A photo or video in this note has no data to upload"
         }
     }
@@ -38,9 +36,10 @@ final class NotesRepository {
 
     private let log = Logger(subsystem: "com.jonsung.DailyCadence", category: "NotesRepository")
 
-    /// Cached `slug → id` and `id → slug` for `note_types`. The migration seeds
-    /// system rows with stable slugs that match `NoteType.rawValue`, so this
-    /// loads once and stays valid for the session.
+    /// Cached `slug → id` and `id → slug` for the built-in `note_types`. The
+    /// migrations seed them with stable slugs that match `NoteType.rawValue`,
+    /// so this loads once and stays valid for the session. The user's own are
+    /// known by their id and don't need it.
     private var noteTypeIdBySlug: [String: UUID] = [:]
     private var noteTypeSlugById: [UUID: String] = [:]
     private var typesLoaded = false
@@ -76,8 +75,6 @@ final class NotesRepository {
     /// so the server-side comparison matches what the user perceives as
     /// "that day" regardless of where they're physically located.
     ///
-    /// Notes with unknown `type_id` (e.g., a custom type that didn't load
-    /// in this session) are logged and skipped — better than crashing.
     func fetchForDay(userId: UUID, day: Date) async throws -> [MockNote] {
         try await ensureNoteTypesLoaded()
         let cal = Calendar.current
@@ -242,10 +239,8 @@ final class NotesRepository {
 
     /// Calendar tab — per-day note-type presence for the local-calendar
     /// month containing `month`. One narrow query (`occurred_at, type_id`)
-    /// per month; rows map through the slug cache to `NoteType` and
-    /// collapse into a per-day set for the grid's pigment dots. Unknown
-    /// type ids (custom types, future system types) are skipped — a dot
-    /// legend can't render a type this build doesn't know.
+    /// per month; the rows collapse into a per-day set of types for the
+    /// grid's pigment dots.
     func fetchMonthTypeSummary(userId: UUID, month: Date) async throws -> [Date: Set<NoteType>] {
         try await ensureNoteTypesLoaded()
         struct SummaryRow: Decodable {
@@ -266,11 +261,8 @@ final class NotesRepository {
             .value
         var result: [Date: Set<NoteType>] = [:]
         for row in rows {
-            guard let occurredAt = row.occurred_at,
-                  let slug = noteTypeSlugById[row.type_id],
-                  let type = NoteType(rawValue: slug)
-            else { continue }
-            result[cal.startOfDay(for: occurredAt), default: []].insert(type)
+            guard let occurredAt = row.occurred_at else { continue }
+            result[cal.startOfDay(for: occurredAt), default: []].insert(type(for: row.type_id))
         }
         log.info("Month summary \(start): \(result.count) active days from \(rows.count) notes")
         return result
@@ -313,8 +305,7 @@ final class NotesRepository {
                 .range(from: from, to: to)
         }
         return rows.compactMap { row in
-            guard let at = row.occurred_at, let type = noteTypeSlugById[row.type_id].flatMap(NoteType.init) else { return nil }
-            return .init(at: at, type: type)
+            row.occurred_at.map { .init(at: $0, type: type(for: row.type_id)) }
         }
     }
 
@@ -341,7 +332,7 @@ final class NotesRepository {
                 stat = try? box.decode(String.self, forKey: .stat)
             }
         }
-        let ids = types.compactMap { noteTypeIdBySlug[$0.rawValue] }
+        let ids = try types.map(typeId(for:))
         let rows: [Row] = try await fetchAllPages { from, to in
             client.from("notes").select("occurred_at, type_id, title, details:structured_data->details, stat:structured_data->>value")
                 .eq("user_id", value: userId)
@@ -353,8 +344,8 @@ final class NotesRepository {
                 .range(from: from, to: to)
         }
         return rows.compactMap { row in
-            guard let at = row.occurred_at, let type = noteTypeSlugById[row.type_id].flatMap(NoteType.init) else { return nil }
-            return LookBackNote(occurredAt: at, type: type, title: row.title ?? "", details: row.details, stat: row.stat)
+            guard let at = row.occurred_at else { return nil }
+            return LookBackNote(occurredAt: at, type: type(for: row.type_id), title: row.title ?? "", details: row.details, stat: row.stat)
         }
     }
 
@@ -437,18 +428,19 @@ final class NotesRepository {
         return !rows.isEmpty
     }
 
-    /// Writes only the timestamp columns in `change`: done, cancelled,
-    /// pinned, deleted. Kept out of `update` so saving an edit never
+    /// Writes only the columns in `change`: done, cancelled, pinned, deleted
+    /// and the card's position. Kept out of `update` so saving an edit never
     /// disturbs them.
     func updateStatus(noteId: UUID, _ change: NoteStatusChange) async throws {
-        // A dictionary with optional values encodes `nil` as an explicit
-        // null, which is what empties a column. A struct with optional
-        // properties would leave those keys out and change nothing.
-        var patch: [String: Date?] = [:]
-        if let value = change.completedAt { patch["completed_at"] = .some(value.date) }
-        if let value = change.cancelledAt { patch["cancelled_at"] = .some(value.date) }
-        if let value = change.pinnedAt { patch["pinned_at"] = .some(value.date) }
-        if let value = change.deletedAt { patch["deleted_at"] = .some(value.date) }
+        // `nil` goes out as an explicit null, which is what empties a column.
+        // A struct with optional properties would leave those keys out and
+        // change nothing.
+        var patch: [String: NoteStatusColumn] = [:]
+        if let value = change.completedAt { patch["completed_at"] = .date(value.date) }
+        if let value = change.cancelledAt { patch["cancelled_at"] = .date(value.date) }
+        if let value = change.pinnedAt { patch["pinned_at"] = .date(value.date) }
+        if let value = change.deletedAt { patch["deleted_at"] = .date(value.date) }
+        if let position = change.position { patch["position"] = .number(position.value) }
         guard !patch.isEmpty else { return }
         try await client.from("notes").update(patch).eq("id", value: noteId).execute()
         log.info("Updated status: id=\(noteId) fields=\(patch.keys.sorted().joined(separator: ","))")
@@ -655,13 +647,25 @@ final class NotesRepository {
         log.info("Loaded \(rows.count) system note_types")
     }
 
+    private func typeId(for type: NoteType) throws -> UUID {
+        if case .custom(let id) = type { return id }
+        guard let id = noteTypeIdBySlug[type.rawValue] else {
+            throw NotesRepositoryError.unknownNoteTypeSlug(type.rawValue)
+        }
+        return id
+    }
+
+    /// The user's own types, and built-in ones from a newer version, come
+    /// back by id. Saving the note then keeps the type it had.
+    private func type(for id: UUID) -> NoteType {
+        noteTypeSlugById[id].flatMap(NoteType.init(rawValue:)) ?? NoteTypeStore.shared.current(.custom(id))
+    }
+
     // MARK: - Encode (client → server)
 
     private func encode(_ note: MockNote, userId: UUID) async throws -> NoteRowWrite {
         try await ensureNoteTypesLoaded()
-        guard let typeId = noteTypeIdBySlug[note.type.rawValue] else {
-            throw NotesRepositoryError.unknownNoteTypeSlug(note.type.rawValue)
-        }
+        let typeId = try typeId(for: note.type)
         let title: String?
         var body: [BodyBlockDTO] = []
         let structuredPayload: StructuredDataDTO.Payload?
@@ -883,13 +887,12 @@ final class NotesRepository {
 
     private func encodeBlock(_ block: TextBlock, userId: UUID) async throws -> BodyBlockDTO? {
         switch block.kind {
-        case .paragraph(let attr):
-            // Phase E.2 polish (fontId / colorId AttributedStringKeys) lands
-            // separately. For now paragraphs persist as plain text, losing
-            // per-run styling on the round-trip.
-            return .paragraph(text: String(attr.characters))
+        case .paragraph(let text):
+            return .paragraph(text)
         case .media(let payload, let size):
-            return try await encodeMediaBlock(payload, userId: userId, size: size)
+            return try await encodeMediaBlock(payload, userId: userId, size: size, placement: block.placement)
+        case .unsupported(let json):
+            return .unsupported(try JSONDecoder().decode(AnyJSON.self, from: json))
         }
     }
 
@@ -898,7 +901,8 @@ final class NotesRepository {
     private func encodeMediaBlock(
         _ payload: MediaPayload,
         userId: UUID,
-        size: MediaBlockSize?
+        size: MediaBlockSize?,
+        placement: MediaPlacement? = nil
     ) async throws -> BodyBlockDTO {
         let uploaded = try await uploadIfNeeded(payload, userId: userId)
         return .media(MediaBlockDTO(
@@ -909,7 +913,8 @@ final class NotesRepository {
             size: size?.rawValue,
             ref: uploaded.ref,
             posterRef: uploaded.posterRef,
-            thumbnailRef: uploaded.thumbnailRef
+            thumbnailRef: uploaded.thumbnailRef,
+            placement: placement
         ))
     }
 
@@ -977,12 +982,7 @@ final class NotesRepository {
     /// - Parameter backgrounds: Already fetched ones to choose from. Without
     ///   it the note's own background is fetched, photo included.
     private func decode(_ row: NoteRow, backgrounds: [UUID: MockNote.Background]? = nil) async -> MockNote? {
-        guard let slug = noteTypeSlugById[row.type_id],
-              let type = NoteType(rawValue: slug)
-        else {
-            log.warning("Skipping note \(row.id): unresolved type_id=\(row.type_id)")
-            return nil
-        }
+        let type = type(for: row.type_id)
 
         // Workout entries ride structured_data but the note's *content*
         // is still text-shaped (title + body blocks) — pull them out
@@ -1034,10 +1034,12 @@ final class NotesRepository {
                 let id = MockNote.itemId(noteId: row.id, index: index)
                 switch dto {
                 case .paragraph(let text):
-                    return TextBlock(id: id, kind: .paragraph(AttributedString(text)))
+                    return TextBlock(id: id, kind: .paragraph(text))
                 case .media(let m):
                     let size = m.size.flatMap(MediaBlockSize.init(rawValue:)) ?? .medium
-                    return TextBlock(id: id, kind: .media(m.toPayload(), size: size))
+                    return TextBlock(id: id, kind: .media(m.toPayload(), size: size), placement: m.placement)
+                case .unsupported(let json):
+                    return TextBlock(id: id, kind: .unsupported((try? JSONEncoder().encode(json)) ?? Data()))
                 }
             }
             content = .text(title: row.title ?? "", body: blocks)
@@ -1075,6 +1077,7 @@ final class NotesRepository {
             details: row.structured_data?.details
         )
         note.pinnedAt = row.pinned_at
+        note.position = row.position
         note.unreadColumns = unread
         return note
     }
@@ -1167,6 +1170,19 @@ private struct BackgroundRowInsert: Encodable {
     let opacity: Double
 }
 
+/// A value for `updateStatus`. `nil` is written as null.
+private nonisolated enum NoteStatusColumn: Encodable {
+    case date(Date?), number(Double?)
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .date(let date): try container.encode(date)
+        case .number(let number): try container.encode(number)
+        }
+    }
+}
+
 /// A note's content columns, for both insert and update. `id` is
 /// **client-supplied** (matches `MockNote.id`), so the optimistic UI never
 /// has to swap in a server-assigned one.
@@ -1177,7 +1193,7 @@ private struct BackgroundRowInsert: Encodable {
 /// background would never reach the server.
 ///
 /// Not written here: `created_at` / `updated_at` (server-generated),
-/// `position`, and the status columns (see `updateStatus`).
+/// `position` and the status columns (see `updateStatus`).
 private struct NoteRowWrite: Encodable {
     let id: UUID
     let user_id: UUID
@@ -1230,13 +1246,16 @@ private struct NoteRowWrite: Encodable {
 /// the schema vocab (`kind` for JSONB shapes; `type` reserved for note
 /// category).
 private enum BodyBlockDTO: Codable, Hashable {
-    case paragraph(text: String)
+    case paragraph(RichText)
     case media(MediaBlockDTO)
+    /// From a newer version of the app. Written back as it was.
+    case unsupported(AnyJSON)
 
     private enum CodingKeys: String, CodingKey {
-        case kind, text
+        case kind, text, rich
         // Media block fields (flattened into the same object as `kind`):
         case mediaKind, aspect, caption, capturedAt, size, ref, posterRef, thumbnailRef
+        case group, layout, side
     }
 
     private enum Kind: String, Codable {
@@ -1245,12 +1264,16 @@ private enum BodyBlockDTO: Codable, Hashable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        // Default to .paragraph on unknown kinds so an admin-panel addition
-        // doesn't crash old clients.
-        let kind = (try? c.decode(Kind.self, forKey: .kind)) ?? .paragraph
+        guard let kind = try? c.decode(Kind.self, forKey: .kind) else {
+            self = .unsupported(try AnyJSON(from: decoder))
+            return
+        }
         switch kind {
         case .paragraph:
-            self = .paragraph(text: try c.decodeIfPresent(String.self, forKey: .text) ?? "")
+            self = .paragraph(RichText(
+                try c.decodeIfPresent(String.self, forKey: .text) ?? "",
+                styles: try? c.decodeIfPresent(RichText.Styles.self, forKey: .rich)
+            ))
         case .media:
             self = .media(MediaBlockDTO(
                 mediaKind: (try? c.decode(MediaPayload.Kind.self, forKey: .mediaKind)) ?? .image,
@@ -1260,17 +1283,28 @@ private enum BodyBlockDTO: Codable, Hashable {
                 size: try c.decodeIfPresent(String.self, forKey: .size),
                 ref: try c.decodeIfPresent(MediaRef.self, forKey: .ref),
                 posterRef: try c.decodeIfPresent(MediaRef.self, forKey: .posterRef),
-                thumbnailRef: try c.decodeIfPresent(MediaRef.self, forKey: .thumbnailRef)
+                thumbnailRef: try c.decodeIfPresent(MediaRef.self, forKey: .thumbnailRef),
+                placement: (try? c.decodeIfPresent(MediaPlacement.Layout.self, forKey: .layout)).map { layout in
+                    MediaPlacement(
+                        group: try? c.decodeIfPresent(UUID.self, forKey: .group), layout: layout,
+                        side: try? c.decodeIfPresent(MediaPlacement.Side.self, forKey: .side)
+                    )
+                }
             ))
         }
     }
 
     func encode(to encoder: Encoder) throws {
+        // Before asking for a container, which would make this an empty object.
+        if case .unsupported(let json) = self { return try json.encode(to: encoder) }
         var c = encoder.container(keyedBy: CodingKeys.self)
         switch self {
         case .paragraph(let text):
             try c.encode(Kind.paragraph, forKey: .kind)
-            try c.encode(text, forKey: .text)
+            try c.encode(text.text, forKey: .text)
+            try c.encodeIfPresent(text.styles, forKey: .rich)
+        case .unsupported:
+            break
         case .media(let m):
             try c.encode(Kind.media, forKey: .kind)
             try c.encode(m.mediaKind, forKey: .mediaKind)
@@ -1281,6 +1315,9 @@ private enum BodyBlockDTO: Codable, Hashable {
             try c.encodeIfPresent(m.ref, forKey: .ref)
             try c.encodeIfPresent(m.posterRef, forKey: .posterRef)
             try c.encodeIfPresent(m.thumbnailRef, forKey: .thumbnailRef)
+            try c.encodeIfPresent(m.placement?.group, forKey: .group)
+            try c.encodeIfPresent(m.placement?.layout, forKey: .layout)
+            try c.encodeIfPresent(m.placement?.side, forKey: .side)
         }
     }
 }
@@ -1303,6 +1340,7 @@ private struct MediaBlockDTO: Codable, Hashable {
     /// Phase F.1.1b — small image thumbnail ref. Set for image notes;
     /// nil for video (use `posterRef`). Cards prefer this over `ref`.
     let thumbnailRef: MediaRef?
+    let placement: MediaPlacement?
 
     /// Reconstruct an in-memory `MediaPayload` for a fetched note. Bytes
     /// are nil; refs drive lazy resolution via `MediaResolver`.

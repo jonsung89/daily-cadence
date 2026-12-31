@@ -1,0 +1,39 @@
+{
+  "designs": [
+    {"id": "design.kittens", "name": "Kittens", "light": "#FBF5EC", "dark": "#3B322C", "subjectHeight": 222, "pageLift": 50},
+    {"id": "design.lined", "name": "Lined", "light": "#FFFDF8", "dark": "#24211D", "repeats": true},
+    {"id": "design.dots", "name": "Dotted", "light": "#FBFAF7", "dark": "#23201C", "repeats": true},
+    {"id": "design.gingham", "name": "Gingham", "light": "#FFF9F7", "dark": "#2A2020", "repeats": true},
+    {"id": "design.hills", "name": "Hills", "light": "#EEF4F0", "dark": "#1C2522"},
+    {"id": "design.sea", "name": "Sea", "light": "#EDF6F8", "dark": "#17242A"},
+    {"id": "design.clouds", "name": "Clouds", "light": "#E3EEF7", "dark": "#1C2530"},
+    {"id": "design.leaves", "name": "Leaves", "light": "#F5F7F0", "dark": "#1E231D"},
+    {"id": "design.flowers", "name": "Flowers", "light": "#FDF7F3", "dark": "#251F1E", "subjectHeight": 228},
+    {"id": "design.lemons", "name": "Lemons", "light": "#FFFBEA", "dark": "#25221A"},
+    {"id": "design.trail", "name": "Trail", "light": "#F7F3EA", "dark": "#24201A"},
+    {"id": "design.paws", "name": "Paws", "light": "#FAF4EF", "dark": "#251F1B"},
+    {"id": "design.confetti", "name": "Confetti", "light": "#FFFAF7", "dark": "#231F1E"},
+    {"id": "design.night", "name": "Night", "light": "#ECECF6", "dark": "#1A1B2B"},
+    {"id": "design.rainbow", "name": "Rainbow", "light": "#FFFAF5", "dark": "#231F1C"}
+  ],
+  "colors": [
+    {"id": "soft.white", "name": "White", "light": "#FFFFFF", "dark": "#2B2723"},
+    {"id": "soft.linen", "name": "Linen", "light": "#F3EDE2", "dark": "#393127"},
+    {"id": "soft.sand", "name": "Sand", "light": "#E9E1D3", "dark": "#453A2B"},
+    {"id": "soft.blush", "name": "Blush", "light": "#F9DDE2", "dark": "#4A2C34"},
+    {"id": "soft.coral", "name": "Coral", "light": "#F6CFC4", "dark": "#512F27"},
+    {"id": "soft.peach", "name": "Peach", "light": "#FBD9C2", "dark": "#523625"},
+    {"id": "soft.butter", "name": "Butter", "light": "#FBE8B4", "dark": "#4A3D1C"},
+    {"id": "soft.lime", "name": "Lime", "light": "#F2F0BE", "dark": "#41401D"},
+    {"id": "soft.moss", "name": "Moss", "light": "#DDEBC4", "dark": "#36431F"},
+    {"id": "soft.mint", "name": "Mint", "light": "#CFE8D8", "dark": "#264436"},
+    {"id": "soft.aqua", "name": "Aqua", "light": "#CDE9E6", "dark": "#214444"},
+    {"id": "soft.sky", "name": "Sky", "light": "#D0E6F3", "dark": "#233F50"},
+    {"id": "soft.slate-blue", "name": "Slate blue", "light": "#D5DBF1", "dark": "#2C3658"},
+    {"id": "soft.lavender", "name": "Lavender", "light": "#E2D8F1", "dark": "#3D3158"},
+    {"id": "soft.lilac", "name": "Lilac", "light": "#EFD6EC", "dark": "#4A2F48"},
+    {"id": "soft.stone", "name": "Stone", "light": "#DAD6D0", "dark": "#403C37"},
+    {"id": "soft.sage", "name": "Sage", "light": "#C9D8D0", "dark": "#30433A"},
+    {"id": "soft.dusk", "name": "Dusk", "light": "#CBD3DE", "dark": "#323C4A"}
+  ]
+}

@@ -5,9 +5,6 @@ import AVFoundation
 /// Creates or edits a note, keeping in-progress changes available as a draft.
 struct NoteEditorScreen: View {
     @Environment(\.dismiss) private var dismiss
-    /// Phase E.5.22 — drives the scheme-aware default-tint opacity in
-    /// the live preview background so the editor matches KeepCard's
-    /// dark-mode treatment.
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -48,9 +45,6 @@ struct NoteEditorScreen: View {
     @State private var initialSnapshot: NoteDraftStore.Snapshot
     /// Decided once on open, so the title doesn't change as you type.
     @State private var isResumingDraft: Bool
-    /// `true` while a photo or video is being prepared. Saving then would
-    /// leave it out.
-    @State private var isImporting = false
     @State private var didDiscard = false
 
     /// This editor's file in `DraftStorage`, and whose it is. The user is
@@ -96,18 +90,14 @@ struct NoteEditorScreen: View {
         self._ownerId = State(wrappedValue: AuthStore.shared.currentUserId)
     }
 
-    @State private var isBackgroundPickerPresented = false
+    @State private var pageHeight: CGFloat = 800
     @State private var isTagPickerPresented = false
-    /// Which of the toolbar's three styling panels is currently expanded
-    /// (font/color/size) — `nil` when collapsed. The size slider on the
-    /// canvas right edge is gated on `expandedPanel == .size`.
-    @State private var expandedPanel: StyleToolbarPanel? = nil
+    @State private var panel: NotePanel?
+    @State private var text = RichTextController()
 
-    @FocusState private var focusedField: NoteEditorField?
-    /// Tracks the most recently focused field so the inline `StyleToolbar`
-    /// keeps a meaningful target even after the keyboard dismisses or focus
-    /// momentarily drops (e.g. when presenting the Background sheet).
-    @State private var lastEditedField: NoteEditorField = .title
+    @State private var isTitleFocused = false
+    /// The title had the cursor last, so "Aa" is about the title.
+    @State private var isTitleActive = true
 
     /// Phase F.1.2.picker — drives the searchable type picker sheet.
     /// The editor opens straight to writing (no picker visible);
@@ -125,23 +115,14 @@ struct NoteEditorScreen: View {
     /// dismisses the editor.
     @State private var isDeleteConfirmationPresented = false
 
-    /// Phase E.5.18 — drives the inline-attachment PhotosPicker. Tap the
-    /// `+image` icon in the StyleToolbar → `isImagePickerPresented = true`.
-    /// Selected items run through `MediaImporter` → image goes through
-    /// the crop sheet (Phase E.5.18a); videos skip cropping and insert
-    /// directly via `draft.insertMedia`.
-    @State private var isImagePickerPresented = false
-    @State private var attachmentPickerItem: PhotosPickerItem?
-    @State private var attachmentImportError: String?
-
-    /// Phase E.5.18a — the imported (but not yet inserted) image
-    /// payload + its `PhotoCropState`. Drives the crop sheet. Video
-    /// imports never populate this — they bypass cropping.
-    @State private var pendingCropPayload: MediaPayload?
-    @State private var pendingCropState: PhotoCropState?
-
-    /// Phase F.1.1b' — video over the duration cap. When non-nil, drives
-    /// the trim sheet. Cleared on confirm or cancel.
+    @State private var isPhotoPickerPresented = false
+    @State private var photoItems: [PhotosPickerItem] = []
+    /// The photo to add the picked ones next to. `nil` puts them at the cursor.
+    @State private var addsToGroupOf: UUID?
+    @State private var importProgress: (done: Int, total: Int)?
+    @State private var importError: String?
+    /// Videos over the limit wait here to be trimmed, one at a time.
+    @State private var trimQueue: [MediaImporter.VideoTrimSource] = []
     @State private var trimSource: MediaImporter.VideoTrimSource?
 
     /// Reminders v1 — drives the recurrence picker sheet. Presented from
@@ -154,65 +135,28 @@ struct NoteEditorScreen: View {
     var body: some View {
         @Bindable var draft = draft
         NavigationStack {
-            // Whole content scrolls together — the type picker, title, and
-            // message field share one outer ScrollView so the user can pull
-            // the entire canvas up when the keyboard, toolbar, and tall
-            // content combine to crowd the viewport. The TextEditor's own
-            // internal scroll is disabled (see `messageEditor`) so it
-            // self-sizes to its content; this one outer ScrollView is the
-            // single source of vertical scroll.
             ScrollView(.vertical) {
                 VStack(spacing: 0) {
                     editorChips
                     form
                 }
+                .environment(\.colorScheme, NoteBackgroundStyle(draft.background).readableScheme(in: colorScheme))
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(previewBackground)
-            .overlay(alignment: .trailing) {
-                // Slider sits on the visible viewport rather than inside the
-                // scrollable content, so dragging the message canvas doesn't
-                // carry the slider off-screen.
-                if expandedPanel == .size {
-                    VerticalSizeSlider(
-                        value: Binding(
-                            get: { draft.messageSize },
-                            set: { newSize in
-                                draft.messageSize = newSize
-                                applyMessageSize(newSize)
-                            }
-                        )
-                    )
-                    .padding(.trailing, 4)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .trailing)))
-                }
+            .background {
+                NoteBackgroundView(background: draft.background, type: draft.selectedType)
+                    .ignoresSafeArea()
             }
-            .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: expandedPanel)
             .navigationTitle(navTitle)
             .navigationBarTitleDisplayMode(.inline)
+            // There's no room for it beside the buttons.
+            .toolbar(removing: .title)
             .toolbar { toolbarContent }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                // Text styles don't apply to a workout's numbers, and the number
-                // pad needs the room.
-                if !isEnteringNumbers {
-                    StyleToolbar(
-                        activeField: lastEditedField,
-                        currentFontId: currentFontId,
-                        currentColorId: currentColorId,
-                        onSelectFont: handleSelectFont,
-                        onSelectColor: handleSelectColor,
-                        expandedPanel: $expandedPanel,
-                        onTapBackground: { isBackgroundPickerPresented = true },
-                        onTapInsertImage: { isImagePickerPresented = true },
-                        onTapChecklist: addChecklistItem,
-                        onTapTags: { isTagPickerPresented = true },
-                        hasTags: !draft.tags.isEmpty
-                    )
-                }
+                // The number pad needs the room.
+                if !isEnteringNumbers { bottomBar.environment(\.notePageHeight, pageHeight) }
             }
-            .sheet(isPresented: $isBackgroundPickerPresented) {
-                BackgroundPickerView(selection: $draft.background)
-            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pageHeight = $0 }
             .sheet(isPresented: $isTagPickerPresented) {
                 TagPickerSheet(currentTags: $draft.tags, noteType: draft.selectedType)
             }
@@ -226,24 +170,16 @@ struct NoteEditorScreen: View {
                 )
             }
             .photosPicker(
-                isPresented: $isImagePickerPresented,
-                selection: $attachmentPickerItem,
-                matching: .any(of: [.images, .videos]),
-                preferredItemEncoding: .current,
-                photoLibrary: .shared()
+                isPresented: $isPhotoPickerPresented, selection: $photoItems,
+                maxSelectionCount: 10, selectionBehavior: .ordered,
+                matching: .any(of: [.images, .videos]), preferredItemEncoding: .current, photoLibrary: .shared()
             )
-            .onChange(of: attachmentPickerItem) { _, newItem in
-                guard let newItem else { return }
-                Task { await importAttachment(newItem) }
+            .onChange(of: photoItems) { _, items in
+                guard !items.isEmpty else { return }
+                photoItems = []
+                Task { await importPhotos(items) }
             }
-            // Phase E.5.18a — crop sheet, presented when an image was
-            // imported and is awaiting user-confirmed cropping.
-            // Re-uses the same `PhotoCropView` the bare-media editor uses.
-            .sheet(isPresented: cropSheetPresented) {
-                cropSheet
-            }
-            // Phase F.1.1b' — trim sheet for videos over the duration cap.
-            .sheet(item: $trimSource) { source in
+            .sheet(item: $trimSource, onDismiss: showNextTrim) { source in
                 VideoTrimSheet(
                     source: source,
                     maxDurationSeconds: MediaImporter.videoMaxDurationSeconds,
@@ -273,24 +209,45 @@ struct NoteEditorScreen: View {
                      : "Your edits to this note will be lost.")
             }
         }
+        // iOS keeps room for the keyboard even while it's hidden. Only the
+        // link panel has fields of its own.
+        .ignoresSafeArea(text.hidesKeyboard && panel != .link ? .keyboard : [], edges: .bottom)
         .presentationDragIndicator(.visible)
         // A plain new note survives a swipe as a draft, and an edit is
         // saved. A new reminder or workout isn't kept anywhere, so swiping
         // it away has to go through Cancel once there's something in it.
         .interactiveDismissDisabled(isImporting || (preset != nil && isDirty) || resuming != nil)
         .onAppear {
-            lastEditedField = showsTitleField ? .title : .message
-            if focusesTitleOnOpen { focusedField = .title }
+            // A note that's there already is opened to read it first.
+            let isNew = editing == nil
+            isTitleActive = showsTitleField && isNew
+            if focusesTitleOnOpen, isNew { isTitleFocused = true }
             DraftStorage.shared.markOpened(draftId)
         }
         // iOS can close an app in the background without warning.
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { storeDraft() }
         }
-        .onChange(of: focusedField) { _, newValue in
-            if let newValue {
-                lastEditedField = newValue
-            }
+        .onChange(of: isTitleFocused) { _, isFocused in
+            guard isFocused else { return }
+            isTitleActive = true
+            panel = nil
+        }
+        .onChange(of: text.isEditing) { _, isEditing in
+            guard isEditing else { return }
+            isTitleActive = false
+            if panel != .style, panel != .link { panel = nil }
+        }
+        .onChange(of: draft.body.last(where: \.isParagraph)?.id, initial: true) { _, id in text.fallback = id }
+        // A tap in the text brings its keyboard back.
+        .onChange(of: text.hidesKeyboard) { _, isHidden in
+            if !isHidden { panel = nil }
+        }
+        .onChange(of: panel) { _, panel in
+            text.hidesKeyboard = panel != nil
+            if panel != nil { isTitleFocused = false }
+            // Styles need words to go to.
+            if panel == .style, !isTitleActive, !text.isEditing { text.resume() }
         }
         // Phase F.1.0 — per-mode drag-to-dismiss semantics. Edit mode
         // autosaves (Apple Notes pattern); create mode keeps the draft
@@ -319,55 +276,6 @@ struct NoteEditorScreen: View {
             Button("Cancel", role: .cancel) {}
         } message: { _ in
             Text("You can bring it back from Recently Deleted in Library.")
-        }
-    }
-
-    // MARK: - Live preview background
-    //
-    // The editor surface previews how the saved note will render.
-    // Phase E.5.20 — type-default tints at 0.333 opacity (calm accent);
-    // user-picked swatches render at FULL opacity (WYSIWYG, matches the
-    // picker preview). Image backgrounds use the user-chosen opacity.
-
-    @ViewBuilder
-    private var previewBackground: some View {
-        ZStack {
-            Color.DS.bg1
-            switch resolvedPreviewStyle {
-            case .none:
-                // Keep-style canvas (Jon, 2026-07-22): a SOFT type wash
-                // instead of the previous full-strength tint, which hurt
-                // text contrast and was stronger than the saved card's
-                // own default tint anyway. The type identity still reads
-                // (chip + wash); explicit user-picked backgrounds below
-                // stay full-strength WYSIWYG.
-                draft.selectedType.color.opacity(colorScheme == .dark ? 0.12 : 0.26)
-            case .color(let swatch):
-                // Full opacity — matches saved KeepCard / NoteCard rendering.
-                swatch.color()
-            case .image(let data, let opacity, let cacheKey):
-                if let uiImage = BackgroundImageCache.shared.image(forKey: cacheKey, data: data) {
-                    Image(uiImage: uiImage)
-                        .resizable()
-                        .scaledToFill()
-                        .opacity(opacity)
-                        .clipped()
-                }
-            }
-        }
-        .ignoresSafeArea()
-    }
-
-    private var resolvedPreviewStyle: NoteBackgroundStyle {
-        guard let background = draft.background else { return .none }
-        switch background {
-        case .color(let swatchId):
-            if let swatch = PaletteRepository.shared.swatch(id: swatchId) {
-                return .color(swatch)
-            }
-            return .none
-        case .image(let img):
-            return .image(data: img.imageData, opacity: img.opacity, cacheKey: img.cacheKey)
         }
     }
 
@@ -417,8 +325,8 @@ struct NoteEditorScreen: View {
 
     private func changeType(_ type: NoteType) {
         if type == .mood && draft.title.isEmpty && initialSnapshot.title.isEmpty {
-            if focusedField == .title { focusedField = nil }
-            if lastEditedField == .title { lastEditedField = .message }
+            isTitleFocused = false
+            isTitleActive = false
         }
         withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
             draft.selectedType = type
@@ -434,7 +342,7 @@ struct NoteEditorScreen: View {
     }
 
     private var titlePrompt: String {
-        if let title = draft.autoTitle { return title }
+        if let title = draft.prompts?.title ?? draft.autoTitle { return title }
         switch draft.selectedType {
         case .meal: return "What did you have?"
         case .book: return "Book title"
@@ -450,20 +358,12 @@ struct NoteEditorScreen: View {
     }
 
     private var titleField: some View {
-        @Bindable var draft = draft
-        return TextField(
-            "Title",
-            text: $draft.title,
-            prompt: Text(titlePrompt).foregroundColor(Color.DS.ink.opacity(0.4)),
-            axis: .vertical
+        NoteTitleField(
+            title: draft.title, prompt: titlePrompt,
+            label: draft.selectedType == .book ? "Book title" : "Title",
+            style: draft.titleStyle, isFocused: $isTitleFocused,
+            onChange: setTitle, current: { [draft] in draft.title }
         )
-        .font(draft.titleStyle.resolvedFont(defaultFontId: "inter", size: 22, weight: .semibold))
-        .foregroundStyle(draft.titleStyle.resolvedColor(default: Color.DS.ink))
-        .lineLimit(1...)
-        .frame(minHeight: 44)
-        .focused($focusedField, equals: .title)
-        .submitLabel(.next)
-        .accessibilityLabel(draft.selectedType == .book ? "Book title" : "Title")
     }
 
     private var form: some View {
@@ -482,13 +382,8 @@ struct NoteEditorScreen: View {
                 WorkoutLogSection(draft: draft, date: occurredAtForSave, noteId: editing?.id, isEnteringNumbers: $isEnteringNumbers)
             }
 
-            messageEditor
-            attachmentsStrip
-            if draft.hasMedia { trailerEditor }
-
-            if draft.hasChecklist {
-                ChecklistSection(draft: draft)
-            }
+            noteBody
+            importStatus
 
             if occurredAtForSave > .now {
                 reminderSlots(occurredAt: occurredAtForSave)
@@ -512,7 +407,7 @@ struct NoteEditorScreen: View {
         case .mood:
             MoodNoteSection(details: $draft.details)
         case .meal:
-            MealNoteSection(meal: $draft.details.meal) { isImagePickerPresented = true }
+            MealNoteSection(meal: $draft.details.meal) { isPhotoPickerPresented = true }
         case .sleep:
             SleepNoteSection(details: $draft.details, wake: occurredAtBinding)
         case .book:
@@ -522,177 +417,199 @@ struct NoteEditorScreen: View {
         }
     }
 
-    private func addChecklistItem() {
-        expandedPanel = nil
-        draft.addChecklistItem()
+    private func setTitle(_ title: String) {
+        guard title != draft.title else { return }
+        // Return goes on to the text.
+        if title.filter(\.isNewline).count > draft.title.filter(\.isNewline).count {
+            draft.willChange()
+            if let id = draft.breakTitle(title) { text.focus(id, offset: 0) }
+            return
+        }
+        draft.willChange(typingIn: "title")
+        draft.title = title
     }
 
-    /// "Type after the images" TextEditor (Phase E.5.18a). Bound to
-    /// `draft.trailerMessage` (the LAST paragraph block); only rendered
-    /// when `draft.hasMedia == true`. Lives below `attachmentsStrip` so
-    /// the visual order matches the saved block order:
-    /// `firstParagraph → media… → trailingParagraph`.
-    private var trailerEditor: some View {
-        @Bindable var draft = draft
-        return ZStack(alignment: .topLeading) {
-            if draft.trailerMessage.characters.isEmpty {
-                Text("Add more thoughts…")
-                    .font(.DS.sans(size: 16, weight: .regular))
-                    .foregroundStyle(Color.DS.ink.opacity(0.4))
-                    .padding(.top, 8)
-                    .padding(.leading, 4)
-                    .allowsHitTesting(false)
+    // MARK: - Body
+
+    private var noteBody: some View {
+        ForEach(draft.body.segments(wrapsText: !dynamicTypeSize.isAccessibilitySize)) { segment in
+            switch segment {
+            case .text(let block, let beside):
+                // An empty line above the photo a note starts with is only
+                // there to be tapped.
+                let isOpening = beside == nil && draft.hasMedia && block.id == draft.body.first?.id
+                    && block.text?.isBlank != false && text.position?.block != block.id
+                textField(block, beside: beside)
+                    .padding(.vertical, isOpening ? -14 : 0)
+            case .media(let group):
+                mediaGroup(group)
             }
-            TextEditor(text: $draft.trailerMessage, selection: $draft.messageSelection)
-                .font(.DS.sans(size: 16, weight: .regular))
-                .foregroundStyle(Color.DS.ink)
-                .scrollContentBackground(.hidden)
-                .scrollDisabled(true)
-                .focused($focusedField, equals: .trailer)
-                .accessibilityLabel("Additional note text")
-                // Mirrors the messageEditor's tight 40pt minHeight —
-                // empty-state placeholder still readable, no wasted
-                // reserved space below the photo when the user starts
-                // typing in the trailer.
-                .frame(minHeight: 44)
         }
     }
 
-    /// Phase E.5.18 — vertical strip of inline media blocks rendered
-    /// below the message editor. Each block has a tap-to-open `Menu`
-    /// for resize (Small / Medium / Large) + remove. The data model
-    /// supports interleaving media with paragraphs anywhere in the
-    /// body, but this Phase 1 editor UI just appends new media after
-    /// the typed paragraph — mid-paragraph insertion can come in a
-    /// follow-up round once the demand is real.
-    @ViewBuilder
-    private var attachmentsStrip: some View {
-        let mediaBlocks = draft.body.compactMap { block -> (UUID, MediaPayload, MediaBlockSize)? in
-            if case .media(let payload, let size) = block.kind {
-                return (block.id, payload, size)
-            }
-            return nil
-        }
-        if !mediaBlocks.isEmpty {
-            VStack(spacing: 12) {
-                ForEach(mediaBlocks, id: \.0) { id, payload, size in
-                    attachmentRow(blockId: id, payload: payload, size: size)
+    private func textField(_ block: TextBlock, beside: BodySegment.Group?) -> some View {
+        let isFirst = block.id == draft.body.first(where: \.isParagraph)?.id
+        let cutout = beside.map { MediaGroupView.cutout(for: $0.blocks, placement: $0.placement) }
+        return RichTextField(
+            id: block.id, text: block.text ?? RichText(), controller: text,
+            placeholder: draft.bodyIsEmpty && !draft.hasMedia && draft.prompts == nil ? bodyPrompt : "",
+            linePrompts: isFirst ? draft.prompts?.lines ?? [] : [],
+            startingLook: isFirst ? draft.prompts?.look : nil,
+            cutout: cutout,
+            onChange: { changed in
+                draft.willChange(typingIn: block.id)
+                draft.setText(changed, of: block.id)
+            },
+            onDeleteAtStart: { removeMedia(above: block.id) }
+        )
+        .overlay(alignment: cutout?.side == .left ? .topLeading : .topTrailing) {
+            if let beside, let cutout {
+                GeometryReader { geometry in
+                    mediaGroup(beside)
+                        .frame(width: geometry.size.width * cutout.widthFraction)
+                        .frame(maxWidth: .infinity, alignment: cutout.side == .left ? .leading : .trailing)
                 }
             }
-            .transition(.opacity)
         }
-        if isImporting {
+    }
+
+    private func mediaGroup(_ group: BodySegment.Group) -> some View {
+        MediaGroupView(blocks: group.blocks, placement: group.placement, onSelect: selectPhoto, selected: selectedPhoto,
+                       bleed: 20)
+    }
+
+    private var selectedPhoto: UUID? {
+        if case .photo(let id) = panel { return id }
+        return nil
+    }
+
+    private func selectPhoto(_ id: UUID) {
+        text.endEditing()
+        panel = selectedPhoto == id ? nil : .photo(id)
+    }
+
+    /// Backspace at the start of a text shows the photo above it as picked
+    /// first, so nothing disappears by surprise.
+    private func removeMedia(above id: UUID) {
+        guard let index = draft.body.firstIndex(where: { $0.id == id }), index > 0,
+              draft.body[index - 1].isMedia else { return }
+        selectPhoto(draft.body[index - 1].id)
+    }
+
+    // MARK: - Panels
+
+    @ViewBuilder
+    private var bottomBar: some View {
+        @Bindable var draft = draft
+        VStack(spacing: 8) {
+            switch panel {
+            case .style:
+                TextStylePanel(controller: text, isTitle: isTitleActive, titleStyle: undoable($draft.titleStyle), onClose: closePanel)
+            case .link:
+                LinkPanel(controller: text, onClose: closePanel)
+            case .background:
+                BackgroundPanel(
+                    selection: undoable($draft.background),
+                    fading: undoable($draft.background, typingIn: "photo fade"),
+                    onClose: closePanel
+                )
+            case .photo(let id):
+                PhotoPanel(draft: draft, id: id, onAdd: { pickPhotos(nextTo: id) }, onClose: closePanel)
+            case nil:
+                NoteToolbar(
+                    controller: text, panel: $panel, hasTags: !draft.tags.isEmpty,
+                    onPhotos: { pickPhotos(nextTo: nil) }, onTags: { isTagPickerPresented = true }
+                )
+            }
+        }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: panel)
+    }
+
+    private func closePanel() {
+        // The link's own fields had the keyboard.
+        if panel == .link { text.resume() }
+        panel = nil
+    }
+
+    /// A change made from a panel can be undone on its own. Steps of one
+    /// slide in the same `field` undo together.
+    private func undoable<Value>(_ binding: Binding<Value>, typingIn field: AnyHashable? = nil) -> Binding<Value> {
+        Binding(get: { binding.wrappedValue }, set: { value in
+            draft.willChange(typingIn: field)
+            binding.wrappedValue = value
+        })
+    }
+
+    // MARK: - Photos
+
+    private var isImporting: Bool { importProgress != nil }
+
+    @ViewBuilder
+    private var importStatus: some View {
+        if let importProgress {
             HStack(spacing: 8) {
                 ProgressView()
-                Text("Adding to your note…")
+                Text(importProgress.total > 1
+                     ? "Adding \(min(importProgress.done + 1, importProgress.total)) of \(importProgress.total)"
+                     : "Adding to your note")
                     .font(.DS.small)
                     .foregroundStyle(Color.DS.ink.opacity(0.65))
             }
             .accessibilityElement(children: .combine)
         }
-        if let attachmentImportError {
-            Text(attachmentImportError)
+        if let importError {
+            Text(importError)
                 .font(.DS.small)
                 .foregroundStyle(.red)
         }
     }
 
-    /// One inserted attachment in the editor strip. **Tap = open the
-    /// fullscreen viewer; long-press = `.contextMenu` for resize / remove**
-    /// (Phase E.5.18a — Apple Notes pattern). Previously this was a
-    /// `Menu` wrapping the image which captured every tap; users had no
-    /// way to view attachments full-screen from the editor.
-    ///
-    /// `InlineMediaBlockView`'s own tap-to-view behavior handles the
-    /// view path (`isInteractive: true`); SwiftUI's `.contextMenu`
-    /// modifier handles the long-press menu.
-    private func attachmentRow(
-        blockId: UUID,
-        payload: MediaPayload,
-        size: MediaBlockSize
-    ) -> some View {
-        InlineMediaBlockView(
-            payload: payload,
-            size: size,
-            cornerRadius: 10,
-            isInteractive: true
-        )
-        .contextMenu {
-            Picker("Size", selection: sizeBinding(for: blockId)) {
-                ForEach(MediaBlockSize.allCases) { size in
-                    Text(size.title).tag(size)
+    private func pickPhotos(nextTo id: UUID?) {
+        addsToGroupOf = id
+        isPhotoPickerPresented = true
+    }
+
+    private func importPhotos(_ items: [PhotosPickerItem]) async {
+        importError = nil
+        importProgress = (0, items.count)
+        var payloads: [MediaPayload] = []
+        var failed = 0
+        for item in items {
+            do {
+                switch try await MediaImporter.makePayload(from: item) {
+                case .payload(let payload): payloads.append(payload)
+                case .needsTrim(let source): trimQueue.append(source)
                 }
+            } catch {
+                failed += 1
             }
-            Divider()
-            Button(role: .destructive) {
-                withAnimation(reduceMotion ? nil : .snappy(duration: 0.18)) {
-                    draft.removeBlock(id: blockId)
-                }
-            } label: {
-                Label("Remove", systemImage: "trash")
+            importProgress?.done += 1
+        }
+        importProgress = nil
+        if failed > 0 {
+            importError = items.count == 1
+                ? "Couldn't load that file. Try another one."
+                : "Couldn't load \(failed) of \(items.count) files. Try those again."
+        }
+        insert(payloads)
+        showNextTrim()
+    }
+
+    private func insert(_ payloads: [MediaPayload]) {
+        guard !payloads.isEmpty else { return }
+        draft.willChange()
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+            if let id = addsToGroupOf, draft.body.contains(where: { $0.id == id }) {
+                draft.addMedia(payloads, toGroupOf: id)
+            } else {
+                draft.insertMedia(payloads, at: isTitleActive ? nil : text.position)
             }
         }
     }
 
-    /// Two-way binding for one media block's `MediaBlockSize`. Reading
-    /// finds the block in `draft.body`; writing routes through
-    /// `NoteDraftStore.resizeMediaBlock(id:to:)`.
-    private func sizeBinding(for blockId: UUID) -> Binding<MediaBlockSize> {
-        Binding(
-            get: {
-                for block in draft.body {
-                    if block.id == blockId, case .media(_, let size) = block.kind {
-                        return size
-                    }
-                }
-                return .medium
-            },
-            set: { newSize in
-                draft.resizeMediaBlock(id: blockId, to: newSize)
-            }
-        )
-    }
-
-    /// Imports a `PhotosPickerItem` via `MediaImporter`. **Images go
-    /// through the crop sheet** (Phase E.5.18a — reusing
-    /// `PhotoCropView` from MediaCrop); **videos under the duration cap
-    /// insert directly**, and **videos over the cap** route through
-    /// `VideoTrimSheet` (Phase F.1.1b'). Errors surface inline below the
-    /// strip without an alert.
-    private func importAttachment(_ item: PhotosPickerItem) async {
-        attachmentImportError = nil
-        isImporting = true
-        defer { isImporting = false }
-        do {
-            let result = try await MediaImporter.makePayload(from: item)
-            await MainActor.run {
-                attachmentPickerItem = nil
-                switch result {
-                case .payload(let payload):
-                    if payload.kind == .image,
-                       let bytes = payload.data,
-                       let cropState = PhotoCropState(data: bytes) {
-                        // Stage for cropping. Sheet presents on the next
-                        // render cycle when both fields are set.
-                        pendingCropPayload = payload
-                        pendingCropState = cropState
-                    } else {
-                        // Video (or image whose data couldn't decode) —
-                        // insert directly without cropping.
-                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
-                            _ = draft.insertMedia(payload, size: .medium)
-                        }
-                    }
-                case .needsTrim(let source):
-                    trimSource = source
-                }
-            }
-        } catch {
-            await MainActor.run {
-                attachmentImportError = "Couldn't load that file. Try another one."
-                attachmentPickerItem = nil
-            }
-        }
+    private func showNextTrim() {
+        guard trimSource == nil, !trimQueue.isEmpty else { return }
+        trimSource = trimQueue.removeFirst()
     }
 
     private func cancelTrim(_ source: MediaImporter.VideoTrimSource) {
@@ -702,136 +619,15 @@ struct NoteEditorScreen: View {
 
     private func confirmTrim(source: MediaImporter.VideoTrimSource, range: CMTimeRange) {
         trimSource = nil
-        attachmentImportError = nil
-        isImporting = true
+        importError = nil
+        importProgress = (0, 1)
         Task {
-            defer { isImporting = false }
+            defer { importProgress = nil }
             do {
-                let payload = try await MediaImporter.makeTrimmedVideoPayload(
-                    source: source,
-                    range: range
-                )
-                await MainActor.run {
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
-                        _ = draft.insertMedia(payload, size: .medium)
-                    }
-                }
+                insert([try await MediaImporter.makeTrimmedVideoPayload(source: source, range: range)])
             } catch {
-                await MainActor.run {
-                    attachmentImportError = (error as? LocalizedError)?.errorDescription
-                        ?? "Couldn't trim that video. Try a different clip."
-                }
+                importError = (error as? LocalizedError)?.errorDescription ?? "Couldn't trim that video. Try a different clip."
             }
-        }
-    }
-
-    /// User confirmed the crop. Build a fresh `MediaPayload` from the
-    /// cropped data + new aspect ratio and insert as a media block.
-    private func confirmCrop() {
-        guard let pending = pendingCropPayload,
-              let cropState = pendingCropState,
-              let result = cropState.commitCrop() else {
-            cancelCrop()
-            return
-        }
-        let croppedPayload = MediaImporter.croppedPayload(
-            result.data, aspectRatio: result.aspectRatio, from: pending
-        )
-        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
-            _ = draft.insertMedia(croppedPayload, size: .medium)
-        }
-        pendingCropPayload = nil
-        pendingCropState = nil
-    }
-
-    /// User cancelled the crop sheet — discard the staged image without
-    /// inserting it.
-    private func cancelCrop() {
-        pendingCropPayload = nil
-        pendingCropState = nil
-    }
-
-    /// Bool projection of the staged-crop pair for `.sheet(isPresented:)`.
-    /// Resetting to `false` (e.g. via swipe-down) calls `cancelCrop()`
-    /// so the staged image doesn't ghost the next picker open.
-    private var cropSheetPresented: Binding<Bool> {
-        Binding(
-            get: { pendingCropPayload != nil && pendingCropState != nil },
-            set: { if !$0 { cancelCrop() } }
-        )
-    }
-
-    /// The crop sheet body. Reuses `PhotoCropView` from MediaCrop so
-    /// users get the same freeform / aspect-preset chips and corner-drag
-    /// crop UX as the bare-media editor.
-    @ViewBuilder
-    private var cropSheet: some View {
-        if let cropState = pendingCropState {
-            NavigationStack {
-                PhotoCropView(state: cropState)
-                    .padding(.top, 8)
-                    .navigationTitle("Crop image")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Cancel", action: cancelCrop)
-                        }
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Add", action: confirmCrop)
-                                .fontWeight(.semibold)
-                                .tint(Color.DS.sageDeep)
-                        }
-                    }
-            }
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
-        } else {
-            EmptyView()
-        }
-    }
-
-    /// iOS 26 `TextEditor` bound to an `AttributedString` + selection.
-    /// The `.font` and `.foregroundStyle` modifiers act as the *default*
-    /// for runs without explicit attributes; per-run overrides win.
-    ///
-    /// `.scrollDisabled(true)` makes the editor stop being its own scroll
-    /// container — instead it sizes itself to its content, and the parent
-    /// `ScrollView` in `body` provides the single vertical scroll for the
-    /// whole editor. Without this, nesting two scroll views would fight for
-    /// the drag gesture and leave most of the screen unscrollable.
-    /// The size slider is mounted at the viewport level (in `body`), not
-    /// here, so it stays anchored to the visible canvas while content
-    /// scrolls underneath.
-    private var messageEditor: some View {
-        @Bindable var draft = draft
-        return ZStack(alignment: .topLeading) {
-            if draft.message.characters.isEmpty {
-                // TextEditor has no built-in placeholder API, so we overlay
-                // one that hides as soon as the user types anything.
-                Text(bodyPrompt)
-                    .font(.DS.sans(size: 16, weight: .regular))
-                    // `ink @ 0.4` reads as a ghost across light/dark
-                    // schemes AND cuts through saturated type tints
-                    // (book brown, mood mauve) where `fg2` blended in.
-                    .foregroundStyle(Color.DS.ink.opacity(0.4))
-                    .padding(.top, 8)
-                    .padding(.leading, 4)
-                    .allowsHitTesting(false)
-            }
-            TextEditor(text: $draft.message, selection: $draft.messageSelection)
-                .font(.DS.sans(size: 16, weight: .regular))
-                .foregroundStyle(Color.DS.ink)
-                .scrollContentBackground(.hidden)  // let previewBackground show through
-                .scrollDisabled(true)               // outer ScrollView scrolls
-                .focused($focusedField, equals: .message)
-                .accessibilityLabel("Note text")
-                // Phase E.5.18 → E.5.18d — dropped from 160 → 60 → 40.
-                // 60pt still left ~25pt of empty space below a short
-                // typed message before the inline image, making the
-                // photo feel disconnected from the text. 40pt is tight
-                // enough to wrap one-line content while still leaving
-                // a clear tap target for the empty-state placeholder.
-                .frame(minHeight: 44)
         }
     }
 
@@ -840,7 +636,18 @@ struct NoteEditorScreen: View {
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         ToolbarItem(placement: .cancellationAction) {
-            Button("Cancel", action: handleCancelTap)
+            // Words at the largest text sizes would push Done off the bar.
+            if dynamicTypeSize.isAccessibilitySize {
+                Button("Cancel", systemImage: "xmark", action: handleCancelTap).labelStyle(.iconOnly)
+            } else {
+                Button("Cancel", action: handleCancelTap)
+            }
+        }
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            Button("Undo", systemImage: "arrow.uturn.backward", action: draft.undo)
+                .disabled(!draft.canUndo)
+            Button("Redo", systemImage: "arrow.uturn.forward", action: draft.redo)
+                .disabled(!draft.canRedo)
         }
         // Phase F.1.0 — edit mode adds a per-note actions menu next to
         // Save: Pin (togglable) and Delete. Surfaced here so the user
@@ -850,11 +657,22 @@ struct NoteEditorScreen: View {
                 editActionsMenu
             }
         }
+        ToolbarSpacer(.fixed, placement: .topBarTrailing)
         ToolbarItem(placement: .confirmationAction) {
-            Button(editing == nil ? "Save" : "Done", action: save)
-                .fontWeight(.semibold)
-                .tint(Color.DS.sageDeep)
-                .disabled(!isSaveEnabled)
+            Button(action: save) {
+                Group {
+                    if dynamicTypeSize.isAccessibilitySize {
+                        Image(systemName: "checkmark").accessibilityLabel(editing == nil ? "Save" : "Done")
+                    } else {
+                        Text(editing == nil ? "Save" : "Done")
+                    }
+                }
+                .foregroundStyle(isSaveEnabled ? Color.DS.fgOnAccent : Color.DS.fg2)
+            }
+            .fontWeight(.semibold)
+            .buttonStyle(.glassProminent)
+            .tint(Color.DS.sageDeep)
+            .disabled(!isSaveEnabled)
         }
     }
 
@@ -882,8 +700,7 @@ struct NoteEditorScreen: View {
                 Label("Delete", systemImage: "trash")
             }
         } label: {
-            Image(systemName: "ellipsis.circle")
-                .font(.system(size: 18, weight: .regular))
+            Image(systemName: "ellipsis")
         }
         .accessibilityLabel("Note actions")
     }
@@ -941,115 +758,6 @@ struct NoteEditorScreen: View {
 
     private func removeStoredDraft() {
         if let ownerId { DraftStorage.shared.remove(draftId, userId: ownerId) }
-    }
-
-    // MARK: - StyleToolbar plumbing
-
-    private var currentFontId: String? {
-        switch lastEditedField {
-        case .title:                return draft.titleStyle?.fontId
-        case .message, .trailer:    return draft.messageFontId
-        }
-    }
-
-    private var currentColorId: String? {
-        switch lastEditedField {
-        case .title:                return draft.titleStyle?.colorId
-        case .message, .trailer:    return draft.messageColorId
-        }
-    }
-
-    private func handleSelectFont(_ id: String?) {
-        switch lastEditedField {
-        case .title:
-            draft.titleStyle = updatedTitleStyle(fontId: id)
-        case .message, .trailer:
-            // Phase E.5.18a — both message and trailer paragraphs share
-            // the same toolbar-mirrored font id. The actual
-            // transformAttributes call applies to whichever paragraph
-            // (first or last) is currently focused.
-            draft.messageFontId = id
-            applyMessageFont(id: id)
-        }
-    }
-
-    private func handleSelectColor(_ id: String?) {
-        switch lastEditedField {
-        case .title:
-            draft.titleStyle = updatedTitleStyle(colorId: id)
-        case .message, .trailer:
-            draft.messageColorId = id
-            applyMessageColor(id: id)
-        }
-    }
-
-    /// Mutates the title's per-field `TextStyle`, collapsing empty styles to
-    /// `nil` so saves don't carry meaningless overrides.
-    private func updatedTitleStyle(
-        fontId: String?? = nil,
-        colorId: String?? = nil
-    ) -> TextStyle? {
-        let newFontId  = fontId ?? draft.titleStyle?.fontId
-        let newColorId = colorId ?? draft.titleStyle?.colorId
-        if newFontId == nil && newColorId == nil { return nil }
-        return TextStyle(fontId: newFontId, colorId: newColorId)
-    }
-
-    // MARK: - Message rich-text editing
-    //
-    // `AttributedString.transformAttributes(in: &selection, body:)` does
-    // double duty:
-    //   - Range selection → mutates attrs on every character in the range.
-    //   - Collapsed cursor → updates the selection's typing attributes so
-    //     the next typed characters inherit the new font/color.
-
-    /// Phase E.5.18a — routes the transformAttributes call to the
-    /// AttributedString of the currently focused paragraph: `.message`
-    /// (first paragraph / top messageEditor) or `.trailer` (last
-    /// paragraph / trailerEditor). Falls back to `.message` if neither
-    /// is focused (e.g. background sheet just dismissed).
-    private func transformActiveBody(_ body: (inout AttributeContainer) -> Void) {
-        switch lastEditedField {
-        case .trailer:
-            draft.trailerMessage.transformAttributes(in: &draft.messageSelection, body: body)
-        case .title, .message:
-            draft.message.transformAttributes(in: &draft.messageSelection, body: body)
-        }
-    }
-
-    private func applyMessageFont(id: String?) {
-        let size = draft.messageSize
-        transformActiveBody { container in
-            if let id, let def = FontRepository.shared.font(id: id) {
-                container.font = def.font(size: size).weight(.regular)
-            } else {
-                container.font = nil
-            }
-        }
-    }
-
-    private func applyMessageColor(id: String?) {
-        transformActiveBody { container in
-            if let id, let swatch = PaletteRepository.shared.swatch(id: id) {
-                container.foregroundColor = swatch.color()
-            } else {
-                container.foregroundColor = nil
-            }
-        }
-    }
-
-    /// Apply a new font size to the current selection (or typing attrs).
-    /// Keeps the user's currently chosen font family — falls back to the
-    /// design-system default Inter when none is selected.
-    private func applyMessageSize(_ size: CGFloat) {
-        transformActiveBody { container in
-            if let fontId = draft.messageFontId,
-               let def = FontRepository.shared.font(id: fontId) {
-                container.font = def.font(size: size).weight(.regular)
-            } else {
-                container.font = .DS.sans(size: size, weight: .regular)
-            }
-        }
     }
 
     // MARK: - Save

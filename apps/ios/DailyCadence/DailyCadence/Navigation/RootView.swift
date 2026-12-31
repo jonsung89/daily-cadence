@@ -140,10 +140,13 @@ struct RootView: View {
                 #endif
                 // Before anything that waits for the network: a note left
                 // open last time has to be back before the user starts one.
+                // Types come first, because a draft may have a removed one.
+                NoteTypeStore.shared.open(for: userId)
                 DraftStorage.shared.open(for: userId)
                 ExerciseStore.shared.open(for: userId)
                 GoalStore.shared.open(for: userId)
                 IslandStore.shared.open(for: userId)
+                if !NoteTypeStore.shared.hasLoaded { Task { await NoteTypeStore.shared.load(userId: userId) } }
                 // Its own task, so changing day doesn't cut it off.
                 if !GoalStore.shared.hasLoaded {
                     Task {

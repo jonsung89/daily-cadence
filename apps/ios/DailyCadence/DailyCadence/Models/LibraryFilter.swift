@@ -32,8 +32,12 @@ struct LibraryFilter: Equatable {
 
     func results(in entries: [Entry]) -> Results {
         let words = words
+        // Not in `searchText`: the user can rename their own types.
+        let typeNames = Dictionary(uniqueKeysWithValues: Set(entries.map(\.note.type)).map { ($0, Self.normalized($0.title)) })
         let ofAnyType = entries.filter { entry in
-            tags.isSubset(of: entry.note.tags) && words.allSatisfy(entry.searchText.contains)
+            tags.isSubset(of: entry.note.tags) && words.allSatisfy { word in
+                entry.searchText.contains(word) || typeNames[entry.note.type]?.contains(word) == true
+            }
         }
         let notes = ofAnyType.map(\.note).filter { types.isEmpty || types.contains($0.type) }
 
@@ -43,7 +47,7 @@ struct LibraryFilter: Equatable {
         for tag in tags where tagCounts[tag] == nil { tagCounts[tag] = 0 }
         return Results(
             notes: notes,
-            types: NoteType.allCases.filter(presentTypes.contains),
+            types: NoteType.ordered(present: presentTypes),
             tags: tagCounts.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map(\.key)
         )
     }
@@ -62,8 +66,8 @@ struct LibraryFilter: Equatable {
     }
 
     private static func text(of note: MockNote) -> String {
-        var parts = [note.timelineTitle, note.type.title]
-        if let message = note.timelineMessage { parts.append(String(message.characters)) }
+        var parts = [note.timelineTitle]
+        if let message = note.timelineMessage { parts.append(message) }
         parts += note.tags
         if let details = note.details {
             parts += details.checklist?.map(\.text) ?? []

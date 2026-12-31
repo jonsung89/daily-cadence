@@ -229,6 +229,7 @@ final class AuthStore {
                 DraftStorage.shared.erase(userId: userId)
                 LibraryStore.shared.eraseOfflineCopy(userId: userId)
                 ExerciseStore.shared.erase(userId: userId)
+                NoteTypeStore.shared.erase(userId: userId)
                 GoalStore.shared.erase(userId: userId)
                 IslandStore.shared.erase(userId: userId)
                 ProgressStore.shared.erase(userId: userId)
@@ -346,6 +347,7 @@ final class AuthStore {
         WeekStripStore.shared.resetForUserChange()
         DayMarkStore.shared.resetForUserChange()
         ExerciseStore.shared.resetForUserChange()
+        NoteTypeStore.shared.resetForUserChange()
         GoalStore.shared.resetForUserChange()
         IslandStore.shared.resetForUserChange()
         IslandStage.shared.forget()
@@ -357,7 +359,6 @@ final class AuthStore {
             ProgressStore.shared.erase(userId: previous)
         }
         PinStore.shared.reset()
-        CardsViewOrderStore.shared.reset()
         DraftStorage.shared.close()
         NoteDraftStore.shared.clear()
         ProfileImageCache.shared.invalidate()

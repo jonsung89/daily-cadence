@@ -3,8 +3,13 @@ import Foundation
 enum LogSuggestions {
     private static let defaultTypes: [NoteType] = [.mood, .meal, .workout, .sleep, .activity, .appointment, .book]
 
-    static func types(from notes: [MockNote], limit: Int = 7, now: Date = .now) -> [NoteType] {
-        let candidates = defaultTypes + NoteType.allCases.filter {
+    /// Most used first. `own` are the types the user made: a few of them come
+    /// before built-in ones that are used as little.
+    static func types(
+        from notes: [MockNote], own: [NoteType]? = nil, limit: Int = 7, now: Date = .now
+    ) -> [NoteType] {
+        let own = own ?? NoteTypeStore.shared.noteTypes
+        let candidates: [NoteType] = Array(own.prefix(3)) + defaultTypes + Array(own.dropFirst(3)) + NoteType.builtIn.filter {
             $0 != .general && $0 != .media && !defaultTypes.contains($0)
         }
         var counts: [NoteType: Int] = [:]
@@ -17,7 +22,7 @@ enum LogSuggestions {
 
     static func again(from notes: [MockNote], limit: Int = 6, now: Date = .now) -> [MockNote] {
         let excludedTypes: Set<NoteType> = [.mood, .sleep, .media, .workout, .appointment]
-        let excludedTitles: Set<String> = ["", "checklist", "photo", "video"]
+        let excludedTitles: Set<String> = ["", "checklist", "list", "photo", "video"]
         var groups: [RepeatKey: (count: Int, newest: MockNote)] = [:]
         for note in recent(notes, now: now) {
             guard !excludedTypes.contains(note.type), note.healthImportUUID == nil, note.cancelledAt == nil else {

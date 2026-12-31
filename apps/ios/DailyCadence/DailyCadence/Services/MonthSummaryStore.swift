@@ -51,7 +51,8 @@ final class MonthSummaryStore {
     func types(for day: Date) -> Set<NoteType> {
         let cal = Calendar.current
         let month = MonthGridModel.monthStart(containing: day, calendar: cal)
-        return (byMonth[month] ?? offline[month])?[cal.startOfDay(for: day)] ?? []
+        let types = (byMonth[month] ?? offline[month])?[cal.startOfDay(for: day)] ?? []
+        return Set(types.map(NoteTypeStore.shared.current))
     }
 
     func isLoading(month: Date) -> Bool {

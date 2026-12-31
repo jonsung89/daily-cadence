@@ -21,35 +21,34 @@ import UIKit
 /// reason about cap policies. Concurrency-safe by design.
 ///
 /// **Cache key contract**: caller-provided `key` is the
-/// `backgrounds.id.uuidString`. `nil` keys (newly-picked, not-yet-uploaded
-/// images) bypass the cache entirely — they render via direct decode.
-/// One unavoidable re-decode per render in the editor preview path until
-/// the user saves and the row gets an id; the editor session is short
-/// enough that this is invisible.
+/// `backgrounds.id.uuidString`. A photo that isn't uploaded yet has no key.
+/// Only the last one of those is kept, for the note page being edited.
 ///
 /// **No invalidation method needed**: each `backgrounds` row is
 /// immutable once written (we always INSERT a new row on edit rather
 /// than UPDATE — see Phase F.1.2.bgpersist). So a given key always
 /// resolves to the same bytes; once cached, it stays correct until
 /// memory eviction.
-final class BackgroundImageCache: @unchecked Sendable {
+final class BackgroundImageCache {
     static let shared = BackgroundImageCache()
 
     private let cache = NSCache<NSString, UIImage>()
 
+    private var unsaved: (data: Data, image: UIImage)?
+
     private init() {}
 
-    /// Returns the decoded image for `key`, hitting cache on subsequent
-    /// calls with the same key. `nil` key falls through to direct
-    /// decode (no caching). Returns nil only if `UIImage(data:)` itself
-    /// returns nil (corrupt bytes).
+    /// Returns `nil` only for bytes that aren't an image.
     func image(forKey key: String?, data: Data) -> UIImage? {
         if let key, let cached = cache.object(forKey: key as NSString) {
             return cached
         }
+        if key == nil, let unsaved, unsaved.data == data { return unsaved.image }
         guard let image = UIImage(data: data) else { return nil }
         if let key {
             cache.setObject(image, forKey: key as NSString)
+        } else {
+            unsaved = (data, image)
         }
         return image
     }

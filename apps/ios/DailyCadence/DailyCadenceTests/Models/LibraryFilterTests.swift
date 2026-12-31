@@ -9,7 +9,7 @@ struct LibraryFilterTests {
         exercises: [String] = [], on date: Date = .now
     ) -> MockNote {
         MockNote(
-            occurredAt: date, type: type, content: .text(title: title, message: body.map(AttributedString.init)),
+            occurredAt: date, type: type, content: .text(title: title, message: body.map { RichText($0) }),
             tags: tags, workoutEntries: exercises.map { WorkoutEntry(exerciseId: UUID(), name: $0) }
         )
     }

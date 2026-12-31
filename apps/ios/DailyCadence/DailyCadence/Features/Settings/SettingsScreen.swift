@@ -353,6 +353,12 @@ struct SettingsScreen: View {
             }
             .listRowBackground(Color.DS.bg2)
 
+            ForEach(LegalDocument.Kind.allCases) { kind in
+                NavigationLink(kind.title) { LegalScreen(kind: kind) }
+                    .foregroundStyle(Color.DS.ink)
+                    .listRowBackground(Color.DS.bg2)
+            }
+
             #if DEBUG
             // Dev-only — replays the onboarding flow on the next gate
             // re-evaluation. Stripped from release builds; never
@@ -425,7 +431,7 @@ struct NoteTypesRow: View {
             // The largest text sizes need the room for the words.
             if !dynamicTypeSize.isAccessibilitySize {
                 HStack(spacing: -6) {
-                    ForEach(NoteType.allCases.prefix(5)) { type in
+                    ForEach(NoteType.all.prefix(5)) { type in
                         Circle()
                             .fill(type.color)
                             .frame(width: 18, height: 18)
@@ -445,6 +451,8 @@ struct NoteTypesRow: View {
     }
 
     private var summary: String {
+        let own = NoteTypeStore.shared.types.count
+        if own > 0 { return "\(own) added" }
         let count = NoteTypeStyleStore.shared.overrides.count
         // "Default" reads as a meaningful state when no overrides are
         // set; once the user customizes any type the trailing detail

@@ -379,11 +379,10 @@ struct CalendarScreen: View {
         }
     }
 
-    /// Up to 4 type dots, ordered by the canonical `NoteType.allCases`
-    /// order for a stable reading. Fixed row height so dotless cells
+    /// Up to 4 type dots, in the order of `NoteType.ordered` for a stable reading. Fixed row height so dotless cells
     /// keep the same vertical rhythm.
     private func dotsRow(_ types: Set<NoteType>) -> some View {
-        let ordered = NoteType.allCases.filter(types.contains).prefix(4)
+        let ordered = NoteType.ordered(present: types).prefix(4)
         return HStack(spacing: 3) {
             ForEach(Array(ordered), id: \.self) { type in
                 Circle()
@@ -398,7 +397,7 @@ struct CalendarScreen: View {
         var parts: [String] = [day.formatted(.dateTime.weekday(.wide).month(.wide).day())]
         if isToday { parts.append("Today") }
         if !types.isEmpty {
-            let names = NoteType.allCases.filter(types.contains).map(\.title)
+            let names = NoteType.ordered(present: types).map(\.title)
             parts.append("Logged: \(names.joined(separator: ", "))")
         }
         if let goals = GoalDayMarks.spoken(for: day) { parts.append(goals) }

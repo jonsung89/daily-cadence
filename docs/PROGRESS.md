@@ -1,6 +1,8 @@
 # DailyCadence — Progress
 
-**Last updated:** 2026-12-30
+**Last updated:** 2026-12-31
+
+**Previous update:** 2026-12-30. Goals, the island, the new year choices and wide layouts merged to `main` in PR #5.
 
 **Previous update:** 2026-12-29. Apple Health matching merged to `main` in PR #4.
 
@@ -2226,7 +2228,7 @@ Merged to `main` in PR #3. Not in TestFlight.
 
 ### Apple Health matching (2026-12-29)
 
-On `claude/health-matching`, not merged, not in TestFlight. No migration.
+Merged in PR #4, not in TestFlight. No migration.
 
 - Recorded sessions (Apple Watch, WHOOP, Oura) join the workout already logged for that time instead of making a second card, and add heart rate, kcal and a small graph.
 - The workout page shows those numbers, can remove them, and can add a session by hand. The sleep page can fill in the recorded night.
@@ -2235,11 +2237,21 @@ On `claude/health-matching`, not merged, not in TestFlight. No migration.
 
 ## 🚧 In flight
 
-**Wide layouts for iPhone Duo (2026-12-30), on `claude/goals`, not merged.** Today, Calendar, Goals, goal pages, Progress and the island use two parts side by side from 700 pt. See FEATURES "Wide screens". Checked on an iPad simulator with the window cut to estimated Duo sizes (951×669, 669×951, 466×678) and by turning an iPhone, not on a Duo or its simulator. That needs Xcode 27.1 and macOS 26.6 or later. Until then an open Duo shows the app in a smaller centered window. Fixed on the way: the island was cropped or blank after a phone turned (RealityKit draws at the size from one change ago, see `IslandUIView.fit`), and a crash when the island went away while clothes were loading.
+**Finishing half-built pieces (2026-12-31), on `claude/note-page`.**
+- Card order on the Board is saved to `notes.position`. It replaced `CardsViewOrderStore`, which forgot the order when the app closed. No migration.
+- Terms and privacy policy written and readable from sign-in and Settings. Web pages prepared in `docs/legal/`, not hosted. Still needed: contact address, legal name, governing law, minimum age, hosting.
+- Uploaded videos no longer carry the place they were filmed. A made-up video came out with no location. Not checked with one filmed on an iPhone.
+- **New note page:** saved text styles, highlights, lists, links, four photo layouts with crop and reorder, 15 background designs, undo and redo. See FEATURES "Text", "Photos and videos in a note" and "Background".
+- **Ideas:** examples on an empty first day and a page to browse, each a starting point for a note.
+- **Your own note types:** a name, icon and color. No migration. Older app versions hide notes with a type they don't know.
+- **Before release:** deploy the changed `delete-account` function. The live version can't delete an account that has notes in a custom type.
+- Checked in the simulator by hand (light, dark, large text, on-screen keyboard) and with unit tests. **Still to check:** a real iPhone, VoiceOver, dictation, and Korean or Japanese keyboards.
 
-**Goals around the new year (2026-12-30), on `claude/goals`, not merged.** From October a new goal can start today or on January 1 (`Goal.startsOn`, `goals.starts_on` in the database). When a year ends, "Choose goals for 2027" decides which goals go on to the next island and pauses the rest. The reading plan asks about "a year" or names the year. See FEATURES "Goals" and "Island".
+**Wide layouts for iPhone Duo (2026-12-30), merged in PR #5.** Today, Calendar, Goals, goal pages, Progress and the island use two parts side by side from 700 pt. See FEATURES "Wide screens". Checked on an iPad simulator with the window cut to estimated Duo sizes (951×669, 669×951, 466×678) and by turning an iPhone, not on a Duo or its simulator. That needs Xcode 27.1 and macOS 26.6 or later. Until then an open Duo shows the app in a smaller centered window. Fixed on the way: the island was cropped or blank after a phone turned (RealityKit draws at the size from one change ago, see `IslandUIView.fit`), and a crash when the island went away while clothes were loading.
 
-**Goals, island, plans and the new Progress screen (2026-12-30), on `claude/goals`, not merged.** See FEATURES "Goals", "Island" and "Progress and Apple Health". Two kittens, modeled on Jon's cats, replaced the sleeping grey cat (`IslandKitten`, `IslandCat`, `IslandCats`). They only wander and play, so nothing about them is saved. The sign-in page was redone around a video, a pencil sketch of the brand plant that grows into the island and then a year in fast forward (`WelcomeFilm`), with new wording, replacing the line drawing (`SignInIllustration`, removed). All the versions tried and the tools that make the video are in `design/sign-in-animations`. The app icon has brighter lines on a shaded green, and all 16 icon choices got the same shading (`scripts/render-app-icons.swift`); the other ideas are in `design/app-icon-ideas`. The logo on the sign-in page is now the same plant, not the quote mark. Two icon bugs were fixed: setup switched people from the plant to the quote, and the sage quote choice showed the plant on the Home Screen. The wave that takes the sandcastle was a flat white disc sticking out of the beach, and now follows the sand. Two sign-out bugs were fixed: Settings reopened at the next sign-in, and a task being acted out kept drawing the last person's island. **Before launch:** "By continuing you agree to our terms" doesn't link to any terms yet.
+**Goals around the new year (2026-12-30), merged in PR #5.** From October a new goal can start today or on January 1 (`Goal.startsOn`, `goals.starts_on` in the database). When a year ends, "Choose goals for 2027" decides which goals go on to the next island and pauses the rest. The reading plan asks about "a year" or names the year. See FEATURES "Goals" and "Island".
+
+**Goals, island, plans and the new Progress screen (2026-12-30), merged in PR #5.** See FEATURES "Goals", "Island" and "Progress and Apple Health". Two kittens, modeled on Jon's cats, replaced the sleeping grey cat (`IslandKitten`, `IslandCat`, `IslandCats`). They only wander and play, so nothing about them is saved. The sign-in page was redone around a video, a pencil sketch of the brand plant that grows into the island and then a year in fast forward (`WelcomeFilm`), with new wording, replacing the line drawing (`SignInIllustration`, removed). All the versions tried and the tools that make the video are in `design/sign-in-animations`. The app icon has brighter lines on a shaded green, and all 16 icon choices got the same shading (`scripts/render-app-icons.swift`); the other ideas are in `design/app-icon-ideas`. The logo on the sign-in page is now the same plant, not the quote mark. Two icon bugs were fixed: setup switched people from the plant to the quote, and the sage quote choice showed the plant on the Home Screen. The wave that takes the sandcastle was a flat white disc sticking out of the beach, and now follows the sand. Two sign-out bugs were fixed: Settings reopened at the next sign-in, and a task being acted out kept drawing the last person's island. **Before launch:** "By continuing you agree to our terms" doesn't link to any terms yet.
 - **Database:** `supabase/migrations/20261230000001_goals.sql` was run on the live project on 2026-12-30, by itself. The project has no migration history, so `supabase db push` would run every file again. Run new files one at a time, or repair the history first.
 - **Still to check:** on a real iPhone, and Apple's on-device model on a phone with Apple Intelligence. The simulator runs used a stand-in for it. The SQL hasn't been run.
 - Dashboard was replaced: no Today/Week switch, no reminder list, and days in a row moved into "Days you wrote".

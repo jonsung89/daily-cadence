@@ -17,7 +17,7 @@ struct NoteTypeStyleStoreTests {
     @Test func defaultStateHasNoOverrides() {
         let store = NoteTypeStyleStore(userDefaults: makeIsolatedDefaults(suite: "NoteTypeStyleStoreTests.default"))
         #expect(store.overrides.isEmpty)
-        for type in NoteType.allCases {
+        for type in NoteType.builtIn {
             #expect(store.swatch(for: type) == nil)
             #expect(!store.hasOverride(for: type))
         }

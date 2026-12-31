@@ -12,7 +12,7 @@ import Foundation
 /// Future entry points (Recurring template, Quick capture from a
 /// notification action, etc.) can ship more presets without touching
 /// the editor's core init shape — just add another static.
-struct NoteDraftPreset: Hashable, Sendable {
+struct NoteDraftPreset: Hashable {
     let noteType: NoteType
 
     /// Pre-selected schedule. `nil` = leave the draft's `occurredAt`
@@ -33,24 +33,32 @@ struct NoteDraftPreset: Hashable, Sendable {
     let navTitle: String
 
     let details: NoteDetails?
-    let bodyText: String?
     let tags: [String]?
     /// The goal this note is for.
     let goalId: UUID?
+    /// The layout and look to start with.
+    let look: Look?
+
+    struct Look: Hashable {
+        var body: [TextBlock]
+        var background: MockNote.Background?
+        var titleStyle: TextStyle?
+        var prompts: NoteDraftStore.Prompts?
+    }
 
     init(
         noteType: NoteType, occurredAt: Date?, titleSeed: String?, navTitle: String,
-        details: NoteDetails? = nil, bodyText: String? = nil, tags: [String]? = nil,
-        goalId: UUID? = nil
+        details: NoteDetails? = nil, tags: [String]? = nil,
+        goalId: UUID? = nil, look: Look? = nil
     ) {
         self.noteType = noteType
         self.occurredAt = occurredAt
         self.titleSeed = titleSeed
         self.navTitle = navTitle
         self.details = details
-        self.bodyText = bodyText
         self.tags = tags
         self.goalId = goalId
+        self.look = look
     }
 
     /// Writing about a goal: a note of the kind that suits it.
@@ -92,7 +100,7 @@ struct NoteDraftPreset: Hashable, Sendable {
             return NoteDraftPreset(noteType: type, occurredAt: nil, titleSeed: nil, navTitle: "New note")
         default:
             return NoteDraftPreset(
-                noteType: type, occurredAt: nil, titleSeed: nil, navTitle: "Log \(type.title.lowercased())"
+                noteType: type, occurredAt: nil, titleSeed: nil, navTitle: "Log \(type.isCustom ? type.title : type.title.lowercased())"
             )
         }
     }
@@ -100,7 +108,8 @@ struct NoteDraftPreset: Hashable, Sendable {
     static func again(_ note: MockNote) -> NoteDraftPreset {
         NoteDraftPreset(
             noteType: note.type, occurredAt: nil, titleSeed: note.timelineTitle, navTitle: log(note.type).navTitle,
-            details: note.details?.resetForRepeat.cleaned, tags: note.tags
+            details: note.details?.resetForRepeat.cleaned, tags: note.tags,
+            look: note.textBodyBlocks.checklist.map { Look(body: [.paragraph($0)]) }
         )
     }
 

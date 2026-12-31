@@ -168,7 +168,7 @@ private struct CalendarNoteRow: View {
         if let details = note.details?.summary(for: note.type, title: title) {
             return details
         }
-        return note.timelineMessage.map { String($0.characters) }
+        return note.timelineMessage
     }
 
     private var time: String? {

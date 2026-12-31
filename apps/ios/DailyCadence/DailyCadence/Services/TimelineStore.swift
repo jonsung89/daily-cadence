@@ -2,6 +2,7 @@ import Foundation
 import Network
 import Observation
 import OSLog
+import Supabase
 import SwiftUI
 import UIKit
 
@@ -145,6 +146,7 @@ final class TimelineStore {
     private let currentUserId: () -> UUID?
     private let repository: NotesRepository
     private let library: LibraryStore
+    private let noteTypes: NoteTypeStore
     private let log = Logger(subsystem: "com.jonsung.DailyCadence", category: "TimelineStore")
     @ObservationIgnored private var network: NWPathMonitor?
 
@@ -153,6 +155,7 @@ final class TimelineStore {
         repository: NotesRepository = .shared,
         outbox: NoteOutbox? = nil,
         library: LibraryStore = .shared,
+        noteTypes: NoteTypeStore? = nil,
         currentUserId: @escaping () -> UUID? = { AuthStore.shared.currentUserId }
     ) {
         // Production launches start empty so a fresh anon user doesn't see
@@ -162,6 +165,7 @@ final class TimelineStore {
         self.notes = initialNotes ?? (isPreview ? MockNotes.today : [])
         self.repository = repository
         self.library = library
+        self.noteTypes = noteTypes ?? .shared
         self.outbox = outbox ?? NoteOutbox(root: isPreview ? nil : NoteOutbox.defaultRoot)
         self.currentUserId = currentUserId
 
@@ -201,6 +205,7 @@ final class TimelineStore {
     func retry() {
         guard let userId = currentUserId() else { return }
         Task { await ExerciseStore.shared.sendUnsent() }
+        Task { await noteTypes.retry() }
         Task {
             await GoalStore.shared.retry()
             await IslandStore.shared.retry()
@@ -415,6 +420,7 @@ final class TimelineStore {
             notesByDay[day] = merged
             fetchedDays.insert(day)
             log.info("Loaded \(fetched.count) notes for user \(userId) day=\(day)")
+            Task { await noteTypes.lookUp(merged.map(\.type)) }
         } catch where Self.isCancellation(error) {
             // SwiftUI's `.task(id:)` cancels the prior task when its id
             // changes; the next cycle retries.
@@ -442,6 +448,7 @@ final class TimelineStore {
     func reload(userId: UUID) async {
         notesByDay = notesByDay.filter { $0.key == selectedDate }
         await load(userId: userId)
+        await noteTypes.load(userId: userId)
         await WeekStripStore.shared.load(userId: userId, day: selectedDate, force: true)
     }
 
@@ -450,7 +457,7 @@ final class TimelineStore {
     /// Shows a new note on its day and saves it in the background.
     /// `goals` are the ones the user turned on or off for it.
     func add(_ note: MockNote, goals: [UUID: Bool] = [:]) {
-        let note = ExerciseStore.shared.withCurrentIds(note)
+        let note = noteTypes.current(ExerciseStore.shared.withCurrentIds(note))
         show(note)
         lastAddedNoteId = note.id
         log.info("Added note locally: type=\(note.type.rawValue)")
@@ -469,13 +476,16 @@ final class TimelineStore {
     /// changed. Works for any note, whichever day is on screen.
     /// `original` is what it was before, for a note that may not be loaded.
     func update(_ updated: MockNote, replacing original: MockNote? = nil, goals: [UUID: Bool] = [:]) {
-        let updated = ExerciseStore.shared.withCurrentIds(updated)
+        var updated = noteTypes.current(ExerciseStore.shared.withCurrentIds(updated))
         guard !outbox.isClosed else {
             // An editor saving as a forced sign-out closes it. Keep the text
             // for its owner, but show it to nobody.
             return outbox.update(updated.id) { $0.note = updated }
         }
         let previous = original ?? findLoadedNote(by: updated.id)
+        // Its place was among the other day's cards.
+        let losesPosition = previous?.position != nil && previous.flatMap(day(of:)) != day(of: updated)
+        if losesPosition { updated.position = nil }
         show(updated)
         log.info("Updated note locally: id=\(updated.id) type=\(updated.type.rawValue)")
         record(updated.id) { change in
@@ -489,6 +499,7 @@ final class TimelineStore {
             if previous?.cancelledAt != updated.cancelledAt {
                 change.status.cancelledAt = NoteStatusChange.Value(updated.cancelledAt)
             }
+            if losesPosition { change.status.position = .clear }
         }
         GoalStore.shared.noteSaved(updated, replacing: previous, choices: goals)
         if previous.flatMap(day(of:)) != day(of: updated) { announceIfElsewhere(updated) }
@@ -502,6 +513,19 @@ final class TimelineStore {
               let index = checklist.firstIndex(where: { $0.id == itemId }) else { return }
         checklist[index].isDone.toggle()
         note.details?.checklist = checklist
+        update(note)
+    }
+
+    /// Checks or unchecks a line of the note's text.
+    func toggleCheck(noteId: UUID, block: UUID, line: Int) {
+        let pending = outbox.changes[noteId]
+        guard pending?.isDeletion != true,
+              var note = findLoadedNote(by: noteId) ?? pending?.applied(to: nil),
+              case .text(let title, var body) = note.content,
+              let index = body.firstIndex(where: { $0.id == block }), var text = body[index].text else { return }
+        text.toggleCheck(line: line)
+        body[index].kind = .paragraph(text)
+        note.content = .text(title: title, body: body)
         update(note)
     }
 
@@ -521,6 +545,25 @@ final class TimelineStore {
             }
             update(updated, replacing: note)
         }
+    }
+
+    /// Gives every note of a type that was removed another one. The server
+    /// changes its own copies, so only unsent notes are sent again.
+    func moveNotes(from old: NoteType, to new: NoteType) {
+        func moved(_ list: [MockNote]) -> [MockNote] {
+            list.map { note in
+                guard note.type == old else { return note }
+                var note = note
+                note.type = new
+                return note
+            }
+        }
+        for day in Set(notesByDay.keys).union([selectedDate]) {
+            if let list = loadedNotes(for: day) { setNotes(moved(list), for: day) }
+        }
+        library.moveNotes(from: old, to: new)
+        for (id, entry) in settled where entry.change.note?.type == old { settled[id]?.change.note?.type = new }
+        for (id, change) in outbox.changes where change.note?.type == old { record(id) { $0.note?.type = new } }
     }
 
     /// Saves the caption and time of a photo or video note.
@@ -586,6 +629,10 @@ final class TimelineStore {
     /// Brings a deleted note back, from the undo toast or Recently Deleted.
     func restore(_ note: MockNote) {
         notice = nil
+        var note = noteTypes.current(note)
+        // The day's order was reset while this one was away.
+        let others = loadedNotes(for: day(of: note) ?? selectedDate) ?? []
+        if !others.isEmpty, others.allSatisfy({ $0.position == nil }) { note.position = nil }
         show(note)
         PinStore.shared.adopt([note])
         record(note.id) { change in
@@ -595,6 +642,7 @@ final class TimelineStore {
             change.needsInsert = true
             change.insertOnlyIfMissing = false
             change.status.merge(.deleted(false))
+            change.status.merge(.positioned(note.position))
         }
         GoalStore.shared.noteSaved(note)
         announceIfElsewhere(note)
@@ -647,6 +695,22 @@ final class TimelineStore {
     func togglePin(_ noteId: UUID) {
         let isPinned = PinStore.shared.togglePin(noteId)
         changeStatus(noteId, .pinned(isPinned))
+    }
+
+    // MARK: Card order
+
+    /// Puts a card in another's slot on the Cards layout of the day on
+    /// screen. Call it when the drag ends: every call is saved.
+    func moveCard(_ noteId: UUID, onto targetId: UUID) {
+        // Pinned notes count too, so one unpinned later has a place.
+        for (id, position) in CardOrder.move(noteId, onto: targetId, in: notes) {
+            changeStatus(id, .positioned(position))
+        }
+    }
+
+    /// Puts the cards of the day on screen back in order of time.
+    func resetCardOrder() {
+        for note in notes where note.position != nil { changeStatus(note.id, .positioned(nil)) }
     }
 
     // MARK: Reminder resolution
@@ -768,6 +832,8 @@ final class TimelineStore {
     func withLocalChanges(_ fetched: [MockNote], day: Date? = nil, fetchedAt: Date) -> [MockNote] {
         var changes = settled.filter { $0.value.at >= fetchedAt }.mapValues(\.change)
         changes.merge(outbox.changes) { confirmed, unsent in unsent.following(confirmed) }
+        // Sent before a type was removed, or read from an older copy.
+        let fetched = fetched.map(noteTypes.current)
         guard !changes.isEmpty else { return fetched }
 
         var result: [MockNote] = fetched.compactMap { note in
@@ -890,18 +956,30 @@ final class TimelineStore {
                 complete.background = predecessor.background
                 complete.unreadColumns = predecessor.unreadColumns
             }
-            let uploaded = try await repository.uploadAttachments(of: complete, userId: userId)
+            var uploaded = try await repository.uploadAttachments(of: complete, userId: userId)
             if uploaded != note { adopt(uploaded, replacing: note) }
-            if change.needsInsert {
-                outbox.amend(noteId) { $0.insertAttempted = true }
-                try await repository.insert(
-                    uploaded, userId: userId, onlyIfMissing: change.insertOnlyIfMissing
-                )
-            } else if try await !repository.update(uploaded, userId: userId) {
-                try await repository.insert(uploaded, userId: userId)
+            try await noteTypes.ensureSent(uploaded.type, userId: userId)
+            uploaded.type = noteTypes.current(uploaded.type)
+            do {
+                try await write(uploaded, change, userId: userId)
+            } catch let error as PostgrestError where error.code == PostgrestError.foreignKeyCode {
+                // Its type may have been removed on another device.
+                let type = await noteTypes.replacement(for: uploaded.type, userId: userId)
+                guard type != uploaded.type else { throw error }
+                uploaded.type = type
+                try await write(uploaded, change, userId: userId)
             }
         }
         try await repository.updateStatus(noteId: noteId, change.status)
+    }
+
+    private func write(_ note: MockNote, _ change: PendingNoteChange, userId: UUID) async throws {
+        if change.needsInsert {
+            outbox.amend(note.id) { $0.insertAttempted = true }
+            try await repository.insert(note, userId: userId, onlyIfMissing: change.insertOnlyIfMissing)
+        } else if try await !repository.update(note, userId: userId) {
+            try await repository.insert(note, userId: userId)
+        }
     }
 
     /// Keeps the references to files that just finished uploading, so a retry

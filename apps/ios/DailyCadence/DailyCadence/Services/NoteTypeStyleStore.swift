@@ -2,8 +2,9 @@ import Foundation
 import Observation
 import OSLog
 
-/// Holds the user's per-note-type color overrides and persists them across
-/// launches.
+/// Holds the user's color overrides for the built-in note types and persists
+/// them across launches. Their own types carry their color themselves, see
+/// `CustomNoteType`.
 ///
 /// Default behavior (no overrides): each `NoteType` returns its design-system
 /// pigment (workout = clay, meal = turmeric, etc. — see `NoteType.defaultColor`).
@@ -12,7 +13,7 @@ import OSLog
 /// `NoteTypePickerScreen`, this store maps the type's `rawValue` to the
 /// swatch's id. `NoteType.color` reads through here, so the change
 /// propagates everywhere a workout color is shown — type badges, timeline
-/// dots, KeepCard borders, TypeChip icons.
+/// dots, KeepCard borders.
 ///
 /// Persistence: `UserDefaults` under a single dictionary key. Stale ids
 /// (after a palette JSON update removes a swatch) gracefully fall back to

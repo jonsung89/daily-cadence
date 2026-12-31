@@ -32,7 +32,6 @@ struct NoteDragPayload: Codable, Transferable {
 /// in their own reorder flows.
 struct CardsReorderDropDelegate: DropDelegate {
     let targetID: UUID
-    let notes: [MockNote]
 
     func validateDrop(info: DropInfo) -> Bool {
         info.hasItemsConforming(to: [.data])
@@ -47,14 +46,13 @@ struct CardsReorderDropDelegate: DropDelegate {
             return false
         }
         let target = targetID
-        let snapshot = notes
         provider.loadDataRepresentation(forTypeIdentifier: UTType.data.identifier) { data, _ in
             guard let data,
                   let payload = try? JSONDecoder().decode(NoteDragPayload.self, from: data),
                   payload.id != target else { return }
             Task { @MainActor in
                 withAnimation(.easeInOut(duration: 0.22)) {
-                    CardsViewOrderStore.shared.move(payload.id, onto: target, in: snapshot)
+                    TimelineStore.shared.moveCard(payload.id, onto: target)
                 }
             }
         }
@@ -103,7 +101,7 @@ struct CardsBoardView: View {
                 .draggable(NoteDragPayload(id: note.id))
                 .onDrop(
                     of: [.data],
-                    delegate: CardsReorderDropDelegate(targetID: note.id, notes: notes)
+                    delegate: CardsReorderDropDelegate(targetID: note.id)
                 )
             }
         }

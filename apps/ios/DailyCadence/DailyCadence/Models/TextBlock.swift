@@ -1,86 +1,143 @@
 import Foundation
 import SwiftUI
 
-/// One block in a text note's body — either a paragraph of rich text or
-/// an inline media item. Phase E.5.18 introduces this to support
-/// journal-style mixed text + media notes (like Apple Notes / Day One /
-/// Notion): the user types, drops in a photo, keeps typing, drops in
-/// another photo. The note's body is a flat list of these blocks
-/// rendered top-to-bottom in both the editor and the card view.
+/// One block in a note's body: a stretch of styled text, or a photo or video.
+/// The body is a list of these from top to bottom.
 ///
-/// **Why not a single AttributedString with NSTextAttachment runs.**
-/// SwiftUI's read-only `Text(_:AttributedString)` doesn't render
-/// NSTextAttachment images — that path requires UITextView wrapping for
-/// both edit and read. The block model delivers the same user-facing
-/// behavior with native SwiftUI components: each `.paragraph` is a
-/// standalone `TextEditor` (in the editor) / `Text` (in cards), each
-/// `.media` is a standalone Image / video poster. Vertically stacked.
-///
-/// **Identity (`UUID`) is stable across edits** so SwiftUI's `ForEach`
-/// can identify each block correctly when the user reorders / inserts /
-/// deletes mid-list. The id survives content edits — only block creation
-/// generates a new id.
+/// The id stays the same while a block is edited.
 struct TextBlock: Hashable, Identifiable, Codable {
     let id: UUID
     var kind: Kind
+    /// How a photo sits with the ones next to it and the text. `nil` for text,
+    /// and for photos from before there was a choice.
+    var placement: MediaPlacement?
 
     enum Kind: Hashable, Codable {
-        /// Rich text paragraph. May be empty (a freshly inserted
-        /// paragraph block waiting for the user to type). Per-character
-        /// attributes (font / foreground color) carry the existing
-        /// Phase E.2 rich-text behavior.
-        case paragraph(AttributedString)
-
-        /// Inline photo or video, with a user-controlled display size.
-        /// `MediaPayload` is the same value type used by bare media notes
-        /// (Phase E.3), so the import / playback / fullscreen pipeline
-        /// is shared.
+        case paragraph(RichText)
         case media(MediaPayload, size: MediaBlockSize)
+        /// Something a newer version of the app added, as it was saved. It's
+        /// kept so that editing the note here doesn't delete it.
+        case unsupported(Data)
     }
 
-    init(id: UUID = UUID(), kind: Kind) {
+    init(id: UUID = UUID(), kind: Kind, placement: MediaPlacement? = nil) {
         self.id = id
         self.kind = kind
+        self.placement = placement
     }
 
-    // MARK: - Convenience constructors
-
-    static func paragraph(_ text: AttributedString = AttributedString("")) -> TextBlock {
+    static func paragraph(_ text: RichText = RichText()) -> TextBlock {
         TextBlock(kind: .paragraph(text))
     }
 
-    static func media(_ payload: MediaPayload, size: MediaBlockSize = .medium) -> TextBlock {
-        TextBlock(kind: .media(payload, size: size))
+    static func media(
+        _ payload: MediaPayload, size: MediaBlockSize = .medium, placement: MediaPlacement? = nil
+    ) -> TextBlock {
+        TextBlock(kind: .media(payload, size: size), placement: placement)
     }
 
-    // MARK: - Accessors
-
-    /// True for a `.paragraph` block whose text is empty. Used by the
-    /// editor to suppress placeholder ghosts on intermediate empty
-    /// blocks (only the trailing empty block shows the placeholder).
-    var isEmptyParagraph: Bool {
-        if case .paragraph(let text) = kind, text.characters.isEmpty {
-            return true
-        }
-        return false
-    }
-
-    var isParagraph: Bool {
-        if case .paragraph = kind { return true }
-        return false
-    }
-
-    var isMedia: Bool {
-        if case .media = kind { return true }
-        return false
-    }
-
-    /// The media payload's kind (image/video) when this is a media
-    /// block; `nil` for paragraphs. Drives the timeline's type-aware
-    /// media indicator ("1 photo" vs "1 video").
-    var mediaKind: MediaPayload.Kind? {
-        if case .media(let payload, _) = kind { return payload.kind }
+    var text: RichText? {
+        if case .paragraph(let text) = kind { return text }
         return nil
+    }
+
+    var media: MediaPayload? {
+        if case .media(let payload, _) = kind { return payload }
+        return nil
+    }
+
+    var isEmptyParagraph: Bool { text?.isEmpty == true }
+    var isParagraph: Bool { text != nil }
+    var isMedia: Bool { media != nil }
+
+    /// Photo or video, for a media block.
+    var mediaKind: MediaPayload.Kind? { media?.kind }
+}
+
+/// How a photo sits in a note.
+struct MediaPlacement: Hashable, Codable {
+    /// Photos next to each other with the same group are laid out together.
+    var group: UUID?
+    var layout: Layout
+    /// Which side the photo is on, for `wrap`.
+    var side: Side?
+
+    enum Layout: String, Codable, CaseIterable {
+        /// One below the other, as wide as its size says.
+        case full
+        /// A row that scrolls sideways.
+        case scroll
+        case grid
+        /// Beside the text that comes after it.
+        case wrap
+    }
+
+    enum Side: String, Codable {
+        case left, right
+    }
+}
+
+/// A note's body as it's shown: text, and photos that belong together.
+enum BodySegment: Hashable, Identifiable {
+    /// With `beside`, those photos sit next to it and the text flows around.
+    case text(TextBlock, beside: Group? = nil)
+    case media(Group)
+
+    /// Photos laid out together. There's at least one.
+    struct Group: Hashable {
+        var blocks: [TextBlock]
+        var placement: MediaPlacement
+    }
+
+    var id: UUID {
+        switch self {
+        case .text(let block, _): block.id
+        case .media(let group): group.blocks[0].id
+        }
+    }
+}
+
+extension [TextBlock] {
+    /// Its checkboxes alone, nothing checked. `nil` when there are none.
+    var checklist: RichText? {
+        let items = compactMap(\.text).flatMap(\.rows).filter { $0.line.kind == .check }
+        guard !items.isEmpty else { return nil }
+        return RichText(items: items.map { ($0.text.text, RichText.Line(kind: .check, indent: $0.line.indent)) })
+    }
+
+    /// For the next time a repeating note comes around.
+    var unchecked: [TextBlock] {
+        map { block in
+            guard let text = block.text, text.lines.contains(where: \.isChecked) else { return block }
+            var block = block
+            block.kind = .paragraph(text.unchecked)
+            return block
+        }
+    }
+
+    /// Leaves out blocks this version can't show. Without `wrapsText`, photos
+    /// meant to sit beside text go above it, for narrow cards and large text.
+    func segments(wrapsText: Bool = true) -> [BodySegment] {
+        reduce(into: []) { result, block in
+            switch block.kind {
+            case .paragraph:
+                if wrapsText, case .media(let group)? = result.last, group.placement.layout == .wrap {
+                    result[result.count - 1] = .text(block, beside: group)
+                } else {
+                    result.append(.text(block))
+                }
+            case .media:
+                if let group = block.placement?.group, case .media(var last)? = result.last,
+                   last.placement.group == group {
+                    last.blocks.append(block)
+                    result[result.count - 1] = .media(last)
+                } else {
+                    result.append(.media(.init(blocks: [block], placement: block.placement ?? MediaPlacement(layout: .full))))
+                }
+            case .unsupported:
+                break
+            }
+        }
     }
 }
 
@@ -124,5 +181,21 @@ enum MediaBlockSize: String, Hashable, Codable, CaseIterable, Identifiable {
         case .medium: return "Medium"
         case .large:  return "Large"
         }
+    }
+}
+
+extension [TextBlock] {
+    /// Stands in for a title where a note has none, in lists and alerts.
+    var firstWords: String {
+        guard let line = lazy.compactMap(\.text?.trimmed.text).first(where: { !$0.isEmpty })?.prefix(while: { $0 != "\n" }) else {
+            return switch lazy.compactMap(\.mediaKind).first {
+            case .video: "Video"
+            case .image: "Photo"
+            case nil: ""
+            }
+        }
+        guard line.count > 80 else { return line.trimmingCharacters(in: .whitespaces) }
+        let start = line.prefix(60)
+        return start[..<(start.lastIndex(of: " ") ?? start.endIndex)] + "…"
     }
 }

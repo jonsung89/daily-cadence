@@ -157,6 +157,18 @@ final class LibraryStore {
         isCopyOutdated = true
     }
 
+    /// Follows a type that was removed.
+    func moveNotes(from old: NoteType, to new: NoteType) {
+        guard entries.contains(where: { $0.note.type == old }) else { return }
+        entries = entries.map { entry in
+            guard entry.note.type == old else { return entry }
+            var note = entry.note
+            note.type = new
+            return LibraryFilter.Entry(note)
+        }
+        isCopyOutdated = true
+    }
+
     func remove(_ id: UUID) {
         isCopyOutdated = true
         entries.removeAll { $0.id == id }

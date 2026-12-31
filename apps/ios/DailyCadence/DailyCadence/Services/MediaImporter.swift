@@ -441,6 +441,8 @@ enum MediaImporter {
         session.outputURL = outputURL
         session.outputFileType = AVFileType.mp4
         session.shouldOptimizeForNetworkUse = true
+        // Leaves out where the video was filmed.
+        session.metadataItemFilter = .forSharing()
         if let range { session.timeRange = range }
 
         do {

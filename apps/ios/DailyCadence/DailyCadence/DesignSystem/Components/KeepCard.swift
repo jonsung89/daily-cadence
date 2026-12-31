@@ -57,6 +57,8 @@ struct KeepCard: View {
     /// Adds "Go to day" to the menu, for screens that mix days.
     var onOpenDay: ((MockNote) -> Void)? = nil
     var showsActions: Bool = true
+    /// Room for the drawing in the background, if there is one.
+    var minDrawingHeight: CGFloat = 180
     var onExpandStack: (() -> Void)? = nil
 
     private var cardOpenAction: (() -> Void)? { onExpandStack ?? onTap }
@@ -242,7 +244,40 @@ struct KeepCard: View {
 
     // MARK: - Text scaffold (original Keep card)
 
+    /// Photos a note starts with fill the top of its card, unless they're
+    /// meant to be small.
+    private var coverPhotos: BodySegment.Group? {
+        guard case .media(let group)? = note.textBodyBlocks.segments(wrapsText: false).first,
+              case .media(_, let size) = group.blocks[0].kind else { return nil }
+        return switch group.placement.layout {
+        case .grid: group
+        case .full where size == .large && group.blocks.count == 1: group
+        default: nil
+        }
+    }
+
     private var textScaffold: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let coverPhotos {
+                MediaGroupView(blocks: coverPhotos.blocks, placement: coverPhotos.placement, cornerRadius: 0,
+                               mediaTapHandler: mediaTapHandler, maxShown: 4, gridSpacing: 3)
+            }
+            words
+        }
+        .frame(minHeight: note.resolvedBackgroundStyle.minCardHeight(minDrawingHeight), alignment: .top)
+        .background {
+            NoteBackgroundView(style: note.resolvedBackgroundStyle, type: note.type, place: .boardCard)
+        }
+        .overlay(
+            // Border keeps the type's pigment so the data legend reads even
+            // when the user picks a custom background that doesn't match
+            // the type's softColor.
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(note.type.color.opacity(0.2), lineWidth: 1)
+        )
+    }
+
+    private var words: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let state = reminderState {
                 ReminderHeaderRow(
@@ -267,57 +302,6 @@ struct KeepCard: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(textBackgroundLayer)
-        .overlay(
-            // Border keeps the type's pigment so the data legend reads even
-            // when the user picks a custom background that doesn't match
-            // the type's softColor.
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(note.type.color.opacity(0.2), lineWidth: 1)
-        )
-    }
-
-    /// Resolves background based on the note's resolved style. Always layers
-    /// the chosen tint/image on top of a solid `bg-2` base so the card stays
-    /// opaque even when stacked under other cards (matches the design
-    /// system's "white surface on cream background" rule).
-    @ViewBuilder
-    private var textBackgroundLayer: some View {
-        let style = note.resolvedBackgroundStyle
-        ZStack {
-            // Solid base — keeps the card opaque so layered cards in
-            // StackedBoardView don't see through to each other.
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.DS.bg2)
-
-            switch style {
-            case .none:
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(note.type.color.tintedCardSurface(
-                        opacity: NoteType.defaultTintOpacity(for: colorScheme), colorScheme: colorScheme
-                    ))
-            case .color(let swatch):
-                // Phase E.5.20 — user-picked swatches render at FULL
-                // opacity (WYSIWYG). The picker shows the swatch at full
-                // saturation and the card now matches. Dark / bold
-                // swatches make default ink text harder to read; the
-                // user can pick a contrasting text color via the style
-                // toolbar (Apple Notes / Bear pattern).
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(swatch.color())
-            case .image(let data, let opacity, let cacheKey):
-                // Phase F.1.2.bgcache — shared decoded-image cache so
-                // re-renders triggered by parent state changes (e.g.,
-                // hasLoaded after refetch) don't re-decode the JPEG.
-                if let uiImage = BackgroundImageCache.shared.image(forKey: cacheKey, data: data) {
-                    Image(uiImage: uiImage)
-                        .resizable()
-                        .scaledToFill()
-                        .opacity(opacity)
-                        .clipped()
-                }
-            }
-        }
     }
 
     private var head: some View {
@@ -338,7 +322,7 @@ struct KeepCard: View {
     private var contentView: some View {
         switch note.content {
         case .text(let title, let body):
-            textContent(title: title, body: body)
+            textContent(title: title, segments: body.segments(wrapsText: false).dropFirst(coverPhotos == nil ? 0 : 1))
         case .stat(let title, let value, let sub):
             statContent(title: title, value: value, sub: sub)
         case .list(let title, let items):
@@ -355,13 +339,7 @@ struct KeepCard: View {
 
     // MARK: - Variants
 
-    /// Phase E.5.18 — block-aware text body. Renders title + each block
-    /// in vertical order: paragraph blocks render as `Text(AttributedString)`,
-    /// media blocks render as inline images sized per `MediaBlockSize`.
-    /// Tap an inline media block to open `MediaViewerScreen`. Blocks
-    /// stack with consistent spacing so a "thought / photo / thought"
-    /// rhythm reads cleanly.
-    private func textContent(title: String, body: [TextBlock]) -> some View {
+    private func textContent(title: String, segments: some Collection<BodySegment>) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             CardOpenArea(action: cardOpenAction) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -370,9 +348,11 @@ struct KeepCard: View {
                             MoodFace(mood: mood, size: moodSize)
                                 .accessibilityHidden(true)
                         }
-                        Text(title.isEmpty ? note.type.title : title)
-                            .font(note.titleStyle.resolvedFont(defaultFontId: "inter", size: 16, weight: .semibold))
-                            .foregroundStyle(note.titleStyle.resolvedColor(default: cardForeground.primary))
+                        if !title.isEmpty {
+                            Text(title)
+                                .font(note.titleStyle.resolvedFont(defaultFontId: "inter", size: 16, weight: .semibold))
+                                .foregroundStyle(note.titleStyle.resolvedColor(default: cardForeground.primary))
+                        }
                     }
                     if let summary = note.details?.summary(for: note.type, title: title) {
                         Text(summary)
@@ -382,9 +362,10 @@ struct KeepCard: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            ForEach(body) { block in
-                bodyBlockView(block)
-            }
+            NoteBodyView(
+                segments: Array(segments), foreground: cardForeground, noteId: showsActions ? note.id : nil,
+                mediaTapHandler: mediaTapHandler, onOpen: cardOpenAction, bleed: 12
+            )
             if let items = note.details?.checklist, !items.isEmpty {
                 ChecklistView(noteId: note.id, items: items, maxRows: 4,
                               foreground: cardForeground, isInteractive: showsActions)
@@ -414,35 +395,6 @@ struct KeepCard: View {
                 HealthImportChip(foreground: cardForeground)
                     .padding(.top, 2)
             }
-        }
-    }
-
-    @ViewBuilder
-    private func bodyBlockView(_ block: TextBlock) -> some View {
-        switch block.kind {
-        case .paragraph(let text):
-            if !text.characters.isEmpty {
-                CardOpenArea(action: cardOpenAction) {
-                    Text(text)
-                        .font(.DS.sans(size: 14, weight: .regular))
-                        .foregroundStyle(cardForeground.secondary)
-                        .lineSpacing(7)
-                }
-            }
-        case .media(let payload, let size):
-            // Phase F.1.1b'.zoom — route inline-block taps through the
-            // shared media tap handler so they get the matched-geo zoom
-            // transition (instead of the legacy slide-up fullScreenCover).
-            // `blockId` is the inline block's UUID — distinct from the
-            // note's own UUID so each inline image gets its own
-            // matched-geo source.
-            InlineMediaBlockView(
-                payload: payload,
-                size: size,
-                cornerRadius: 8,
-                mediaTapHandler: mediaTapHandler,
-                blockId: block.id
-            )
         }
     }
 
@@ -671,7 +623,7 @@ struct KeepCard: View {
                 occurredAt: MockNotes.todayAt(7, 32), type: .workout,
                 content: .text(
                     title: "Easy run · 35 min",
-                    message: AttributedString("Felt strong. Legs tight early on.")
+                    message: "Felt strong. Legs tight early on."
                 )
             ))
             KeepCard(note: MockNote(

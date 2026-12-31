@@ -45,6 +45,16 @@ extension Color {
     }
 }
 
+extension NoteBackgroundStyle {
+    /// Whether light or dark words read best on it, whatever mode the app is in.
+    func readableScheme(in scheme: ColorScheme) -> ColorScheme {
+        guard case .color(let swatch) = self else { return scheme }
+        let background = UIColor(swatch.color())
+            .resolvedColor(with: UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light))
+        return background.contrastRatio(against: .black) >= background.contrastRatio(against: .white) ? .light : .dark
+    }
+}
+
 /// Foreground colors shared by card titles, labels, and secondary text.
 struct CardForeground {
     let primary: Color
@@ -58,6 +68,7 @@ struct CardForeground {
     )
 
     static func forBackground(_ style: NoteBackgroundStyle, colorScheme: ColorScheme) -> CardForeground {
+        // Designs are faded into a paper color that ink reads well on.
         guard case .color(let swatch) = style else { return .standard }
         let trait = UITraitCollection(userInterfaceStyle: colorScheme == .dark ? .dark : .light)
         let background = UIColor(swatch.color()).resolvedColor(with: trait)

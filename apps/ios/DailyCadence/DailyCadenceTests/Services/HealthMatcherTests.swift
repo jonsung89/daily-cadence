@@ -120,7 +120,7 @@ struct HealthMatcherTests {
     @Test func aCardTheUserWroteOnIsNeverRemoved() throws {
         let workout = recording(0, 46)
         var card = HealthAutoImporter.note(for: try #require(HealthMatcher.sessions(from: [workout]).first))
-        card.content = .text(title: "Strength", message: AttributedString("Felt great"))
+        card.content = .text(title: "Strength", message: "Felt great")
         #expect(plan([workout], [card, logged(at: 2, minutes: 44)]).redundant.isEmpty)
     }
 
@@ -128,7 +128,7 @@ struct HealthMatcherTests {
         let workout = recording(0, 46, heartRate: 128, kcal: 210)
         let card = MockNote(
             occurredAt: at(0), type: .activity,
-            content: .text(title: "Strength", message: AttributedString("46 min · 210 kcal · via Jon’s Apple Watch")),
+            content: .text(title: "Strength", message: "46 min · 210 kcal · via Jon’s Apple Watch"),
             tags: ["apple-health"], healthImportUUID: workout.healthId
         )
         let link = try #require(plan([workout], [card]).links.first)

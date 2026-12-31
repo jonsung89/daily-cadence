@@ -60,6 +60,14 @@ struct TimelineScreen: View {
 
     @State private var isNewGoalPresented = false
 
+    private struct IdeasRequest: Identifiable {
+        let id = UUID()
+        /// The one to show up close. `nil` shows them all.
+        var first: NoteIdea?
+    }
+    @State private var ideas: IdeasRequest?
+    @State private var pickedIdea: NoteIdea?
+
     var onOpenGoal: (Goal) -> Void = { _ in }
 
     @Environment(\.mediaTapHandler) private var mediaTapHandler
@@ -173,6 +181,9 @@ struct TimelineScreen: View {
             AddSheet { addChoice = $0 }
         }
         .sheet(isPresented: $isNewGoalPresented) { NewGoalSheet() }
+        .sheet(item: $ideas, onDismiss: startFromIdea) { request in
+            IdeasScreen(first: request.first) { pickedIdea = $0 }
+        }
         // Dev/UI-test entry: present the Workout editor directly (see
         // DevFlags.presentWorkoutEditor).
         .task {
@@ -739,7 +750,7 @@ struct TimelineScreen: View {
     /// why this replaced the previous `UICollectionView` bridge.
     private var cardsBoardGrid: some View {
         CardsBoardView(
-            notes: CardsViewOrderStore.shared.sorted(unpinnedNotes),
+            notes: CardOrder.sorted(unpinnedNotes),
             onRequestDelete: requestDelete,
             onRequestEdit: { requestEdit($0) },
             mediaTapHandler: mediaTapHandler,
@@ -747,23 +758,21 @@ struct TimelineScreen: View {
         )
     }
 
-    /// Visible whenever the user is on the Free Board layout AND has
-    /// reordered at least once. Empty state hides the reset.
+    /// Visible on the Cards layout when the user has rearranged this day.
     private var cardsOrderBarVisible: Bool {
         viewMode == .board
             && boardLayout == .cards
-            && !unpinnedNotes.isEmpty
-            && CardsViewOrderStore.shared.hasCustomOrder
+            && unpinnedNotes.contains { $0.position != nil }
     }
 
     /// "Reset to chronological" pill — restores the default oldest-→-newest
-    /// order from `TimelineStore`.
+    /// order, for this day only.
     private var resetOrderRow: some View {
         HStack {
             Spacer()
             Button {
                 withAnimation(.easeOut(duration: 0.2)) {
-                    CardsViewOrderStore.shared.reset()
+                    TimelineStore.shared.resetCardOrder()
                 }
             } label: {
                 HStack(spacing: 6) {
@@ -791,7 +800,7 @@ struct TimelineScreen: View {
     // MARK: - Grouped view
 
     /// Cards organized into sections by `NoteType`. Sections appear in
-    /// `NoteType.allCases` order so the layout stays stable as notes are
+    /// `NoteType.ordered` order so the layout stays stable as notes are
     /// added or removed (sections without any notes are filtered out).
     ///
     /// **Phase E.5.11 — horizontal rail per section.** Each section is a
@@ -869,7 +878,7 @@ struct TimelineScreen: View {
     /// double up between the Pinned section and their type grouping.
     private var groupedNotes: [(type: NoteType, notes: [MockNote])] {
         let byType = Dictionary(grouping: unpinnedNotes, by: \.type)
-        return NoteType.allCases.compactMap { type in
+        return NoteType.ordered(present: byType.keys).compactMap { type in
             guard let group = byType[type], !group.isEmpty else { return nil }
             return (type, group)
         }
@@ -899,8 +908,7 @@ struct TimelineScreen: View {
                               mediaHandler: MediaTapHandler?) -> some View {
         NoteCard(
             type: note.type,
-            title: note.timelineTitle,
-            message: note.timelineMessage,
+            title: note.cardTitle,
             time: note.occurredAt?.formatted(date: .omitted, time: .shortened),
             background: note.resolvedBackgroundStyle,
             titleStyle: note.titleStyle,
@@ -921,22 +929,27 @@ struct TimelineScreen: View {
             workoutEffort: note.workoutEffort,
             isHealthImport: note.showsHealthChip,
             details: note.details,
-            mediaBlocks: note.textBodyBlocks.filter(\.isMedia)
+            textBlocks: note.timelineBlocks
         )
         .todayEditorSource(source, in: zoomNamespace)
     }
 
     private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Nothing yet")
-                .font(.DS.h3)
-                .foregroundStyle(Color.DS.ink)
-            Text("Write a few words, log something, or add a photo.")
-                .font(.DS.small)
-                .foregroundStyle(Color.DS.fg2)
+        EmptyDayView(isNew: hasNoNotes) { idea in
+            ideas = IdeasRequest(first: idea)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 12)
+    }
+
+    /// `false` until that's certain.
+    private var hasNoNotes: Bool {
+        LibraryStore.shared.hasLoaded && LibraryStore.shared.entries.isEmpty
+            && TimelineStore.shared.notesByDay.values.allSatisfy(\.isEmpty)
+    }
+
+    private func startFromIdea() {
+        guard let idea = pickedIdea else { return }
+        pickedIdea = nil
+        openNewNote(preset: idea.preset)
     }
 
     private var loadFailedState: some View {
@@ -1116,6 +1129,7 @@ struct TimelineScreen: View {
         case .gallery: openGallery(source: .add)
         case .camera: openCamera(source: .add)
         case .goal: isNewGoalPresented = true
+        case .ideas: ideas = IdeasRequest()
         case nil: break
         }
     }
