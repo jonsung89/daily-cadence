@@ -89,6 +89,47 @@ struct ProgressStoreTests {
         #expect(asked == 3)
     }
 
+    /// An old book is changed from Library, before Progress is opened.
+    @Test func anOldBookChangedBeforeProgressOpensIsFetchedAgain() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let old = Date.now.addingTimeInterval(-4 * 366 * 86_400), userId = UUID()
+        var title = "Old"
+        func store() -> ProgressStore {
+            ProgressStore(root: root, fetchOlder: { _, _, _ in [Self.book(title, old)] }, fetch: { _, _, _ in ([], []) })
+        }
+        await store().load(userId: userId)
+        title = "Renamed"
+        store().noteChanged(on: [old])
+        // Started again since.
+        let later = store()
+        await later.load(userId: userId)
+        #expect(later.notes.map(\.title) == ["Renamed"])
+        title = "Changed elsewhere"
+        let settled = store()
+        await settled.load(userId: userId)
+        #expect(settled.notes.map(\.title) == ["Renamed"], "Not asked for again every time")
+    }
+
+    @Test func aChangeWhileOlderYearsAreOnTheirWayIsFetchedNext() async {
+        let old = Date.now.addingTimeInterval(-4 * 366 * 86_400), userId = UUID()
+        var asked = 0
+        var change: () -> Void = {}
+        let store = ProgressStore(root: nil, fetchOlder: { _, _, _ in
+            asked += 1
+            if asked == 1 { change() }
+            return []
+        }, fetch: { _, _, _ in ([], []) })
+        change = { store.noteChanged(on: [old]) }
+        await store.load(userId: userId)
+        store.markStale()
+        await store.load(userId: userId)
+        #expect(asked == 2)
+        store.markStale()
+        await store.load(userId: userId)
+        #expect(asked == 2)
+    }
+
     @Test func aFailedLookAtOlderYearsKeepsWhatIsThere() async {
         var isOffline = false
         let old = Date.now.addingTimeInterval(-4 * 366 * 86_400), userId = UUID()

@@ -17,7 +17,7 @@ final class BookCovers {
     init(root: URL?, fetch: ((URL) async throws -> Data)? = nil) {
         self.root = root
         self.fetch = fetch ?? { url in
-            let (data, response) = try await URLSession.shared.data(from: url)
+            let (data, response) = try await BookFinder.session.data(from: url)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
             return data
         }
@@ -42,7 +42,7 @@ final class BookCovers {
         loading[id] = task
         let image = await task.value
         loading[id] = nil
-        if let image, let key = key(cover) { images.setObject(image, forKey: key) }
+        if let image, !task.isCancelled, let key = key(cover) { images.setObject(image, forKey: key) }
         return image
     }
 
@@ -66,7 +66,7 @@ final class BookCovers {
         if let file, let data = try? Data(contentsOf: file), let image = UIImage(data: data) { return image }
         // Without this, a missing cover comes back as an empty picture.
         let url = Self.host.appending(path: "b/id/\(id)-L.jpg").appending(queryItems: [.init(name: "default", value: "false")])
-        guard let data = try? await fetch(url), let image = UIImage(data: data), image.size.width > 10, image.size.height > 10 else { return nil }
+        guard let data = try? await fetch(url), let image = UIImage(data: data), image.size.width > 10, image.size.height > 10, !Task.isCancelled else { return nil }
         if let root, let file {
             try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             try? data.write(to: file, options: .atomic)
@@ -82,6 +82,8 @@ final class BookCovers {
 
     /// Which books someone reads is their own business once they've left.
     func erase() {
+        loading.values.forEach { $0.cancel() }
+        loading = [:]
         images.removeAllObjects()
         if let root { try? FileManager.default.removeItem(at: root) }
     }

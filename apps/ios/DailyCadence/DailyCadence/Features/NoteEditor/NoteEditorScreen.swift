@@ -414,7 +414,10 @@ struct NoteEditorScreen: View {
         case .sleep:
             SleepNoteSection(details: $draft.details, wake: occurredAtBinding)
         case .book:
-            BookNoteSection(title: draft.title, details: $draft.details, isTyping: isTitleFocused) { title in
+            BookNoteSection(
+                title: draft.title, details: $draft.details, isTyping: isTitleFocused,
+                onLoading: { $0 ? beginImport(of: 1) : endImport(of: 1) }, isClosed: { isClosed }
+            ) { title in
                 draft.willChange()
                 draft.title = title
                 isTitleFocused = false

@@ -771,6 +771,7 @@ final class TimelineStore {
         if var note = findLoadedNote(by: noteId) {
             status.apply(to: &note)
             show(note)
+            ProgressStore.shared.noteChanged(on: [note.occurredAt])
         }
         record(noteId) { $0.status.merge(status) }
     }

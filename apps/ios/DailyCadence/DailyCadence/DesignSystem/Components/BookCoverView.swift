@@ -40,7 +40,9 @@ struct BookCoverView: View {
         .shadow(color: .black.opacity(isThick ? 0 : 0.2), radius: height / 40, y: height / 60)
         .task(id: cover) {
             loaded = nil
-            loaded = await BookCovers.shared.image(cover)
+            let image = await BookCovers.shared.image(cover)
+            // Another cover may have been picked in the meantime.
+            if !Task.isCancelled { loaded = image }
         }
         .accessibilityHidden(true)
     }

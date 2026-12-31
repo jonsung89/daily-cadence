@@ -73,7 +73,13 @@ enum GoalSource: String, Codable, CaseIterable, Identifiable {
             // Ten minutes on the treadmill between lifts: only that counts,
             // not everything the watch measured.
             let parts = note.workoutEntries.filter { !words.isDisjoint(with: self.words($0.name)) }
-            let isPart = !parts.isEmpty && words.isDisjoint(with: self.words(note.workoutActivity ?? note.timelineTitle))
+            // The same for a run and a walk in one note, each with its own.
+            let others = source == .run ? walkWords : runWords
+            let hasOther = note.workoutEntries.contains { entry in
+                let name = self.words(entry.name)
+                return entry.totalDistanceMeters > 0 && words.isDisjoint(with: name) && !others.isDisjoint(with: name)
+            }
+            let isPart = !parts.isEmpty && (hasOther || words.isDisjoint(with: self.words(note.workoutActivity ?? note.timelineTitle)))
             let typed = (isPart ? parts : note.workoutEntries).reduce(0) { $0 + $1.totalDistanceMeters }
             result[source] = isPart ? typed : note.details?.health?.distanceMeters ?? typed
         }

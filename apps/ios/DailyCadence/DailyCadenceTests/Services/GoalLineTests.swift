@@ -121,6 +121,8 @@ struct GoalLineTests {
         #expect(GoalSource.distances(note(.activity, "Morning run")) == [.run: 0])
         #expect(GoalSource.distances(note(.workout, "Leg day", health: 2600, [squat, treadmill])) == [.run: 1500])
         #expect(GoalSource.distances(note(.workout, "Leg day", [squat])).isEmpty)
+        let both = [("Run", 5000.0), ("Walk", 2000.0)].map { WorkoutEntry(name: $0.0, sets: [WorkoutSet(id: UUID(), distanceMeters: $0.1)]) }
+        #expect(GoalSource.distances(note(.workout, "Run and walk", health: 7000, both)) == [.run: 5000, .walk: 2000])
         #expect(LookBackNote(move: note(.workout, "Leg day", [squat]))?.lifts == [squat.exerciseId!])
         #expect(LookBackNote(move: note(.activity, "Swim", health: 900)) == nil)
     }

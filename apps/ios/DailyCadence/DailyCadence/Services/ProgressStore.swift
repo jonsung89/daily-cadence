@@ -52,6 +52,7 @@ final class ProgressStore {
     @ObservationIgnored private var isStale = true
     @ObservationIgnored private var older: Older?
     @ObservationIgnored private var olderIsStale = false
+    @ObservationIgnored private var olderChanges = 0
     @ObservationIgnored private var loadedAt = Date.distantPast
     @ObservationIgnored private var isLoading = false
     /// Goes up with every sign-out, so work for the last user can't hold up
@@ -106,10 +107,19 @@ final class ProgressStore {
 
     /// A note on one of these days was added, changed or removed. The years
     /// before the last are only fetched again when it's about them.
+    /// Remembered in a file, since Progress may not be opened until the app
+    /// has been closed and started again.
     func noteChanged(on days: [Date?]) {
-        guard let older else { return }
-        if days.contains(where: { $0.map { $0 < max(older.movesUntil, older.booksUntil) } ?? false }) { olderIsStale = true }
+        let recent = max(Date.now.addingTimeInterval(-365 * 86_400), older.map { max($0.movesUntil, $0.booksUntil) } ?? .distantPast)
+        guard days.contains(where: { $0.map { $0 < recent } ?? false }) else { return }
+        olderIsStale = true
+        olderChanges += 1
+        guard let root, let olderChangedFile else { return }
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try? Data().write(to: olderChangedFile)
     }
+
+    private var olderChangedFile: URL? { root?.appending(path: "older-changed") }
 
     /// Fetches when something changed or it's been a while.
     func load(userId: UUID, force: Bool = false) async {
@@ -126,8 +136,9 @@ final class ProgressStore {
         let known = older.flatMap { older in
             force || olderIsStale || older.movesUntil < yearAgo - 7 * 86_400 || older.booksUntil != lastYear ? nil : older
         }
-        // A change that's still being sent isn't in the answer yet.
-        if known == nil { olderIsStale = olderIsStale && !TimelineStore.shared.unsentNoteIds.isEmpty }
+        // A change that's still being sent, or made while this is on its way,
+        // isn't in the answer yet.
+        let changes = olderChanges, hasUnsent = !TimelineStore.shared.unsentNoteIds.isEmpty
         isStale = false
         do {
             async let recent = fetch(userId, known?.movesUntil ?? yearAgo, lastYear)
@@ -140,6 +151,10 @@ final class ProgressStore {
             guard self.session == session else { return }
             (self.marks, self.notes, self.older) = (saved.marks, saved.notes + older.notes, older)
             (hasLoaded, loadFailed, loadedAt) = (true, false, .now)
+            if known == nil, olderIsStale, !hasUnsent, olderChanges == changes {
+                olderIsStale = false
+                if let olderChangedFile { try? FileManager.default.removeItem(at: olderChangedFile) }
+            }
             (history, failedHistory, photos) = ([:], [], [:])
             historyAttempt += 1
             if let file = file(for: userId) {
@@ -149,7 +164,6 @@ final class ProgressStore {
         } catch {
             guard self.session == session else { return }
             (isStale, loadFailed) = (true, true)
-            if known == nil { olderIsStale = true }
             log.error("Couldn't load: \(error.localizedDescription)")
         }
     }
@@ -187,8 +201,10 @@ final class ProgressStore {
 
     private func open(for userId: UUID) {
         guard self.userId != userId else { return }
+        let hasChanged = olderIsStale
         resetForUserChange()
         self.userId = userId
+        olderIsStale = hasChanged || olderChangedFile.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
         // Asked for before it was clear whose it is.
         historyAttempt += 1
         if let file = file(for: userId), let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode(Saved.self, from: data) {

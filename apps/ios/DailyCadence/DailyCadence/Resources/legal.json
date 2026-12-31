@@ -136,7 +136,7 @@
         {
           "heading": "Looking up books",
           "paragraphs": [
-            "When you type a book's title, the app sends it to Open Library, a free library run by the Internet Archive, to find the book and its cover. Your name, account and what you write about the book aren't sent. Like any website, Open Library sees your IP address."
+            "When you type a book's title, the app sends it to Open Library, a free library run by the Internet Archive, to find the book and its cover. Your name, account and what you write about the book aren't sent. Covers are downloaded from Open Library and the Internet Archive, sometimes again later when a book is shown. Like any website, they see your IP address."
           ]
         },
         {

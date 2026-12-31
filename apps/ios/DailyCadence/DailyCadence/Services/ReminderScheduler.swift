@@ -68,6 +68,7 @@ extension ReminderCandidate {
             let start = title.prefix(30)
             title = start[..<(start.lastIndex(of: " ") ?? start.endIndex)] + "…"
         }
-        return (title, text.isEmpty || text == title ? nil : text)
+        // More than the lock screen has room for, even opened up.
+        return (title, text.isEmpty || text == title ? nil : text.count > 400 ? text.prefix(400) + "…" : text)
     }
 }

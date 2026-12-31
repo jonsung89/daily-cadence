@@ -7,6 +7,10 @@ struct BookNoteSection: View {
     @Binding var details: NoteDetails
     /// The title is being typed.
     let isTyping: Bool
+    /// A photo is on its way, so saving has to wait.
+    let onLoading: (Bool) -> Void
+    /// The note was saved or thrown away, and `details` are the next one's.
+    let isClosed: () -> Bool
     /// Takes the title of the book that was picked.
     let onPick: (String) -> Void
 
@@ -49,13 +53,19 @@ struct BookNoteSection: View {
         .onChange(of: photoItem) { _, item in
             guard let item else { return }
             photoItem = nil
-            Task { await use(photo: try? await item.loadTransferable(type: Data.self)) }
+            onLoading(true)
+            Task {
+                defer { onLoading(false) }
+                await use(photo: try? await item.loadTransferable(type: Data.self))
+            }
         }
         .fullScreenCover(isPresented: $isCameraPresented) {
             CameraPicker { capture in
                 isCameraPresented = false
                 guard case .image(let image)? = capture else { return }
+                onLoading(true)
                 Task {
+                    defer { onLoading(false) }
                     // The camera's own sheet has to be gone before the next one.
                     try? await Task.sleep(for: .milliseconds(500))
                     await use(photo: image.jpegData(compressionQuality: 0.9))
@@ -162,7 +172,7 @@ struct BookNoteSection: View {
         Task {
             // Keeps its shape, so the card has the right size before the
             // picture is there.
-            guard let image = await BookCovers.shared.image(cover), details.cover == cover else { return }
+            guard let image = await BookCovers.shared.image(cover), !isClosed(), details.cover == cover else { return }
             details.cover?.ratio = image.size.width / image.size.height
         }
     }
@@ -248,13 +258,15 @@ struct BookNoteSection: View {
     }
 
     private func use(photo data: Data?) async {
+        guard !isClosed() else { return }
         guard let data, let cover = BookCovers.cover(fromPhoto: data) else {
             photoFailed = true
             return
         }
         photoFailed = false
         details.cover = cover
-        // There's usually a table around the book.
-        cropping = CropRequest(payload: MediaPayload(kind: .image, data: data, aspectRatio: CGFloat(cover.ratio ?? 1)))
+        // There's usually a table around the book. Cut from a bigger picture,
+        // so what's left of it is still sharp.
+        cropping = CropRequest(payload: MediaPayload(kind: .image, data: MediaImporter.downscale(data, maxDimension: 1600) ?? data, aspectRatio: CGFloat(cover.ratio ?? 1)))
     }
 }

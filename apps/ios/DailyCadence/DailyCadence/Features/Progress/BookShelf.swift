@@ -17,13 +17,14 @@ struct BookShelf: View {
     private var index: Int { books.firstIndex { $0.id == current } ?? 0 }
 
     var body: some View {
+        let index = index
         VStack(spacing: 10) {
             ScrollView(.horizontal) {
                 // Not a lazy one: that keeps books in the order they first
                 // came in, so the middle one could end up behind another.
                 HStack(spacing: 0) {
                     ForEach(Array(books.enumerated()), id: \.element.id) { place, book in
-                        item(book, place)
+                        item(book, place, index: index)
                     }
                 }
                 .scrollTargetLayout()
@@ -42,7 +43,7 @@ struct BookShelf: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func item(_ book: LookBack.Book, _ place: Int) -> some View {
+    private func item(_ book: LookBack.Book, _ place: Int, index: Int) -> some View {
         let isFlat = reduceMotion
         return Button {
             if place == index { onOpen?(book) } else { withAnimation(.snappy) { current = book.id } }

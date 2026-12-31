@@ -20,6 +20,13 @@ final class BookFinder {
     @ObservationIgnored private let fetch: (URL) async throws -> Data
     @ObservationIgnored private let pause: Duration
 
+    /// Leaves no trace on the phone of what was looked up.
+    static let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        return URLSession(configuration: configuration)
+    }()
+
     static let host = DevFlags.bookHost ?? URL(string: "https://openlibrary.org")!
     /// They ask apps to keep to one search a second.
     private static let interval: TimeInterval = 1
@@ -36,7 +43,7 @@ final class BookFinder {
         lastSearch = .now
         var request = URLRequest(url: url)
         request.timeoutInterval = 12
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await session.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
         return data
     }

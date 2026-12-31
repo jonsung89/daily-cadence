@@ -358,9 +358,11 @@ final class NotesRepository {
             let occurred_at: Date?
             let type_id: UUID
             let title: String?
+            /// Only read for its first words, which stand in for a title.
+            let body: [BodyBlockDTO]
             let structured_data: StructuredDataDTO?
 
-            enum CodingKeys: CodingKey { case id, occurred_at, type_id, title, structured_data }
+            enum CodingKeys: CodingKey { case id, occurred_at, type_id, title, body, structured_data }
 
             init(from decoder: Decoder) throws {
                 let box = try decoder.container(keyedBy: CodingKeys.self)
@@ -368,13 +370,14 @@ final class NotesRepository {
                 occurred_at = try box.decodeIfPresent(Date.self, forKey: .occurred_at)
                 type_id = try box.decode(UUID.self, forKey: .type_id)
                 title = try box.decodeIfPresent(String.self, forKey: .title)
+                body = (try? box.decodeIfPresent([BodyBlockDTO].self, forKey: .body)) ?? []
                 // One note from a newer version doesn't cost the rest.
                 structured_data = try? box.decode(StructuredDataDTO.self, forKey: .structured_data)
             }
         }
         let ids = try [NoteType.workout, .activity].map(typeId(for:))
         let rows: [Row] = try await fetchAllPages { from, to in
-            client.from("notes").select("id, occurred_at, type_id, title, structured_data")
+            client.from("notes").select("id, occurred_at, type_id, title, body, structured_data")
                 .eq("user_id", value: userId)
                 .in("type_id", values: ids)
                 .is("deleted_at", value: nil)
@@ -386,7 +389,11 @@ final class NotesRepository {
         }
         return rows.compactMap { row in
             guard let at = row.occurred_at else { return nil }
-            var note = MockNote(id: row.id, occurredAt: at, type: type(for: row.type_id), content: .text(title: row.title ?? "", body: []))
+            let body = row.body.compactMap { block -> TextBlock? in
+                if case .paragraph(let text) = block { return .paragraph(text) }
+                return nil
+            }
+            var note = MockNote(id: row.id, occurredAt: at, type: type(for: row.type_id), content: .text(title: row.title ?? "", body: body))
             if case .workout(let entries, _, let activity, _, let uuid)? = row.structured_data?.payload {
                 (note.workoutEntries, note.workoutActivity, note.healthImportUUID) = (entries, activity, uuid)
             }
