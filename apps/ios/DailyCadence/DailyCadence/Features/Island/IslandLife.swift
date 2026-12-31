@@ -44,7 +44,8 @@ final class IslandLife {
     /// Watering or building, which nothing should interrupt.
     private(set) var isBusy = false
 
-    private let root = Entity(), body = Entity(), torso = Entity(), head = Entity()
+    private let root = Entity(), body = Entity(), torso = Entity()
+    let head = Entity()
     private let arms = [Entity(), Entity()], legs = [Entity(), Entity()]
     private let lamp = PointLight()
     private var clothes: [IslandPerson.Outfit: [Entity]] = [:]
@@ -201,6 +202,8 @@ final class IslandLife {
 
     private var isInWater: Bool { at.y > 5 && Self.height(at.x, at.y) < -0.12 }
     var place: Vec3 { root.position }
+    /// Lying down, their middle is behind where they stand.
+    var middle: Vec3 { root.position - Vec3(sin(facing), 0, cos(facing)) * 0.48 * lying }
 
     /// On their back, for a while yet.
     var isLying: Bool { !isWalking && hasArrived && Self.lyingActs.contains(act) && (step?.seconds ?? 0) >= 8 }

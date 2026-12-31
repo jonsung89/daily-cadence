@@ -11,6 +11,8 @@ final class IslandHands {
 
     private let camera: IslandCamera
     var size = CGSize(width: 1, height: 1)
+    /// Someone is being dressed, so they're turned around but stay in view.
+    var onlyTurns = false
     /// The camera isn't where the app put it anymore.
     var onMove: () -> Void = {}
     var onTap: (SIMD2<Float>) -> Void = { _ in }
@@ -24,15 +26,16 @@ final class IslandHands {
 
     init(camera: IslandCamera) { self.camera = camera }
 
-    /// A finger came down or went up. `points` are the ones still there.
-    func changed(to points: [CGPoint], at time: TimeInterval) {
+    /// A finger came down or went up. `points` are the ones still there. When
+    /// the system took the touch away, it's no tap or flick.
+    func changed(to points: [CGPoint], at time: TimeInterval, isCancelled: Bool = false) {
         if last.isEmpty, !points.isEmpty {
             (canTap, began) = (points.count == 1, time)
             camera.stop()
-        } else if points.isEmpty {
+        } else if points.isEmpty, !isCancelled {
             if canTap, !isPanning, time - began < 0.4, let at = last.first { onTap(IslandView.point(at, in: size)) }
             // Let go while moving, not after holding still.
-            if isPanning, time - moved < 0.06 { camera.glide(speed) }
+            if isPanning, !onlyTurns, time - moved < 0.06 { camera.glide(speed) }
         }
         if points.count > 1 { canTap = false }
         // One finger left over from a pinch carries on moving the island.
@@ -42,7 +45,13 @@ final class IslandHands {
     }
 
     func moved(to points: [CGPoint], at time: TimeInterval) {
-        guard points.count == last.count else { return }
+        guard points.count == last.count, let first = points.first else { return }
+        if onlyTurns {
+            if !isPanning { isPanning = abs(first.x - start[0].x) > 8 } else { camera.turn(by: Float(last[0].x - first.x) * 0.006) }
+            if isPanning { canTap = false }
+            last = points
+            return
+        }
         if points.count == 1 { one(points[0], at: time) } else if points.count == 2 { two(points) }
     }
 

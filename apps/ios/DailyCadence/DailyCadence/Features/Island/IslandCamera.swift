@@ -32,7 +32,7 @@ final class IslandCamera {
     private(set) var following: (() -> (Vec3, Float))?
     private var tilt: Float = 0, tiltTo: Float = 0
     /// Moved by hand, so it stays put until the app moves it again.
-    private var isTaken = false
+    private(set) var isTaken = false
     /// The slow drift from side to side.
     private var sway: Float = 0
     /// How fast it still moves after letting go, in screens a second.
@@ -157,7 +157,7 @@ final class IslandCamera {
         hiddenSide += (coveredSide - hiddenSide) * e
         if let (at, far) = following?() {
             zoomTo = limited(distance / (6.4 * (aspect < 0.8 ? 1.25 : 1) * far))
-            slideTo = [at.x - shown.target.x + (far > 1.2 ? 0.5 : 0), 0.85 - shown.target.y + (far - 1) * 1.15, at.z - shown.target.z]
+            slideTo = [at.x - shown.target.x + (far > 1.2 ? 0.5 : 0), at.y + 0.25 - shown.target.y + (far - 1) * 1.15, at.z - shown.target.z]
             tiltTo = (far > 1.2 ? 0.15 : 0.42) - shown.pitch
         }
         tilt += (tiltTo - tilt) * min(1, dt * 3)

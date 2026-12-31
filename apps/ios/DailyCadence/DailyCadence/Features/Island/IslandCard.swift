@@ -31,6 +31,7 @@ struct IslandCard: View {
             .onAppear { isVisible = true }
             .onDisappear { isVisible = false }
             .onChange(of: island, initial: true) { if isVisible || !stage.isReady { stage.sync() } }
+            .onChange(of: isWaiting) { stage.sync() }
             .onChange(of: isVisible) { if isVisible { show() } }
             .onChange(of: coveredSide) { if isVisible { show() } }
             .onChange(of: stage.isOpen) { if !stage.isOpen { show() } }
@@ -118,7 +119,9 @@ struct IslandCard: View {
 
     private func status(_ island: Island) -> String {
         if IslandStore.shared.nextYear() != nil { return "Your year is ready to look back on" }
-        if IslandStore.shared.current == nil { return "Pick a goal to plant your first tree" }
+        if IslandStore.shared.current == nil {
+            return GoalStore.shared.goals.isEmpty ? "Pick a goal to plant your first tree" : "Your first tree gets planted when your goal starts"
+        }
         if !island.hasLook { return "Someone's about to move in" }
         if let build = island.build { return "\(build.item.name), \(island.progress) of \(build.needed)" }
         return "Pick something to build"

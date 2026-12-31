@@ -90,7 +90,10 @@ struct GoalsScreen: View {
         .refreshable {
             guard let userId = AuthStore.shared.currentUserId else { return }
             // Its own task: pulling the list away mustn't cancel it.
-            await Task { await store.load(userId: userId) }.value
+            await Task {
+                await store.load(userId: userId)
+                await IslandStore.shared.retry()
+            }.value
         }
     }
 
@@ -117,7 +120,10 @@ struct GoalsScreen: View {
                 .font(.DS.small)
                 .foregroundStyle(Color.DS.ink)
             Spacer()
-            Button("Try again") { Task { await GoalStore.shared.retry() } }
+            Button("Try again") { Task {
+                await GoalStore.shared.retry()
+                await IslandStore.shared.retry()
+            } }
                 .font(.DS.sans(size: 14, weight: .semibold))
                 .foregroundStyle(Color.DS.sageDeep)
                 .buttonStyle(.plain)

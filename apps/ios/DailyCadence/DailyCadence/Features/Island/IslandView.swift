@@ -12,6 +12,7 @@ struct IslandView: View {
     let stage: IslandStage
     /// Off for a picture that shouldn't take over scrolling.
     var isTouchable = true
+    var onlyTurns = false
     var onTap: (IslandWorld.Tapped) -> Void = { _ in }
     /// Moved by hand.
     var onMove: () -> Void = {}
@@ -19,7 +20,7 @@ struct IslandView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Seat(view: stage.view, world: stage.world, isTouchable: isTouchable, onTap: onTap, onMove: onMove)
+        Seat(view: stage.view, world: stage.world, isTouchable: isTouchable, onlyTurns: onlyTurns, onTap: onTap, onMove: onMove)
             .onChange(of: reduceMotion, initial: true) { _, isOn in stage.world.isStill = isOn }
     }
 
@@ -28,6 +29,7 @@ struct IslandView: View {
         let view: IslandUIView
         let world: IslandWorld
         let isTouchable: Bool
+        let onlyTurns: Bool
         let onTap: (IslandWorld.Tapped) -> Void
         let onMove: () -> Void
 
@@ -44,13 +46,18 @@ struct IslandView: View {
         }
 
         func updateUIView(_ seat: IslandSeat, context: Context) {
+            seat.hands?.onlyTurns = onlyTurns
             seat.hands?.onMove = onMove
             seat.hands?.onTap = { [world, onTap] point in
                 if let tapped = world.tap(at: point) { onTap(tapped) }
             }
         }
 
-        static func dismantleUIView(_ seat: IslandSeat, coordinator: ()) { seat.island?.leave(seat) }
+        static func dismantleUIView(_ seat: IslandSeat, coordinator: ()) {
+            // A finger that's still down doesn't move the card's picture.
+            seat.hands = nil
+            seat.island?.leave(seat)
+        }
     }
 
     /// A point on screen as -1 to 1 across and up.
@@ -62,37 +69,17 @@ struct IslandView: View {
 /// A place the live island can be shown in.
 final class IslandSeat: UIView {
     weak var island: IslandUIView?
-    var hands: IslandHands?
-    /// The first two fingers, in the order they came. More are left out.
-    private var fingers: [UITouch] = []
+    var hands: IslandHands? { didSet { touches.hands = hands } }
+    private lazy var touches = {
+        let touches = IslandTouches()
+        addGestureRecognizer(touches)
+        return touches
+    }()
 
     override func layoutSubviews() {
         super.layoutSubviews()
         subviews.forEach { $0.frame = bounds }
         hands?.size = bounds.size
-    }
-
-    private var points: [CGPoint] { fingers.map { $0.location(in: self) } }
-
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        let new = touches.prefix(2 - fingers.count)
-        guard let hands, let time = touches.first?.timestamp, !new.isEmpty else { return }
-        fingers += new
-        hands.changed(to: points, at: time)
-    }
-
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let time = touches.first?.timestamp, fingers.contains(where: touches.contains) else { return }
-        hands?.moved(to: points, at: time)
-    }
-
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { lift(touches) }
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { lift(touches) }
-
-    private func lift(_ touches: Set<UITouch>) {
-        guard let time = touches.first?.timestamp, fingers.contains(where: touches.contains) else { return }
-        fingers.removeAll(where: touches.contains)
-        hands?.changed(to: points, at: time)
     }
 }
 
@@ -201,5 +188,54 @@ extension IslandWorld {
         if case .tree(let i)? = best?.0 { nudge("plot\(i)") }
         if case .thing(let item)? = best?.0 { nudge("thing-" + item.rawValue) }
         return best?.0
+    }
+}
+
+/// Passes fingers on to `IslandHands`, and claims them as soon as they're down.
+private final class IslandTouches: UIGestureRecognizer {
+    var hands: IslandHands?
+    /// The first two fingers, in the order they came. More are left out.
+    private var fingers: [UITouch] = []
+    private var points: [CGPoint] { fingers.map { $0.location(in: view) } }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        let new = touches.prefix(2 - fingers.count)
+        touches.subtracting(new).forEach { ignore($0, for: event) }
+        guard let time = new.first?.timestamp else { return }
+        state = fingers.isEmpty ? .began : .changed
+        fingers += new
+        hands?.changed(to: points, at: time)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let time = touches.first?.timestamp else { return }
+        state = .changed
+        hands?.moved(to: points, at: time)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let time = touches.first?.timestamp else { return }
+        fingers.removeAll(where: touches.contains)
+        hands?.changed(to: points, at: time)
+        state = fingers.isEmpty ? .ended : .changed
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .cancelled }
+
+    /// The zoom that opened the full screen keeps listening for a pinch or a
+    /// swipe to close it, or a sheet over it. This never fails, so it never can.
+    override func shouldBeRequiredToFail(by other: UIGestureRecognizer) -> Bool {
+        guard let view, let parent = other.view else { return false }
+        return view.isDescendant(of: parent)
+    }
+
+    override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+
+    /// Also when the system stopped it halfway.
+    override func reset() {
+        super.reset()
+        guard !fingers.isEmpty else { return }
+        fingers = []
+        hands?.changed(to: [], at: 0, isCancelled: true)
     }
 }

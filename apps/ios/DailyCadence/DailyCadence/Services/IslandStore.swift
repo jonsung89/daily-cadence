@@ -80,9 +80,12 @@ final class IslandStore {
         save(island)
     }
 
+    /// Also while loading, and for goals that all wait for next year.
     private func coming(today: CalendarDay = .today) -> Island? {
-        guard let userId, goals().goals.isEmpty, !goals().loadFailed, hasLoaded || !loadFailed else { return nil }
-        return first(for: userId, today: today)
+        let store = goals()
+        // A refresh that fails later doesn't take it away.
+        guard let userId, hasLoaded || !loadFailed, store.hasLoaded || !store.loadFailed else { return nil }
+        return first(for: userId, today: max(today, store.goals.compactMap(\.startsOn).min() ?? today))
     }
 
     private func first(for userId: UUID, today: CalendarDay) -> Island {

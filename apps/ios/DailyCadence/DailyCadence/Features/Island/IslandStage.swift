@@ -73,7 +73,8 @@ final class IslandStage {
     }
 
     private func catchUp() async {
-        guard let island else { return }
+        // Theirs may be on its way, and it shouldn't grow out of an empty one.
+        guard let island, visiting != nil || !IslandStore.shared.isWaiting else { return }
         let isNewHere = shownYear != island.year
         shownYear = island.year
         let isPlain = preview == nil && trying == nil && visiting == nil
