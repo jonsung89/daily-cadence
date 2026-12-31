@@ -28,7 +28,7 @@ struct LibraryScreen: View {
                         }
                     }
                     ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                    ToolbarItem(placement: .topBarTrailing) { ProfileButton() }
+                    ProfileToolbarItem()
                 }
                 .searchable(text: $filter.query, prompt: "Search notes")
         }
@@ -103,7 +103,7 @@ struct LibraryScreen: View {
                     Label("Offline. These are the notes saved on this iPhone.", systemImage: "icloud.slash")
                         .font(.DS.small)
                         .foregroundStyle(Color.DS.fg2)
-                        .padding(.horizontal, 16)
+                        .pagePadding()
                 }
                 if results.notes.isEmpty {
                     if filter.query.isEmpty {
@@ -121,7 +121,7 @@ struct LibraryScreen: View {
                         monthHeader(title, count: count)
                     case .notes(let notes):
                         KeepGrid(items: notes, content: card)
-                            .padding(.horizontal, 12)
+                            .pagePadding()
                     }
                 }
             }
@@ -160,7 +160,7 @@ struct LibraryScreen: View {
                     }
                 }
             }
-            .padding(.horizontal, 16)
+            .pagePadding()
         }
     }
 
@@ -174,7 +174,7 @@ struct LibraryScreen: View {
                 .font(.DS.small)
                 .foregroundStyle(Color.DS.fg2)
         }
-        .padding(.horizontal, 16)
+        .pagePadding()
         .padding(.top, 8)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)

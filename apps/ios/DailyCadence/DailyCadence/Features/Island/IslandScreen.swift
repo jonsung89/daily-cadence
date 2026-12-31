@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// The whole island. Drag to look around, pinch to move closer, and tap a
-/// tree, a thing or your little person.
+/// The whole island. It moves like a map, and a tree, a thing or your little
+/// person can be tapped. Only its X closes it: a pinch or a swipe down belongs
+/// to the map.
 struct IslandScreen: View {
     let onOpenGoal: (UUID) -> Void
 
@@ -17,6 +18,8 @@ struct IslandScreen: View {
     @State private var name = ""
     /// The year being looked back on.
     @State private var review: Int?
+    /// The camera is staying with the little person.
+    @State private var isWithPerson = false
     /// Just sailed here.
     @State private var hasArrived = false
 
@@ -32,7 +35,7 @@ struct IslandScreen: View {
         ZStack {
             Color(red: 0.55, green: 0.8, blue: 0.86).ignoresSafeArea()
             if stage.isOpen {
-                IslandView(stage: stage, onTap: tap)
+                IslandView(stage: stage, onlyTurns: sheet == .look, onTap: tap) { if isWithPerson { isWithPerson = false } }
                     .ignoresSafeArea()
                     .opacity(stage.isReady ? 1 : 0)
                     .animation(.easeOut(duration: 0.3), value: stage.isReady)
@@ -40,21 +43,23 @@ struct IslandScreen: View {
                     .accessibilityLabel(stage.island?.spoken ?? "")
                     .accessibilityAddTraits(.isImage)
             }
-            if let island = stage.island {
-                VStack(spacing: 0) {
-                    if sheet == nil { top(island).transition(.opacity) }
-                    Spacer()
-                    if sheet == nil {
-                        // In a corner on a wide screen, so the island shows.
-                        bottom(island)
-                            .frame(maxWidth: isWide ? 420 : .infinity)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
+            let island = stage.island
+            VStack(spacing: 0) {
+                // The way out, so it's there even without an island.
+                if sheet == nil { top(island).transition(.opacity) }
+                Spacer()
+                if sheet == nil, let island {
+                    findPerson.frame(maxWidth: .infinity, alignment: .trailing).padding(.bottom, 10)
+                    // In a corner on a wide screen, so the island shows.
+                    bottom(island)
+                        .frame(maxWidth: isWide ? 420 : .infinity)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
         }
+        .accessibilityAction(.escape) { if sheet == nil { dismiss() } else { sheet = nil } }
         .overlay(alignment: .trailing) {
             if isWide, let sheet {
                 editor(sheet)
@@ -74,7 +79,8 @@ struct IslandScreen: View {
                     look(.far)
                     Task {
                         try? await Task.sleep(for: .seconds(1.6))
-                        look(.home)
+                        // Unless they're already looking around.
+                        if !isWithPerson, !stage.world.camera.isTaken { look(.home) }
                     }
                     return true
                 }
@@ -97,7 +103,7 @@ struct IslandScreen: View {
             stage.visiting = nil
             stage.isOpen = false
         }
-        .onChange(of: store.current) { stage.sync() }
+        .onChange(of: store.shown) { stage.sync() }
         .onChange(of: store.justBuilt) { showFinished() }
         .task { await stage.keepTime() }
         .animation(reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.3), value: tapped)
@@ -128,55 +134,77 @@ struct IslandScreen: View {
 
     // MARK: Top
 
-    private func top(_ island: Island) -> some View {
+    private func top(_ island: Island?) -> some View {
         HStack(alignment: .top) {
             Button { dismiss() } label: { round("xmark") }
                 .accessibilityLabel("Close")
                 .glassEffect(Self.glass.interactive(), in: .circle)
             Spacer()
-            VStack(spacing: 1) {
-                Text("\(island.name) island")
-                    .font(.DS.sans(size: 16, weight: .semibold))
-                    .foregroundStyle(Color.DS.ink)
-                if stage.visiting != nil || island.tasks > 0 {
-                    Text(stage.visiting != nil ? String(island.year) : island.tasks == 1 ? "1 task done" : "\(island.tasks) tasks done")
-                        .font(.DS.sans(size: 12))
-                        .foregroundStyle(Color.DS.ink.opacity(0.7))
-                        .contentTransition(.numericText())
-                }
-            }
-            .padding(.horizontal, 18)
-            .frame(minHeight: 44)
-            .glassEffect(Self.glass, in: .capsule)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
-            Spacer()
-            Menu {
-                if stage.visiting == nil {
-                    Button("Change your look", systemImage: "person.crop.circle") { openLook() }
-                    Button("Rename island", systemImage: "pencil") {
-                        name = island.name
-                        isRenaming = true
+            if let island {
+                VStack(spacing: 1) {
+                    Text("\(island.name) island")
+                        .font(.DS.sans(size: 16, weight: .semibold))
+                        .foregroundStyle(Color.DS.ink)
+                    if stage.visiting != nil || island.tasks > 0 {
+                        Text(stage.visiting != nil ? String(island.year) : island.tasks == 1 ? "1 task done" : "\(island.tasks) tasks done")
+                            .font(.DS.sans(size: 12))
+                            .foregroundStyle(Color.DS.ink.opacity(0.7))
+                            .contentTransition(.numericText())
                     }
                 }
-                Button("See the whole island", systemImage: "map") { look(.all) }
-                if store.islands.count > 1 {
-                    Section("Your islands") {
-                        ForEach(store.islands.reversed()) { other in
-                            Button("\(other.name), \(String(other.year))", systemImage: other.year == island.year ? "checkmark" : "") {
-                                stage.visiting = other.year == store.current?.year ? nil : other.year
-                                look(.home)
+                .padding(.horizontal, 18)
+                .frame(minHeight: 44)
+                .glassEffect(Self.glass, in: .capsule)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Menu {
+                    if stage.visiting == nil, store.current != nil {
+                        Button("Change your look", systemImage: "person.crop.circle") { openLook() }
+                        Button("Rename island", systemImage: "pencil") {
+                            name = island.name
+                            isRenaming = true
+                        }
+                    }
+                    Button("See the whole island", systemImage: "map") { look(.all) }
+                    if store.islands.count > 1 {
+                        Section("Your islands") {
+                            ForEach(store.islands.reversed()) { other in
+                                Button("\(other.name), \(String(other.year))", systemImage: other.year == island.year ? "checkmark" : "") {
+                                    stage.visiting = other.year == store.current?.year ? nil : other.year
+                                    look(.home)
+                                }
                             }
                         }
                     }
+                } label: {
+                    round("ellipsis")
                 }
-            } label: {
-                round("ellipsis")
+                .accessibilityLabel("More")
+                .glassEffect(Self.glass.interactive(), in: .circle)
             }
-            .accessibilityLabel("More")
-            .glassEffect(Self.glass.interactive(), in: .circle)
         }
         .foregroundStyle(Color.DS.ink)
+    }
+
+    private var findPerson: some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            if finished == nil { tapped = nil }
+            goToPerson()
+        } label: {
+            round("figure.stand").foregroundStyle(isWithPerson ? Color.DS.fgOnAccent : Color.DS.ink)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(isWithPerson ? Glass.regular.tint(Color.DS.sage).interactive() : Self.glass.interactive(), in: .circle)
+        .accessibilityLabel("Find your little person")
+        .accessibilityAddTraits(isWithPerson ? .isSelected : [])
+    }
+
+    private func goToPerson() {
+        let life = stage.world.life
+        stage.world.camera.follow { [weak life] in (life?.middle ?? .zero, life?.fun.now?.far ?? 1) }
+        isWithPerson = true
     }
 
     private func round(_ symbol: String) -> some View {
@@ -194,6 +222,15 @@ struct IslandScreen: View {
             panel {
                 detail("\(island.name) island, \(String(island.year))", summary(island))
                 wide("Look back at \(String(island.year))") { review = island.year }
+            }
+        } else if store.current == nil {
+            panel {
+                if GoalStore.shared.goals.isEmpty {
+                    detail("Welcome to your island", "Pick a goal to plant your first tree. Every time you do it, a flower opens here and the tree grows.")
+                    wide("Pick a goal") { dismiss() }
+                } else {
+                    detail("Welcome to your island", "Your first tree gets planted when your goal starts.")
+                }
             }
         } else if store.nextYear() != nil {
             panel {
@@ -378,12 +415,14 @@ struct IslandScreen: View {
 
     private func look(_ view: IslandCamera.View) {
         tapped = nil
+        isWithPerson = false
         stage.world.camera.look(view)
     }
 
     private func tap(_ what: IslandWorld.Tapped) {
         guard sheet == nil, finished == nil, let island = stage.island else { return }
         let camera = stage.world.camera, life = stage.world.life
+        isWithPerson = false
         switch what {
         case .tree(let index):
             guard index < island.plots.count else { return }
@@ -392,7 +431,7 @@ struct IslandScreen: View {
         case .thing(let item): camera.look(.item(item, hasLand: island.has(.land)))
         case .person:
             life?.hop()
-            camera.following = { [weak life] in (life?.place ?? .zero, life?.fun.now?.far ?? 1) }
+            goToPerson()
         }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         if stage.visiting == nil { tapped = what }
@@ -408,12 +447,14 @@ struct IslandScreen: View {
         store.justBuilt = nil
         tapped = nil
         finished = item
+        isWithPerson = false
         stage.world.camera.look(.item(item, hasLand: store.current?.has(.land) == true))
     }
 
     private func openLook() {
         tapped = nil
         stage.isQuiet = true
+        isWithPerson = false
         stage.world.life?.standForPicture()
         cover(LookEditor.height)
         stage.world.camera.look(.person)
@@ -430,6 +471,7 @@ struct IslandScreen: View {
     private func openBuild() {
         tapped = nil
         stage.isQuiet = true
+        isWithPerson = false
         cover(BuildSheet.height)
         stage.world.camera.look(.home)
         sheet = .build

@@ -11,6 +11,11 @@ final class IslandStore {
     /// Oldest first. The last one is the one that grows.
     private(set) var islands: [Island] = []
     var current: Island? { islands.last }
+    /// What to show. Before the first goal it's the island they'll get, which
+    /// isn't saved until then.
+    var shown: Island? { current ?? coming() }
+    /// There may be an island already, or goals. The answer isn't here yet.
+    var isWaiting: Bool { current == nil && !(hasLoaded && goals().hasLoaded) }
     /// Finished with the latest task. Cleared once it's been shown.
     var justBuilt: IslandItem?
 
@@ -23,10 +28,11 @@ final class IslandStore {
     /// Unsent years the user changed something on here. Growth isn't in it:
     /// every iPhone works that out from the goals.
     @ObservationIgnored private var edited: Set<Int> = []
-    @ObservationIgnored private(set) var userId: UUID?
+    private(set) var userId: UUID?
     /// Asked the server once. If it had an island it's here by now, or it's
     /// joined with this one later.
-    @ObservationIgnored private var hasLoaded = false
+    private var hasLoaded = false
+    private var loadFailed = false
 
     private let root: URL?
     private let server: IslandServer
@@ -58,9 +64,9 @@ final class IslandStore {
         if islands.isEmpty {
             // Wait for the server's answer: there may be an island already.
             // Goals that wait for another year don't need one yet.
-            let (year, start) = Island.start(on: today)
+            var island = first(for: userId, today: today)
+            let year = island.year
             guard store.goals.contains(where: { ($0.startsOn?.year ?? year) <= year }), hasLoaded || !store.hasLoaded else { return }
-            var island = Island(year: year, start: start, name: Self.name(for: userId, year: year), seed: Island.seed(for: userId, year: year))
             grow(&island)
             islands = [island]
             save(island)
@@ -72,6 +78,19 @@ final class IslandStore {
         guard island != before else { return }
         if let wasBuilding, island.build == nil { justBuilt = wasBuilding }
         save(island)
+    }
+
+    /// Also while loading, and for goals that all wait for next year.
+    private func coming(today: CalendarDay = .today) -> Island? {
+        let store = goals()
+        // A refresh that fails later doesn't take it away.
+        guard let userId, hasLoaded || !loadFailed, store.hasLoaded || !store.loadFailed else { return nil }
+        return first(for: userId, today: max(today, store.goals.compactMap(\.startsOn).min() ?? today))
+    }
+
+    private func first(for userId: UUID, today: CalendarDay) -> Island {
+        let (year, start) = Island.start(on: today)
+        return Island(year: year, start: start, name: Self.name(for: userId, year: year), seed: Island.seed(for: userId, year: year))
     }
 
     private func grow(_ island: inout Island, to end: CalendarDay? = nil) {
@@ -240,10 +259,11 @@ final class IslandStore {
             let before = revision
             guard let fetched = try? await server.fetchIslands(userId: userId) else {
                 log.error("Couldn't load islands")
+                if self.userId == userId { loadFailed = true }
                 break
             }
             guard self.userId == userId else { return }
-            hasLoaded = true
+            (hasLoaded, loadFailed) = (true, false)
             // Something changed here meanwhile. Ask again.
             guard before == revision, !isSending else {
                 await Task.yield()
@@ -315,7 +335,7 @@ final class IslandStore {
         islands = []
         (unsent, edited) = ([:], [])
         justBuilt = nil
-        hasLoaded = false
+        (hasLoaded, loadFailed) = (false, false)
         isSending = false
         session += 1
     }

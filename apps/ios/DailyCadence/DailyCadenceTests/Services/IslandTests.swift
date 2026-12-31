@@ -1,4 +1,5 @@
 import Foundation
+import RealityKit
 import simd
 import Testing
 @testable import DailyCadence
@@ -216,6 +217,84 @@ struct IslandStoreTests {
         goals.uncheck(run.id, on: .today)
         store.refresh()
         #expect(store.current?.tasks == 0)
+    }
+
+    /// Without a goal there's an island to look at, and it's the one they get.
+    @Test func showsTheIslandBeforeTheFirstGoalWithoutSavingIt() async throws {
+        let (store, goals) = make()
+        #expect(store.shown != nil && store.isWaiting, "Its place is kept until it's known whether there's one already")
+        await goals.load(userId: user)
+        await store.load(userId: user)
+        #expect(!store.isWaiting)
+        let coming = try #require(store.shown)
+        #expect(store.current == nil && !store.hasUnsent && server.stored.isEmpty)
+        goals.save(goal("Run"))
+        store.refresh()
+        #expect(store.shown == store.current)
+        #expect(store.current?.name == coming.name && store.current?.seed == coming.seed && store.current?.year == coming.year)
+    }
+
+    /// There may be one already, so nothing is promised without an answer.
+    @Test func showsNoIslandWhenItCouldNotLoad() async {
+        let (store, goals) = make()
+        await goals.load(userId: user)
+        server.isDown = true
+        await store.load(userId: user)
+        #expect(store.shown == nil)
+        server.isDown = false
+        await store.retry()
+        #expect(store.shown != nil && !store.isWaiting)
+    }
+
+    @Test func aFailedRefreshDoesNotTakeTheIslandAway() async {
+        let goalServer = NoGoalServer(), goals = GoalStore(root: nil, server: goalServer)
+        goals.open(for: user)
+        let store = IslandStore(root: root, server: server, goals: { goals })
+        await goals.load(userId: user)
+        await store.load(userId: user)
+        goalServer.isDown = true
+        await goals.load(userId: user)
+        #expect(goals.loadFailed && store.shown != nil && !store.isWaiting)
+    }
+
+    /// Goals come first, then islands. Its place is kept in between.
+    @Test func keepsItsPlaceUntilTheirIslandIsHere() async {
+        let goalServer = NoGoalServer(), goals = GoalStore(root: nil, server: goalServer)
+        goalServer.goals = [goal("Run")]
+        server.stored = [2027: island()]
+        goals.open(for: user)
+        let store = IslandStore(root: root, server: server, goals: { goals })
+        store.open(for: user)
+        await goals.load(userId: user)
+        store.refresh()
+        #expect(store.shown != nil && store.isWaiting && store.current == nil)
+        await store.load(userId: user)
+        #expect(store.current != nil && !store.isWaiting)
+    }
+
+    /// Picked in fall, to start on January 1.
+    @Test func aGoalForNextYearShowsNextYearsIsland() async {
+        let (store, goals) = make()
+        await goals.load(userId: user)
+        await store.load(userId: user)
+        var run = goal("Run")
+        let year = CalendarDay.today.year + 2
+        run.startsOn = CalendarDay("\(year)-01-01")
+        goals.save(run)
+        store.refresh()
+        #expect(store.current == nil && store.shown?.year == year)
+    }
+
+    /// The page can be up before it's known who's signed in.
+    @Test func theIslandAppearsOnceSomeoneIsSignedIn() async {
+        let goals = GoalStore(root: nil, server: NoGoalServer())
+        let store = IslandStore(root: root, server: server, goals: { goals })
+        await confirmation { changed in
+            withObservationTracking { #expect(store.shown == nil) } onChange: { changed() }
+            goals.open(for: user)
+            store.open(for: user)
+        }
+        #expect(store.shown != nil)
     }
 
     @Test func keepsChangesMadeOffline() async {
@@ -543,5 +622,159 @@ struct IslandCatsTests {
         let at = cats.spot(of: .black)
         _ = play(world, seconds: 20)
         #expect(cats.spot(of: .black) == at)
+    }
+}
+
+@MainActor
+struct IslandHandsTests {
+    private let camera = IslandCamera(), hands: IslandHands
+    private let size = CGSize(width: 400, height: 800)
+
+    init() {
+        hands = IslandHands(camera: camera)
+        hands.size = size
+        camera.aspect = 0.5
+        camera.look(.home, animated: false)
+    }
+
+    private func ground(_ x: CGFloat, _ y: CGFloat) throws -> Vec3 {
+        try #require(camera.ground(under: IslandView.point(CGPoint(x: x, y: y), in: size)))
+    }
+
+    private func drag(_ from: [CGPoint], _ to: [CGPoint], steps: Int = 20) {
+        hands.changed(to: from, at: 0)
+        for step in 1...steps {
+            let t = CGFloat(step) / CGFloat(steps)
+            hands.moved(to: zip(from, to).map { CGPoint(x: $0.x + ($1.x - $0.x) * t, y: $0.y + ($1.y - $0.y) * t) }, at: Double(step) / 60)
+        }
+    }
+
+    @Test func theGroundStaysUnderOneFinger() throws {
+        // It starts moving after a few points, from where the finger is then.
+        hands.changed(to: [CGPoint(x: 200, y: 500)], at: 0)
+        hands.moved(to: [CGPoint(x: 210, y: 500)], at: 0.02)
+        let grip = try ground(210, 500)
+        for x in stride(from: 215, through: 260, by: 5) { hands.moved(to: [CGPoint(x: CGFloat(x), y: 500 + CGFloat(x - 210) / 2)], at: Double(x) / 100) }
+        #expect(simd_distance(grip, try ground(260, 525)) < 0.05)
+        #expect(hands.pair == .undecided)
+    }
+
+    @Test func aPinchZoomsAroundTheFingers() throws {
+        let before = camera.entity.position, spot = try ground(200, 480)
+        drag([CGPoint(x: 170, y: 480), CGPoint(x: 230, y: 480)], [CGPoint(x: 100, y: 480), CGPoint(x: 300, y: 480)])
+        #expect(hands.pair == .pinch && camera.zoom > 2)
+        #expect(simd_distance(spot, try ground(200, 480)) < 0.05)
+        #expect(simd_distance(camera.entity.position, before) > 5)
+        // As far out as the whole island, and no farther.
+        for _ in 0..<6 {
+            hands.changed(to: [], at: 1)
+            drag([CGPoint(x: 50, y: 480), CGPoint(x: 350, y: 480)], [CGPoint(x: 190, y: 480), CGPoint(x: 210, y: 480)])
+        }
+        #expect(camera.zoom < 1 && camera.zoom > 0.3)
+    }
+
+    @Test func twoFingersSwipedTurnItWithoutZooming() {
+        let before = camera.entity.position
+        drag([CGPoint(x: 100, y: 400), CGPoint(x: 160, y: 420)], [CGPoint(x: 260, y: 400), CGPoint(x: 320, y: 420)])
+        #expect(hands.pair == .swipe && camera.zoom == 1)
+        // The near side goes right with the fingers, so it's seen from the left.
+        #expect(camera.entity.position.x < before.x - 5)
+    }
+
+    @Test func aTwistTurnsIt() {
+        let before = camera.entity.position
+        drag([CGPoint(x: 200, y: 340), CGPoint(x: 200, y: 460)], [CGPoint(x: 260, y: 350), CGPoint(x: 140, y: 450)])
+        #expect(hands.pair == .pinch)
+        #expect(camera.entity.position.x > before.x + 2)
+    }
+
+    @Test func aTapIsNotAMove() {
+        var taps = 0, moves = 0
+        hands.onTap = { _ in taps += 1 }
+        hands.onMove = { moves += 1 }
+        hands.changed(to: [CGPoint(x: 200, y: 400)], at: 0)
+        hands.moved(to: [CGPoint(x: 203, y: 402)], at: 0.05)
+        hands.changed(to: [], at: 0.1)
+        #expect(taps == 1 && moves == 0)
+        // Neither is lifting two fingers.
+        hands.changed(to: [CGPoint(x: 200, y: 400), CGPoint(x: 250, y: 400)], at: 1)
+        hands.changed(to: [CGPoint(x: 200, y: 400)], at: 1.05)
+        hands.changed(to: [], at: 1.1)
+        #expect(taps == 1)
+    }
+
+    @Test func aTouchTheSystemTakesAwayIsNothing() {
+        var taps = 0
+        hands.onTap = { _ in taps += 1 }
+        hands.changed(to: [CGPoint(x: 200, y: 400)], at: 0)
+        hands.changed(to: [], at: 0.1, isCancelled: true)
+        #expect(taps == 0)
+    }
+
+    @Test func aFlickGlidesUnlessThingsStayStill() {
+        for isStill in [false, true] {
+            camera.look(.home, animated: false)
+            drag([CGPoint(x: 100, y: 500)], [CGPoint(x: 300, y: 500)])
+            let before = camera.entity.position
+            hands.changed(to: [], at: 20.0 / 60 + 0.01)
+            for _ in 0..<30 { camera.update(1 / 60, time: 0, isStill: isStill) }
+            #expect((simd_distance(camera.entity.position, before) > 0.3) == !isStill)
+        }
+    }
+
+    @Test func twoFingersUpAndDownTiltItWithinLimits() {
+        for (from, to) in [(100.0, 700.0), (700.0, 100.0)] {
+            for _ in 0..<4 {
+                hands.changed(to: [], at: 1)
+                drag([CGPoint(x: 150, y: from), CGPoint(x: 250, y: from)], [CGPoint(x: 150, y: to), CGPoint(x: 250, y: to)])
+                #expect(hands.pair == .swipe)
+            }
+            // Never under the grass, and never upside down.
+            let up = camera.entity.orientation.act([0, 1, 0]).y
+            #expect(camera.entity.position.y > 0.6 && up > 0.25)
+        }
+    }
+
+    /// One finger turns the person around while they're being dressed.
+    @Test func dressingOnlyTurns() {
+        camera.look(.person, animated: false)
+        hands.onlyTurns = true
+        let before = camera.entity.position
+        drag([CGPoint(x: 100, y: 300)], [CGPoint(x: 300, y: 300)])
+        #expect(simd_distance(camera.entity.position, before) > 0.5 && !camera.isTaken && camera.zoom == 1)
+    }
+
+    /// Lying down, their head is far from where they stood.
+    @Test func followsAllOfSomeoneLyingDown() async throws {
+        let world = IslandWorld()
+        await world.show(IslandScene(), animated: false)
+        let life = try #require(world.life)
+        life.start(.sunbathing)
+        camera.follow { (life.middle, 1) }
+        var tries = 0
+        while !life.isLying, tries < 3600 { world.update(1 / 30); tries += 1 }
+        try #require(life.isLying)
+        for _ in 0..<120 { world.update(1 / 60); camera.update(1 / 60, time: 0, isStill: true) }
+        let head = try #require(camera.screen(life.head.convert(position: [0, 0.39, 0], to: world.root))), feet = try #require(camera.screen(life.place))
+        #expect(simd_distance(head, feet) > 0.3)
+        #expect(abs(head.x) < 0.85 && abs(feet.x) < 0.85 && abs(head.x + feet.x) < 0.15)
+    }
+
+    @Test func handsTakeOverFromFollowing() {
+        camera.follow { (Vec3(2, 0.6, 3), 1) }
+        for _ in 0..<200 { camera.update(1 / 60, time: 0, isStill: false) }
+        let at = camera.screen(Vec3(2, 0.85, 3))
+        #expect(abs(at?.x ?? 1) < 0.05 && abs(at?.y ?? 1) < 0.2)
+        // Two fingers turn around them.
+        let before = camera.entity.position
+        drag([CGPoint(x: 100, y: 400), CGPoint(x: 160, y: 400)], [CGPoint(x: 200, y: 400), CGPoint(x: 260, y: 400)])
+        hands.changed(to: [], at: 1)
+        #expect(camera.following != nil && simd_distance(camera.entity.position, before) > 1)
+        #expect(abs(camera.screen(Vec3(2, 0.85, 3))?.x ?? 1) < 0.05)
+        drag([CGPoint(x: 200, y: 500)], [CGPoint(x: 260, y: 500)])
+        #expect(camera.following == nil)
+        let held = camera.entity.position
+        camera.update(1 / 60, time: 5, isStill: false)
+        #expect(simd_distance(camera.entity.position, held) < 0.001, "It stays where the finger holds it")
     }
 }
