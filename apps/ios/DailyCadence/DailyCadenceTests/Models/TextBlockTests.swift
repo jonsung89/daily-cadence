@@ -14,15 +14,15 @@ struct TextBlockTests {
         // The Identifiable id stays the same when the wrapped kind is
         // mutated (text edit, size change). SwiftUI's ForEach relies on
         // this for smooth diffing.
-        var block = TextBlock.paragraph(AttributedString("Hello"))
+        var block = TextBlock.paragraph("Hello")
         let originalId = block.id
-        block.kind = .paragraph(AttributedString("Updated"))
+        block.kind = .paragraph("Updated")
         #expect(block.id == originalId)
     }
 
     @Test func emptyParagraphDetection() {
         let empty = TextBlock.paragraph()
-        let nonEmpty = TextBlock.paragraph(AttributedString("typed"))
+        let nonEmpty = TextBlock.paragraph("typed")
         let media = TextBlock.media(Self.samplePayload(), size: .medium)
         #expect(empty.isEmptyParagraph)
         #expect(!nonEmpty.isEmptyParagraph)
@@ -41,9 +41,9 @@ struct TextBlockTests {
     @Test func blockBodyRoundTripsThroughTimelineStore() {
         // The full block list — including a media block sandwiched
         // between two paragraphs — must survive `TimelineStore.add`.
-        let p1 = TextBlock.paragraph(AttributedString("Felt strong"))
+        let p1 = TextBlock.paragraph("Felt strong")
         let m  = TextBlock.media(Self.samplePayload(), size: .large)
-        let p2 = TextBlock.paragraph(AttributedString("Hit a PR"))
+        let p2 = TextBlock.paragraph("Hit a PR")
         let note = MockNote(
             occurredAt: .now,
             type: .workout,
@@ -75,7 +75,7 @@ struct TextBlockTests {
         let note = MockNote(
             occurredAt: .now,
             type: .general,
-            content: .text(title: "x", message: AttributedString("hello"))
+            content: .text(title: "x", message: "hello")
         )
         guard case .text(_, let body) = note.content else {
             Issue.record("Expected .text content")
@@ -83,7 +83,7 @@ struct TextBlockTests {
         }
         #expect(body.count == 1)
         if case .paragraph(let text) = body.first?.kind {
-            #expect(String(text.characters) == "hello")
+            #expect(text.text == "hello")
         } else {
             Issue.record("First block should be a paragraph")
         }
@@ -112,14 +112,14 @@ struct TextBlockTests {
             occurredAt: .now,
             type: .workout,
             content: .text(title: "x", body: [
-                .paragraph(AttributedString("First")),
+                .paragraph("First"),
                 .media(Self.samplePayload(), size: .medium),
-                .paragraph(AttributedString("Second")),
+                .paragraph("Second"),
             ])
         )
         let timeline = note.timelineMessage
         #expect(timeline != nil)
-        #expect(String(timeline!.characters) == "First Second")
+        #expect(timeline == "First\nSecond")
     }
 
     @Test func timelineMessageReturnsNilForBodyWithOnlyMediaOrEmpty() {

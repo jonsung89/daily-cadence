@@ -30,6 +30,25 @@ struct LocalReminderSchedulerTests {
         #expect(LocalReminderScheduler.computeRequests(from: [], cap: 32, now: now).isEmpty)
     }
 
+    @Test func saysWhatTheNoteSays() {
+        let titled = ReminderCandidate.words(title: "Dentist", body: [.paragraph("Ask about the night guard."), .paragraph()])
+        #expect(titled.title == "Dentist" && titled.message == "Ask about the night guard.")
+        #expect(ReminderCandidate.words(title: "Dentist", body: [.paragraph()]).message == nil)
+        let short = ReminderCandidate.words(title: "", body: [.paragraph("Bins out")])
+        #expect(short.title == "Bins out" && short.message == nil, "Not said twice")
+        let long = "Call Mom about the photo albums before she drives up on Friday, and ask which ones she wants copied"
+        let untitled = ReminderCandidate.words(title: "", body: [.paragraph(RichText(long))])
+        #expect(untitled.title.hasSuffix("…") && untitled.message == long)
+
+        let cutOff = ReminderCandidate.words(title: "", body: [.paragraph("Call Mom about the photo albums and which box")])
+        #expect(cutOff.title == "Call Mom about the photo…" && cutOff.message == "Call Mom about the photo albums and which box")
+
+        var c = candidate(offsets: [60], atMinutesFromNow: 120)
+        c.message = "Bring the forms"
+        let content = LocalReminderScheduler.computeRequests(from: [c], cap: 32, now: now)[0].content
+        #expect(content.title == "Dental cleaning" && content.subtitle == "In 1 hour" && content.body == "Bring the forms")
+    }
+
     @Test func eachOffsetExpandsToOwnRequest() {
         // Note 5 days out, three offsets (1d, 1h, at-time) — three requests.
         let c = candidate(offsets: [1440, 60, 0], atMinutesFromNow: 7200)

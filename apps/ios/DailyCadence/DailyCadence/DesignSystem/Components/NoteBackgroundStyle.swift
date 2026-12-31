@@ -1,35 +1,37 @@
 import Foundation
 
-/// The renderable form of a note's background — what `NoteCard` and
-/// `KeepCard` actually consume.
-///
-/// Decoupled from `MockNote.Background` (which is the *storage* shape) so
-/// the design-system layer doesn't import the model layer. View code reads
-/// `note.resolvedBackgroundStyle` and forwards the result.
-///
-/// Cases:
-/// - `.none` — fall back to the card's default surface (white in `NoteCard`,
-///   type-pigment-tinted at 0.333 in `KeepCard` — same formula a user-picked
-///   swatch uses, so the default reads as "the tag's color")
-/// - `.color(Swatch)` — fill with the swatch at 0.333 opacity over the
-///   default surface (Phase D.1 behavior)
-/// - `.image(data:opacity:)` — render the photo bytes scaled-to-fill the
-///   card, clipped to the card's corner radius, at the chosen opacity. No
-///   crop UI yet (D.2.2 deferred).
+/// What a note's saved background looks like once its id is looked up.
 enum NoteBackgroundStyle: Equatable {
+    /// The note type's own tint.
     case none
     case color(Swatch)
-    /// `cacheKey` is the stable identifier (`backgrounds.id.uuidString`
-    /// for server-fetched backgrounds) used by `BackgroundImageCache`
-    /// to skip re-decode on re-render. `nil` for client-side images
-    /// that haven't been uploaded yet (editor preview); those bypass
-    /// the cache.
+    case design(NoteDesign)
+    /// `cacheKey` is the saved photo's id, used by `BackgroundImageCache`.
+    /// `nil` for a photo that hasn't been uploaded yet.
     case image(data: Data, opacity: Double, cacheKey: String?)
 
-    var hasCustomBackground: Bool {
-        switch self {
-        case .none:  return false
-        case .color, .image: return true
+    /// An id this version doesn't know shows as `.none`. The note keeps it,
+    /// so a newer version still shows it.
+    init(_ background: MockNote.Background?) {
+        switch background {
+        case nil:
+            self = .none
+        case .color(let id):
+            if let design = NoteDesignLibrary.shared.design(id: id) {
+                self = .design(design)
+            } else if let swatch = NoteDesignLibrary.shared.color(id: id) ?? PaletteRepository.shared.swatch(id: id) {
+                self = .color(swatch)
+            } else {
+                self = .none
+            }
+        case .image(let image):
+            self = .image(data: image.imageData, opacity: image.opacity, cacheKey: image.cacheKey)
         }
+    }
+
+    /// Leaves room to see a drawing on a card with only a few words.
+    func minCardHeight(_ height: CGFloat) -> CGFloat? {
+        if case .design(let design) = self, design.repeats != true { return height }
+        return nil
     }
 }

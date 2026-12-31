@@ -45,9 +45,9 @@ enum GoalSource: String, Codable, CaseIterable, Identifiable {
     func matches(_ note: MockNote) -> Bool {
         switch self {
         case .any:      true
-        case .run:      Self.isExercise(note) && Self.mentions(["run", "running", "ran", "jog", "jogging", "treadmill"], in: note)
+        case .run:      Self.isExercise(note) && Self.mentions(Self.runWords, in: note)
             && !note.timelineTitle.lowercased().contains("errand")
-        case .walk:     Self.isExercise(note) && Self.mentions(["walk", "walking", "walked", "hike", "hiking", "hiked"], in: note)
+        case .walk:     Self.isExercise(note) && Self.mentions(Self.walkWords, in: note)
         case .strength: Self.isStrength(note)
         case .workout:  note.type == .workout || (note.type == .activity && note.healthImportUUID != nil)
         case .activity: note.type == .activity
@@ -59,6 +59,31 @@ enum GoalSource: String, Codable, CaseIterable, Identifiable {
         case .media:    note.mediaPayload != nil || note.textBodyBlocks.contains(where: \.isMedia)
         case .pets:     note.type == .pets
         }
+    }
+
+    private static let runWords: Set<String> = ["run", "running", "ran", "jog", "jogging", "treadmill"]
+    private static let walkWords: Set<String> = ["walk", "walking", "walked", "hike", "hiking", "hiked"]
+
+    /// How far a run or walk was, 0 when that wasn't recorded, `nil` when the
+    /// note isn't one. A watch's distance goes before a typed one, since a
+    /// matched note has both.
+    static func distances(_ note: MockNote) -> [GoalSource: Double] {
+        var result: [GoalSource: Double] = [:]
+        for (source, words) in [(GoalSource.run, runWords), (.walk, walkWords)] where source.matches(note) {
+            // Ten minutes on the treadmill between lifts: only that counts,
+            // not everything the watch measured.
+            let parts = note.workoutEntries.filter { !words.isDisjoint(with: self.words($0.name)) }
+            // The same for a run and a walk in one note, each with its own.
+            let others = source == .run ? walkWords : runWords
+            let hasOther = note.workoutEntries.contains { entry in
+                let name = self.words(entry.name)
+                return entry.totalDistanceMeters > 0 && words.isDisjoint(with: name) && !others.isDisjoint(with: name)
+            }
+            let isPart = !parts.isEmpty && (hasOther || words.isDisjoint(with: self.words(note.workoutActivity ?? note.timelineTitle)))
+            let typed = (isPart ? parts : note.workoutEntries).reduce(0) { $0 + $1.totalDistanceMeters }
+            result[source] = isPart ? typed : note.details?.health?.distanceMeters ?? typed
+        }
+        return result
     }
 
     private static func isExercise(_ note: MockNote) -> Bool {

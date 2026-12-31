@@ -32,6 +32,8 @@ struct RootView: View {
 
     /// A goal to open on the Goals tab.
     @State private var openedGoal: UUID?
+    /// A goal to start a note about on Today.
+    @State private var goalToWriteAbout: Goal?
 
     /// Phase F.1.2.midnight — covers the "app was suspended across
     /// midnight" gap. `significantTimeChangeNotification` fires at
@@ -140,10 +142,13 @@ struct RootView: View {
                 #endif
                 // Before anything that waits for the network: a note left
                 // open last time has to be back before the user starts one.
+                // Types come first, because a draft may have a removed one.
+                NoteTypeStore.shared.open(for: userId)
                 DraftStorage.shared.open(for: userId)
                 ExerciseStore.shared.open(for: userId)
                 GoalStore.shared.open(for: userId)
                 IslandStore.shared.open(for: userId)
+                if !NoteTypeStore.shared.hasLoaded { Task { await NoteTypeStore.shared.load(userId: userId) } }
                 // Its own task, so changing day doesn't cut it off.
                 if !GoalStore.shared.hasLoaded {
                     Task {
@@ -232,12 +237,12 @@ struct RootView: View {
                 route(to: tap)
                 NotificationRouter.shared.pendingTap = nil
             }
-            // A goal's reminder: its ring is on Today.
+            // A goal's reminder opens the goal, where it can be checked off.
             .onChange(of: NotificationRouter.shared.pendingGoalId, initial: true) { _, id in
-                guard id != nil else { return }
+                guard let id else { return }
                 NotificationRouter.shared.pendingGoalId = nil
                 showsSettings = false
-                openDay(.now)
+                (openedGoal, selection) = (id, .goals)
             }
     }
 
@@ -250,7 +255,7 @@ struct RootView: View {
         let todayView = AppPreferencesStore.shared.defaultTodayView
         return TabView(selection: $selection) {
             Tab(todayView.title, systemImage: todayView.systemImage, value: RootTab.today) {
-                TimelineScreen(onOpenGoal: openGoal)
+                TimelineScreen(onOpenGoal: openGoal, writeAbout: $goalToWriteAbout)
                     .reportsCardFrames(for: .today)
             }
             // A day tapped in the calendar or on a chart opens on Today, also
@@ -262,7 +267,7 @@ struct RootView: View {
                 GoalsScreen(onOpenDay: openDay, openedGoal: $openedGoal)
             }
             Tab(RootTab.progress.title, systemImage: RootTab.progress.systemImage, value: RootTab.progress) {
-                ProgressScreen(onOpenDay: openDay)
+                ProgressScreen(onOpenDay: openDay, onOpenGoal: openGoal)
             }
             Tab(RootTab.library.title, systemImage: RootTab.library.systemImage, value: RootTab.library, role: .search) {
                 LibraryScreen(onOpenDay: openDay)
@@ -270,6 +275,10 @@ struct RootView: View {
             }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
+        .environment(\.writeAboutGoal) { goal, day in
+            openDay(day.date())
+            goalToWriteAbout = goal
+        }
     }
 
     private func openDay(_ day: Date) {

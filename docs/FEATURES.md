@@ -23,6 +23,7 @@ Catching a doc/code drift later is much harder than keeping them in step.
 - [Navigation shell](#navigation-shell)
 - [Saving and syncing](#saving-and-syncing)
 - [Today screen](#today-screen)
+- [Ideas](#ideas)
 - [Note editor (text)](#note-editor-text)
 - [Note editor (media)](#note-editor-media)
 - [Reminders](#reminders)
@@ -48,7 +49,7 @@ Catching a doc/code drift later is much harder than keeping them in step.
 ### Theming
 - Single user-pickable **primary color** (sage default + 7 alternates: blush, coral, mulberry, taupe, lavender, storm, teal). Drives the add button, active-tab indicator, accent buttons. Persisted to local prefs.
 - All design-system color tokens are **dark-mode aware** via runtime trait checks. Light + dark palettes match the design system's `colors_and_type.css`.
-- Per-note background customization: a swatch palette (Neutral / Pastel / Bold / Bright × 6 each) or a photo with adjustable opacity.
+- Per-note background: a design, a color, or a photo with adjustable strength.
 - Per-note-type **semantic color overrides** — user can repaint Workout / Meal / Sleep / Mood / Activity / General with any palette swatch from Settings → Note types.
 
 ### Typography
@@ -56,7 +57,7 @@ Catching a doc/code drift later is much harder than keeping them in step.
 - Serif display: **Playfair Display** variable (bundled).
 - Quote app icons: **Manrope ExtraBold 800** (bundled).
 - User-pickable per-field fonts (title styling) from a JSON-backed registry: Inter, Playfair, New York, SF Rounded, Baskerville, American Typewriter, Noteworthy.
-- Message body uses iOS 26 `AttributedString` per-character runs (font + foregroundColor + size).
+- Message body uses `RichText`: lines with a kind, and runs with font, size, color, highlight and link.
 
 ### Spacing / radius / shadow
 - 8pt grid (`s1`–`s9`).
@@ -103,7 +104,7 @@ The content (colors, type, cards, copy) is DailyCadence's own on every platform.
 
 **Signing out** clears everything of that user's from memory, plus their scheduled and delivered reminders. Notes that haven't been sent yet stay on disk for their next sign-in.
 
-`OnboardingScreen` has a 31-second silent video on top (`WelcomeFilm`). The brand plant is drawn in pencil and grows into a tree and a whole island in about 5 seconds, color and a sunrise spread over it, and then a year of days goes by: wind, rain, snow, and a melt back to green grass. It plays once and stays on its last frame, a sunny afternoon in light mode and dusk in dark mode. With Reduce Motion only that last frame shows. The buttons work from the start. The video fades into the logo, the headline "Small days add up.", one line about the app, two stacked sign-in buttons, and a small terms line. While signing in, the terms line turns into "Signing you in". Any failure reads "We couldn't sign you in. Check your connection and try again." and the details go to the log; user-cancelled is silent. With large text or a small screen the page scrolls.
+`OnboardingScreen` has a 31-second silent video on top (`WelcomeFilm`). The brand plant is drawn in pencil and grows into a tree and a whole island in about 5 seconds, color and a sunrise spread over it, and then a year of days goes by: wind, rain, snow, and a melt back to green grass. It plays once and stays on its last frame, a sunny afternoon in light mode and dusk in dark mode. With Reduce Motion only that last frame shows. The buttons work from the start. The video fades into the logo, the headline "Small days add up.", one line about the app, two stacked sign-in buttons, and a small line, "By continuing you agree to our terms and privacy policy.", where both open in a sheet. While signing in, the terms line turns into "Signing you in". Any failure reads "We couldn't sign you in. Check your connection and try again." and the details go to the log; user-cancelled is silent. With large text or a small screen the page scrolls.
 
 ### Continue with Apple
 
@@ -239,9 +240,9 @@ Three sub-layouts, picked from a **top-right toolbar Menu** that only appears wh
   - Drop on empty space: drag is cancelled, no order change.
   - Because `.draggable` participates in UIKit's gesture arbitration (not SwiftUI's), the parent `ScrollView`'s pan recognizer continues to work from any touch start, including over a card.
   - `KeepCard`'s built-in `.contextMenu` (Pin / Delete; **Edit details** for media notes only) coexists with `.draggable`: tap-and-hold-without-drift opens the menu; tap-and-hold-then-drag begins a reorder. Standard iOS disambiguation, no manual gesture coordination. Edit details opens `MediaDetailsEditSheet` — a `.medium` detent sheet with a multi-line caption field and a `DatePicker(.compact)` for occurred-at. Save reconstructs the `MockNote` with the updated caption + timestamp and routes through `TimelineStore.update`.
-  - Reorder writes the final item order to `CardsViewOrderStore` (via `move(_:onto:in:)`) so the Reset-order pill and subsequent renders stay in sync.
-- **Reset order:** when the user has any custom ordering, a small `↺ Reset order` pill appears at the top-right of the Board area. Tap → animated revert to chronological order.
-- New notes added after a manual reorder always land at the **end** of the custom order (never injected into the middle of a hand-curated layout).
+  - Dropping a card saves the order through `TimelineStore.moveCard(_:onto:)` to `notes.position`, so it lasts across relaunches and shows on the user's other devices. The first move on a day gives every note that day a position; later moves usually save only the dragged card. Moves made offline are sent when the connection returns.
+- **Reset order:** on a day whose cards were rearranged, a small `↺ Reset order` pill appears at the top-right of the Board area. Tap → animated return to chronological order, for that day only. This clears the saved positions.
+- Notes added after a manual reorder land at the **end** (never in the middle of a hand-curated layout). A note moved to another day, the next occurrence of a repeating reminder, and a "Log again" copy start without a saved place. A deleted note that is restored returns to its place unless the day's order was reset.
 
 #### Stack
 
@@ -289,18 +290,28 @@ iOS arbitrates between the two automatically — the same Apple Photos / Files p
 
 ---
 
+## Ideas
+
+**Owns:** `Models/NoteIdea.swift`, `Features/Ideas/`
+
+- 42 example notes, six for each topic: Everyday, Home, Food, Trips, Health, Books and Reminders. **All** shows every one. Open them from **See ideas** on an empty day or from **+** → **Ideas for a note**. No examples show on the day itself.
+- They cover photos side by side, photos to swipe, a photo beside the words, a photo on its own, recipes, lists, book covers and repeating reminders.
+- Tap one to open a new note with its type, background, title font, list and photo layout, and questions in place of the example's words. The questions and the sample photos are never saved.
+- A reminder idea keeps its time and how often it repeats. The time is always from tomorrow on.
+- Examples never mix with real cards, search or goals.
+
+---
+
 ## Note editor (text)
 
-**Owns:** `Features/NoteEditor/NoteEditorScreen.swift`, `Features/NoteEditor/StyleToolbar.swift`, `Features/NoteEditor/BackgroundPickerView.swift`, `Services/NoteDraftStore.swift`
+**Owns:** `Features/NoteEditor/NoteEditorScreen.swift`, `Features/NoteEditor/Body/`, `Services/NoteDraftStore.swift`
 
 The writing shortcut opens the text editor. A log shortcut opens the same editor with its type selected.
 
 ### Layout
 
-- Header: nav-bar-inline title.
-  - "New note" when the draft is empty.
-  - "Resume draft" when a draft exists from a prior accidentally-dismissed session. Decided when the editor opens, so it doesn't change while typing.
-- Cancel / Save in nav bar. **Save needs something to save, not a title.** Mood, Meal and Sleep can supply a title from their details. The editor can also derive a title from the message, attachments, workout or checklist.
+- Top bar: Cancel, Undo, Redo, and a green Save (Done for a note that's there already). At accessibility text sizes Cancel and Save are ✕ and ✓, so they always fit. No page title is shown.
+- **Save needs something to save, not a title.** Mood, Meal and Sleep can supply a title from their details. The editor can also derive a title from the message, attachments, workout or checklist.
 - Save waits while a photo or video is being prepared ("Adding to your note…").
 - Whole content is wrapped in a `ScrollView(.vertical)` with `.scrollDismissesKeyboard(.interactively)` so the canvas can be panned even when the keyboard is up.
 
@@ -309,72 +320,76 @@ The writing shortcut opens the text editor. A log shortcut opens the same editor
 The type chip sits beside the time or schedule chip. You can start writing with the default type and change it later.
 
 - Default selected type: `.general` (neutral, warm-gray pigment, generic note icon — quick notes don't get implicitly tagged).
-- Tap the chip → presents `NoteTypePickerSheet` (`.medium` / `.large` detents) with the system search field + 2-column grid of all `NoteType.textEditorPickable` (`.media` excluded — auto-tagged on bare-media saves).
-- Type to filter live — `title.lowercased().contains(query.lowercased())` against the type's display name.
-- Tap a grid cell → commits the selection + dismisses. Cancel via toolbar dismisses without changing.
-- Scales to N types without changing the UI — handles the existing 7 system types, future custom user types, and any new system types added via migration.
+- Tap the chip for `NoteTypePickerSheet`: a search field, **Yours**, then **Built in**. Media isn't listed, since photos and videos saved on their own get it.
+- **New type** adds one. With no match for a search, it offers to make a type with that name.
+
+### Your own note types
+
+**Owns:** `Models/CustomNoteType.swift`, `Services/NoteTypeStore.swift`, `Features/NoteEditor/NoteTypeEditorSheet.swift`
+
+- A name of up to 24 characters, one of 24 icons and one of 12 colors. Up to 20 types. A name can't repeat one that's there, built in or not.
+- They work like the others: in the picker, **+**, filters, Board groups, Calendar dots and Library. Extra fields (meals, sleep, workouts) stay with the built-in types.
+- Change or remove them in Settings → Note types. Removing a type moves its notes to General and deletes no notes.
+- They can be made offline. A type is sent before the first note that uses it.
+- A note whose type isn't known shows as "Note" and keeps its type when it's saved.
 
 ### Title field
 
-- Single `TextField` with `axis: .vertical`, `lineLimit(1...)`. Wraps to as many lines as needed.
+- `NoteTitleField`, a UIKit text view. Wraps to as many lines as needed. Return goes on to the text, and pasting several lines keeps the first as the title.
 - Default font: Inter 22pt semibold, ink color.
 - Live-styled with the user's chosen `titleStyle` (font + color overrides).
-- Autofocused when the editor opens (unless restoring a draft with content).
+- A new note opens with the cursor here. A note that's there already opens without a keyboard, to read it first.
 
-### Message field
+### Text
 
-- `TextEditor(text: $attributedString, selection: $selection)` (iOS 26+) — rich-text editing.
-- Per-character runs carry font, foregroundColor, and size attributes.
-- `.scrollDisabled(true)` so it self-sizes; the parent ScrollView is the single source of vertical scroll.
-- Placeholder ("What's on your mind?") overlay-rendered behind the editor; hides as soon as the message is non-empty.
-- **Backed by a `[TextBlock]` body** (Phase E.5.18). The editor's TextEditor reads/writes the first paragraph block via a `NoteDraftStore.message` bridge. Inserting a photo via the toolbar's `+image` icon appends a media block (with default `MediaBlockSize.medium`) plus a fresh trailing paragraph — the model supports interleaving paragraphs with media in any order; the Phase 1 editor UI just appends new attachments after the typed paragraph (mid-paragraph insertion is a future iteration).
+- The body is a list of blocks: text, and photos or videos between them. Each text block is one `RichTextField`. The photo a person adds goes after the line with the cursor.
+- **Lines** are a title, heading, subheading, body text, bullet, number or checkbox, indented up to four steps. Markers are drawn, not typed, so copied text is clean.
+- **Words** can be bold, italic, underlined or struck through, in any of the app's fonts, 12 to 32 points, with a text color, one of six highlights, or a link.
+- Return continues a list. Return on an empty item ends it. If the next item is empty, Return goes to it. `- `, `1. ` and `[] ` at the start of a line make a list.
+- Web addresses turn into links as they're typed or pasted. The link button puts one behind any words.
+- Undo and redo are in the navigation bar and cover text, photos, layouts, title style and background. Letters typed together go together.
+- Saved as `{"kind": "paragraph", "text": "…", "rich": {"v": 1, "lines": […], "runs": […]}}` with UTF-16 ranges. Plain text has no `rich`. A block with an unknown `kind` isn't shown and is saved back as it was.
+- With no title, a plain first line of up to 80 characters becomes the title. A styled or longer one stays in the text, and lists show its first words.
 
-### Attachments strip (inline media in text notes)
+### Photos and videos in a note
 
-Phase E.5.18 / E.5.18a. When the user taps the `+image` icon in the StyleToolbar, the iOS PhotosPicker opens (`.any(of: [.images, .videos])`); the selected asset is imported via `MediaImporter`. **For images, a crop sheet** (`PhotoCropView`) is presented with freeform + aspect-preset chips before the cropped payload is added to `draft.body` as a `TextBlock.media` (Phase E.5.18a). Videos skip cropping and insert directly. The strip below the message editor renders one `InlineMediaBlockView` per media block, sized by `MediaBlockSize.widthFraction` (Small ~45% / Medium ~75% / Large 100%).
+- Up to 10 can be picked at once. They're laid out together. Videos over 60 seconds open the trim sheet, one after another.
+- Tap a photo to change its group: **side scroll**, **grid**, **beside text** (left or right) or **full width**; small, medium or large; add, crop, reorder or remove.
+- Backspace at the start of the text below a photo picks the photo. It doesn't delete it.
+- Beside text, words flow around the photo and then under it. On Board cards, and at accessibility text sizes, the photo goes above the text.
+- Each block saves its `group`, `layout` and `side`. One photo with no layout shows full width at its own size, as before.
 
-- **Tap a thumbnail in the editor** → opens the fullscreen `MediaViewerScreen` viewer (Phase E.5.18a — pinch-zoom for images, AVPlayer for videos). Same behavior as cards.
-- **Long-press a thumbnail in the editor** → `.contextMenu` opens with a size `Picker` (Small / Medium / Large) and a destructive **Remove** entry. Apple Notes / Photos pattern. Picking a size mutates the block's size in `NoteDraftStore.resizeMediaBlock(id:to:)`; Remove drops the block via `NoteDraftStore.removeBlock(id:)`. If removal would empty the body, an empty paragraph is restored so the editor keeps a cursor target. When the last photo goes, the text below it joins the text above, so no words end up saved but out of reach.
-- Errors during import surface inline below the strip ("Couldn't load that file…") so the user knows without a disruptive alert.
-- Saved blocks survive `TimelineStore.add` round-trip — the test suite covers paragraph + media interleaving.
+### Notes on cards
 
-### Trailing TextEditor (type after the images)
-
-Phase E.5.18a. `NoteDraftStore.insertMedia(...)` maintains the structural invariant `[firstParagraph?, media*, trailingParagraph]` — every inline media block sits between the first and last paragraph. When the body has any media, the editor renders a **second TextEditor below the attachments strip** bound to `NoteDraftStore.trailerMessage` (the last paragraph). This is the "type after the images" affordance: write some intro text → attach a photo → keep typing in the new editor below the photo.
-
-- Hidden when the body has no media (one TextEditor handles the only paragraph).
-- Style toolbar applies to whichever paragraph is currently focused — first or last — by routing the `transformAttributes(in:)` call via `transformActiveBody`.
-- Mid-paragraph media insertion (full per-block focused TextEditors) is intentionally deferred — the data model supports it; the UI ships the simpler "intro / attachments / outro" three-zone editor for now.
-
-### Card rendering of inline media
-
-Timeline cards show inline attachments in a compact preview. Board cards render the text and media blocks at their chosen sizes. Images open in the media viewer. Board videos can play muted inline before opening fullscreen.
+- Cards show styles, links, highlights and photo layouts (`NoteBodyView`). Checkboxes can be tapped. A list stops at eight lines and says how many more there are.
+- On the Board, a grid or a large photo at the start of a note fills the top of its card. A grid shows four photos and a count.
 
 ### Bottom bar
 
-One bottom bar offers photo or video, checklist, tags, text style and background. Text style opens font, color and size controls for the active text field. The bar hides while entering workout numbers.
+A floating bar has text style, checklist, bullets, photos, link, background and tags. The first six open in place of the keyboard, so the note stays in view, and the cursor and the selection stay where they were. The bar hides while entering workout numbers.
 
 ### Quick log pages
 
 - **Mood:** choose one of five faces and add suggested or custom feelings.
 - **Meal:** choose breakfast, lunch, dinner or snack, and optionally add a photo.
 - **Sleep:** enter sleep and wake times to calculate a duration, and optionally choose sleep quality. With Apple Health connected, "Use 7h 50m from Apple Health" fills in the recorded night.
-- **Book:** enter a title, author and pages read, and choose Reading or Finished.
+- **Book:** type the title and matches from Open Library show under it with cover, author and year. Picking one fills in the title, author, cover and page count. **Use "…" as the title** keeps what was typed, with a plain cover that has the title on it. Tap the cover to take or choose a photo of it, look it up again or remove it. Then pages read, and Reading or Finished.
+  - The search waits for a pause in typing and asks at most once a second. Only the typed title is sent. Nothing is looked up when an existing note opens.
+  - Covers keep their own shape and are never stretched. Fetched ones stay on the phone, so they show offline. The user's own photo is saved small, inside the note.
+  - **Show on the card:** Both (cover beside title and author, the words below at full width), Words, or Cover. The words are always kept. Books from before this look the same until a cover is added.
 
 ### Checklists
 
-Use the checklist button in the bottom bar to add an item. Tap a checkbox in the editor or on a Timeline or Board card to change its state. Return in a filled row inserts the next item. Return in an empty row ends list entry. Backspace in an empty row removes it and moves focus to the previous row when there is one. Multiline paste creates multiple items.
+A checklist item is a line of the text. Notes from before that kept items in `details.checklist`: cards still show those, and opening the note turns them into lines. **Log again** keeps the items, unchecked.
 
-`ChecklistField.swift` uses a UIKit text view and buffers keystrokes while focus moves between rows. The SwiftUI field could lose input during fast typing.
+### Background
 
-### Background picker
-
-Open **Background** from the bottom bar.
-
-- Three sections: **None** (slash-swatch), **Photo** (PhotosPicker + opacity slider + Replace / Edit crop / Remove when set), **Color** (palette tabs + adaptive swatch grid).
-- Photo and Color are mutually exclusive.
-- Opacity slider: 0.1 to 1.0, sage-tinted.
-- **Photo import (Phase D.2.2)** — picking a photo downscales it to 1024px max longest edge (JPEG q=0.85) so the stored bytes stay small, then auto-launches the same `PhotoCropView` media notes use for cropping (full Free / 1:1 / 4:3 / 3:4 / 16:9 / 9:16 aspect chips). Cancel from the auto-crop keeps the uncropped picked photo. The crop sheet closes only with its buttons. **Edit crop** re-opens the same sheet against the current bytes for refinement. The cropped bytes replace `ImageBackground.imageData`; cards still render `.scaledToFill().clipped()` against those bytes — no render-time transform.
+- **Designs** are 15 drawings and papers (`Resources/designs.json`): Kittens, Lined, Dotted, Gingham, Hills, Sea, Clouds, Leaves, Flowers, Lemons, Trail, Paws, Confetti, Night and Rainbow. Each has a light and a dark version and is faded into its paper color behind the words. The picker shows them in full color.
+- **Colors** has 18 soft colors, then every palette.
+- **My photo** crops and saves at up to 1600px, starts at 40% strength, and can be faded or removed.
+- Designs and soft colors are saved as swatch ids (`design.kittens`, `soft.peach`). An id this version doesn't know shows the plain surface and is kept when the note is saved.
+- On a dark color the note page switches to light text, and the other way around.
+- Cards with a drawing have a minimum height, so it can be seen.
 
 ### Edit existing note (Phase F.1.0)
 
@@ -407,7 +422,7 @@ The media editor keeps its own date picker. It starts from capture metadata when
 - All editor state lives on `NoteDraftStore.shared` (not local `@State`).
 - **Save** → builds a `MockNote`, hands it to `TimelineStore`, calls `draft.clear()`.
 - **Cancel** → if draft is non-empty, shows confirmation dialog ("Discard draft?" / "Keep Editing" / "Discard Draft"); if empty, dismisses immediately.
-- **Drag-to-dismiss** (sheet swipe) → does NOT clear the draft. Re-opening the editor shows the draft with "Resume draft" title. New reminders and workouts aren't kept as drafts, so once there's something in them they close only with Cancel or Save.
+- **Drag-to-dismiss** (sheet swipe) → does NOT clear the draft. Re-opening the editor shows the draft. New reminders and workouts aren't kept as drafts, so once there's something in them they close only with Cancel or Save.
 - Three-path discard model:
 
   | Path | Clears? | Confirms? |
@@ -494,13 +509,13 @@ A reminder in DailyCadence is **a regular note with a future `occurred_at` and o
 
 The add sheet has **Reminder** (bell icon). Tapping it opens the note editor pre-configured for time-anchored use:
 
-- Note type defaults to `appointment` (broad shape covering medical visits, vehicle service, deadlines, follow-ups). The user can switch via the type chip; `milestone` is one tap away for birthdays / anniversaries.
+- Note type defaults to `reminder`. The user can switch via the type chip, for example to Appointment for the dentist or Milestone for a birthday.
 - `occurred_at` defaults to **tomorrow at 9:00 AM**.
 - Notification offsets prefilled via the time-horizon cascade (below).
 - The schedule slot is expanded and focused.
 - The tag input is prominent and ready, with no pre-filled tag.
 
-Nav title reads "New reminder" instead of "New note" so the entry path is unambiguous. If the user clears the schedule and offsets while editing, the note saves as a regular note (no `occurred_at`, no offsets) — same editor, soft fall-through.
+If the user clears the schedule and offsets while editing, the note saves as a regular note (no `occurred_at`, no offsets) — same editor, soft fall-through.
 
 ### Editor slots
 
@@ -530,6 +545,8 @@ Once the user manually toggles any chip on this reminder, the cascade stops re-s
 Local notifications via `UNUserNotificationCenter` (server-push deferred to v1.1). Lazy permission flow — the system prompt fires the moment the user toggles their first notification offset on a note (or earlier, on the onboarding "Stay on track" screen). If denied, the offsets row shows an inline amber warning ("Notifications off — tap to enable in Settings") that deep-links to Settings.app and auto-clears when permission flips. Settings → **Notifications** also surfaces the current authorization state with the same deep-link.
 
 Each (note, offset) pair becomes one `UNNotificationRequest` with stable identifier `"reminder.{noteId}.{offsetMinutes}"`. iOS caps each app at ~64 pending local notifications; DailyCadence prefers the soonest offsets and re-registers on every refresh — app launch (after first sync), `scenePhase == .active`, `significantTimeChange` (midnight rollover), and post-write debounce. Triggers use `UNCalendarNotificationTrigger` with `DateComponents` resolved in the user's local time zone (fires at the wall-clock target; survives suspension and DST).
+
+The note's words go in the message under the title. Without a title, the first words are the title and the message has all of them.
 
 Notification payloads carry the note's `title`, a state-aware **subtitle** showing how soon the event is from the moment the alert fires (`In 1 hour` / `Tomorrow` / `Now` / etc.), and a `threadIdentifier` per note so multiple cascade alerts for the same reminder collapse into one expandable group in iOS's notification center.
 
@@ -683,13 +700,13 @@ Trash button in Library's toolbar. Deleted notes, most recent first, each with *
 
 ## Goals
 
-**Owns:** `Models/{Goal,GoalPreset,GoalSource,CalendarDay,GoalPlan}.swift`, `Services/{GoalStore,GoalRepository,GoalReminderScheduler,PlanMaker,PlanWriter}.swift`, `Features/Goals/*`, `Features/NoteEditor/NoteGoalsSection.swift`, `Resources/goal-plans.json`
+**Owns:** `Models/{Goal,GoalPreset,GoalSource,CalendarDay,GoalPlan}.swift`, `Services/{GoalStore,GoalRepository,GoalReminderScheduler,PlanMaker,PlanWriter}.swift`, `Features/Goals/*`, `Features/NoteEditor/NoteGoalsSection.swift`, `Resources/goal-plans.json`, `Resources/goal-lines.json`
 
 - **A goal** is something to do on 1 to 7 days a week, on any days or on set days. It counts **once a day**. A missed day takes nothing away, and nothing counts misses.
 - **Starting one:** 16 ready-made goals (10 shown, the rest under More ideas) or one in your own words. Nothing is picked beforehand. The form has the name, icon and color, how often, what counts, a reminder and an optional plan.
 - **When to start:** from October to December a new goal can start today or on January 1. Today is the starting choice, and the goal keeps going into the new year. One that waits sits under "Coming up" on the Goals tab. Until its first day it has no ring, no reminders, nothing counts for it and it can't be checked off. While it waits, Edit can change it to today.
 - **Goals have no year.** They keep going until they're paused or deleted. Only islands belong to a year.
-- **What counts:** kinds of note count without asking, so a run note counts for Run. Any goal can also be checked off by hand: the ring on Today, the goal's own page (any of the last five weeks, or an earlier day) or Goals in the note editor. Unchecking a day keeps it unchecked even if a note would count.
+- **What counts:** kinds of note count without asking, so a run note counts for Run. Any goal can also be checked off by hand: its ring on the Goals tab, its row under a day in Calendar, the goal's own page (any of the last five weeks, or an earlier day) or Goals in the note editor. Unchecking a day keeps it unchecked even if a note would count.
 - **Notes from before the goals have loaded,** such as Apple Health workouts brought in right after signing in, count once the goals are here.
 - **"Photos and videos"** counts a photo post, and any note with a photo or video attached.
 - **"Any workout"** includes workouts Apple Health brought in or matched, though those cards are Activity notes.
@@ -697,10 +714,23 @@ Trash button in Library's toolbar. Deleted notes, most recent first, each with *
 - **Adding a note to an older day, or checking it off,** keeps what was already there: the first note still counts, and a check by hand stays when the note is deleted.
 - **Goals tab:** the island, then each goal with its ring and week. A goal's page has the week, plan, last five weeks, the latest days and what counts. Pause, edit and delete are there. Deleting keeps notes.
 - **On a wide screen** the island fills the whole Goals tab and the goals float over its right side, so checking one off and watching it land happen together. See "Wide screens".
-- **Today** shows a ring per goal. Tapping it checks the goal off, with "Write about it" to add a note on the day it was checked off.
+- **Today is for notes**, so goals have no rings or lists there. A goal added from Today says "Added to Goals" with **See goal**. "Write about it", held on a ring or on a day in Calendar, opens a note on that day.
 - **After ten quiet days** the goal's page offers "Pick up from here?": did it today, one day a week less, or pause.
-- **New Year card:** 26 December to 14 January on Today, only for people without goals. Dismissing it lasts until the next year.
-- **Reminders** are local and quiet on days already done and once the week is full.
+- **Reminders** are local and quiet on days already done and once the week is full. Tapping one opens the goal.
+
+### The line on Today
+
+**Owns:** `Models/{GoalLine,GoalSummary,GoalWords}.swift`, `Services/GoalWordsStore.swift`, `Features/Goals/{GoalLineRow,GoalLineSheet,GoalCharts}.swift`
+
+One small line above today's notes, a few times a year. Tapping it opens a sheet over Today. The ✕ hides it for that occasion, on that phone.
+
+- **Without a goal:** 26 December to 10 January ("Got a goal in mind for 2027?"), 11 to 20 January, 21 January to 10 February, and about the first four weeks of spring, summer and fall. Seasons go by the phone's region: flipped in the south, "autumn" outside the US and Canada, none near the equator. Southern summer has no line because New Year follows right after. The sheet has six ideas, a field for your own and More ideas.
+- **With a goal** begun between 15 December and 15 January, only the one done most gets a line:
+  - **25 January to 5 February:** "You read on 11 days this month", or "How's the reading going?" when it was less than half of what they set out to do. The sheet has January's calendar. After a quiet month it offers a smaller number of days or a pause. Nothing is chosen for them.
+  - **1 to 10 March**, after at least five times: "You've run 50 miles this year". The sheet has the weeks so far. That's the last line until the next New Year.
+- **It never says someone is behind.** With nothing good to say, it says nothing more.
+- **Distance** comes from Apple Health when a workout has it, or what was typed. A run that's in both counts once. If any run has no distance, runs are counted instead ("You've gone on 19 runs this year").
+- **Wording** is in `Resources/goal-lines.json`. A row in the server's `app_words` table can replace any line without an app update. It's asked for once a day. A line that's empty, too long or asks for a value the app doesn't have is ignored. Ready-made goals have their own words, until they're renamed.
 
 ### Plans
 
@@ -720,7 +750,7 @@ Optional, from the goal form or its page. A few questions (all skippable), then 
 For an open iPhone Duo, an iPad, or an iPhone on its side. Pages go by the space they have, never by the device or orientation, so they change live when a phone opens, closes or turns, and whatever is open stays open.
 
 - **700 pt or wider** gets two parts side by side:
-  - **Today:** the date, week and goals stay on the left while the notes scroll on the right.
+  - **Today:** the date and week stay on the left while the notes scroll on the right.
   - **Calendar:** the month on the left, the chosen day on the right. Their names share one line above, which stays put while either side scrolls. On a sideways iPhone the month's name is in the bar.
   - **Goals:** the island fills the page and the goals float over it.
   - **A goal:** its week, plan and latest days on the left, the last five weeks on the right.
@@ -754,14 +784,25 @@ One island per person per year, shared by every goal.
 
 Looks back, with or without a goal. It only shows what's been logged, so someone who never lifts doesn't see Strength.
 
+- **Books, Runs and Walks** come first and count every year, goal or not. Ones with a goal go on top.
+  - **Books:** how many in all and this year, and a shelf of covers to swipe, newest first. Tap the middle one for its day, a year to jump to it, and the header for the list by year. A book read twice is there once.
+  - **Runs and walks:** the distance of all of them, this year's, how many, and the last nine weeks. The header opens every year by month and the latest ones.
+  - A run in a note and a day checked off for a goal add up. A day with both counts by its notes. A day that was only checked off is one run with no distance.
+  - A goal that's only about one of these is a line on its card ("Goal: 2 of 3 runs this week") and opens the goal.
+- **Other goals** follow, one card per goal in progress. Tapping one opens the goal. The chart goes by what counts for it:
+  - **Sleep:** the last 30 nights next to the 30 before.
+  - **Strength:** the best sets of the lift that's in the most workouts.
+  - **Cooking, meals, photos and making things:** the photos from this month's notes, from two on.
+  - **Everything else:** a calendar of the month with the days it was done. In the first week of a month that's still empty, the month before.
+  - Under it, one good thing that's true ("You read every week this month."), or nothing.
 - **Strength:** the six most recently logged exercises as chips (it remembers the last pick), the best set of the last four weeks it was done, the change since the start of the last year, and a line chart. A lighter day doesn't read as a step back. If the chart can't load, it says so with Try again. **All exercises** is a searchable list of everything ever logged.
-- **Tiles**, the last 30 days next to the 30 before: sleep, steps, workouts, mood, books, days you wrote, resting heart rate, active energy. Averages are compared only with 5 or more days in both months. Steps and energy leave out today. Something logged in the last year but not in the last 30 days keeps its tile, which says when the last entry was and opens on the shortest stretch that shows it.
+- **Tiles**, the last 30 days next to the 30 before: sleep, steps, workouts, mood, days you wrote, resting heart rate, active energy. Averages are compared only with 5 or more days in both months. Steps and energy leave out today. Something logged in the last year but not in the last 30 days keeps its tile, which says when the last entry was and opens on the shortest stretch that shows it.
 - **Each tile opens a history:** Month (days), 3 months (weeks) or Year (months). Touch the chart for one bar.
 - **Mood pattern:** one line such as "Usually better on days you work out", from the last 90 days. It needs 6 days with and 6 without, and half a step of difference on the five-step scale.
-- **Books** count once a note says Finished, by year.
+- **Books** count once a note says Finished. Before the first one there's a tile with the book being read.
 - Sleep prefers Apple Health and uses sleep notes for other nights.
 - Reminders are on Today and Calendar, not here.
-- **Loading:** a narrow copy is kept on the phone and shown at once, then refreshed after a note changes or every ten minutes. Pull down to refresh.
+- **Loading:** a narrow copy is kept on the phone and shown at once, then refreshed after a note changes or every ten minutes. Books, runs and walks from before the last year are fetched once a week, or after one of them changes. Pull down to refresh.
 - **Apple Health** (read-only): steps, active energy, exercise minutes, resting heart rate, HRV, sleep, workout sessions and the heart rate during them. **WHOOP, Oura, and Apple Watch data arrives via their Apple Health sync — no vendor OAuth.** Until it's connected, a card at the bottom offers it.
   - Sleep rule: samples attribute to the day the session **ends** (wake-day), and anything ending after 6 PM counts toward the next morning. When several sources recorded a night, the day reports the **largest single source's total**. Overlapping samples from one source count once.
   - HealthKit's statistics queries dedupe overlapping step/energy sources natively.
@@ -860,7 +901,7 @@ Full-screen viewer presented as a `RootView` overlay (so the underlying timeline
 
 - **Primary color** — `NavigationLink` to `PrimaryColorPickerScreen`. Row preview: trio of dots + theme name. Live-updates when changed. When the app icon has another color, a row under the chosen color offers the same design in the new one ("Match your app icon?", **Change**). If iOS refuses, the row says so. App icon → **Suggest a matching icon** turns the offer off.
 - **Note types** — `NavigationLink` to `NoteTypePickerScreen`. Row preview: the first 5 types as overlapping circles in their current colors + summary string ("Default" / "1 customized" / "N customized").
-  - Detail screen lists all 6 types; tap any to push a `TextColorPickerScreen` to pick from any palette swatch or "Default."
+  - The detail screen lists the user's own types, which open for editing, then the built-in ones, whose color can be changed.
   - "Reset all" action on the parent screen.
 - **App icon** — `NavigationLink` to `AppIconPickerScreen`. Row preview: tiny tile of the currently-installed icon + name (`UIApplication.shared.alternateIconName`). Picker is a grid of two designs, plant and quote, in the 8 theme colors. The sage plant is the default icon and also has a dark version. Every color goes from a lighter shade at the top to a deeper one at the bottom, with cream lines (near white on blush, dark ink on taupe). Picking a color during setup keeps the plant. `scripts/render-app-icons.swift` draws all the pictures. Tap calls `setAlternateIconName(_:)`.
 
@@ -880,6 +921,7 @@ Full-screen viewer presented as a `RootView` overlay (so the underlying timeline
 
 - Version (read from `CFBundleShortVersionString`, monospaced).
 - Build number (from `CFBundleVersion`, monospaced).
+- **Terms** and **Privacy policy** rows open the full text in the app. Both come from `Resources/legal.json`, which also makes the web pages in `docs/legal/` (`python3 docs/legal/build.py`).
 - No "coming soon" placeholders for unimplemented sections — empty is louder than a stub.
 
 ---
@@ -894,7 +936,7 @@ Full-screen viewer presented as a `RootView` overlay (so the underlying timeline
 - Surface: `bg1` (cream / warm near-black), `bg2` (white / dark surface), `border1` / `border2`.
 - Text: `ink` (warm dark / warm off-white), `fg2` (warm gray).
 - Accents: `sage` / `sageDeep` / `sageSoft` (primary theme — computed through `ThemeStore`).
-- 10 note-type pairs: `workout`/`workoutSoft`, `meal`/`mealSoft`, `sleep`/`sleepSoft`, `mood`/`moodSoft`, `activity`/`activitySoft`, plus `general` using `warmGray`/`taupe`, `media` using `periwinkle`/`periwinkleSoft`, `pets` using `blush`/`blushSoft`, `book` using `book`/`bookSoft` (coffee-brown), and `recipe` using `recipe`/`recipeSoft` (paprika red).
+- 11 note-type pairs: `reminder`/`reminderSoft` (soft indigo), `workout`/`workoutSoft`, `meal`/`mealSoft`, `sleep`/`sleepSoft`, `mood`/`moodSoft`, `activity`/`activitySoft`, plus `general` using `warmGray`/`taupe`, `media` using `periwinkle`/`periwinkleSoft`, `pets` using `blush`/`blushSoft`, `book` using `book`/`bookSoft` (coffee-brown), and `recipe` using `recipe`/`recipeSoft` (paprika red).
 - Brand neutrals: `cream`, `taupe`, `taupeDeep`, `warmGray`.
 - Companion brights: `periwinkle`, `blush`, `honey`.
 
@@ -918,7 +960,8 @@ Full-screen viewer presented as a `RootView` overlay (so the underlying timeline
 | `KeepCard.swift` | Google Keep-style card on the Board. Two scaffolds: text (head + content) and full-bleed media (no head). Max height 480pt. |
 | `KeepGrid.swift` + `MasonryLayout.swift` | 2-column masonry — custom `Layout` (shortest-column-first, 12pt gap). Replaces HStack-of-VStacks for tight column packing. |
 | `NoteCard.swift` | Single-column card on the Timeline. Same dual scaffold (text vs full-bleed media). |
-| `NoteBackgroundStyle.swift` | UI-layer background enum (`.none / .color / .image`) — the cards' input. |
+| `NoteBackgroundStyle.swift`, `NoteBackgroundView.swift` | What a saved background looks like (`.none / .color / .design / .image`), drawn on cards and behind the note page. |
+| `NoteBodyView.swift`, `RichTextView.swift`, `MediaGroupView.swift` | A note's text and photo layouts on cards. |
 | `TypeBadge.swift` | Colored dot, uppercase type label and optional right-aligned time. Text uses the card foreground colors. |
 | `PinButton.swift` | Honey-colored pin on pinned cards. Tap the 44pt target to unpin. |
 | `InlineMediaBlockView.swift` | Inline photo/video block (Phase E.5.18) used by KeepCard and NoteEditorScreen's attachments strip. Sizes via `MediaBlockSize.widthFraction` (~45% / ~75% / 100%); `isInteractive` toggle controls whether tapping opens fullscreen (cards) or is suppressed for a parent Menu (editor). Video blocks support first-tap muted inline playback (Phase F.1.2.inlinevideo) — tap once to play, tap again to open fullscreen. |
@@ -946,7 +989,7 @@ Full-screen viewer presented as a `RootView` overlay (so the underlying timeline
 
 ### Content variants
 
-- `.text(title: String, message: AttributedString?)` — title is plain `String`; message is rich text (Phase E.2). Phase 1 default.
+- `.text(title: String, body: [TextBlock])`: the title is plain. Blocks are text (`RichText`) or media.
 - `.stat(title: String, value: String, sub: String?)` — e.g. "Slept / 7h 14m / Woke once".
 - `.list(title: String, items: [String])` is a legacy display-only list. Interactive checklists use `NoteDetails`.
 - `.quote(text: String)` — italicized serif quote card.
@@ -954,9 +997,9 @@ Full-screen viewer presented as a `RootView` overlay (so the underlying timeline
 
 ### NoteType
 
-- Built-in types are General, Workout, Meal, Sleep, Mood, Activity, Pets, Book, Recipe, Appointment, Milestone and Media. Bare photo or video notes use Media.
+- Built-in types are General, Workout, Meal, Sleep, Mood, Activity, Pets, Book, Recipe, Reminder, Appointment, Milestone and Media. Bare photo or video notes use Media.
 - Each has a title, default pigment + soft color, and a SF Symbol placeholder. Color/icon overrides via `NoteTypeStyleStore` flow into all card visuals.
-- `NoteType.textEditorPickable` returns `allCases` minus `.media` — used by the text-note editor's type picker so a text note can't accidentally be tagged Media. Settings → Note Types and Group / Stack views still use `allCases`, so Media participates in color overrides and section rendering like any other type.
+- `.custom(id)` is one of the user's own. `NoteType.builtIn` has the fixed ones, `all` puts the user's first, and `textEditorPickable` leaves out Media.
 
 ### MediaPayload
 
@@ -991,7 +1034,6 @@ All `@Observable` singletons, except `NoteOutbox`, which `TimelineStore` owns.
 | `AppPreferencesStore` | UserDefaults | persistent | Behavioral defaults (e.g., `defaultTodayView`). |
 | `NoteDraftStore` | in-memory | session | Recovers in-progress text-note edits across accidental sheet dismiss. |
 | `DraftStorage` | files, per user | until saved or discarded | The open editor's contents, in case iOS closes the app. |
-| `CardsViewOrderStore` | in-memory | session | Custom note ordering for the Cards Board layout. |
 | `PinStore` | Supabase (`notes.pinned_at`) | session cache | Set of pinned note ids (Phase E.5.15). Drives the "Pinned" section at the top of Timeline + every Board sub-mode, plus the visible pin glyph on each card. |
 | `ExerciseStore` | Supabase (`exercises` + `workout_sets` view) | disk copy, per user | Exercise catalog + last-logged captions for the picker and Progress. Loaded lazily on first workout surface. Kept in `Application Support/Exercises/<user>.plist`; signing out keeps only exercises that haven't been sent. |
 | `MonthSummaryStore` | Supabase (`notes` narrow projection) | session | Per-month day→note-type sets for the Calendar grid. Stale-while-revalidate + ±1-month prefetch. |

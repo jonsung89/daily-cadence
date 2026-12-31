@@ -34,6 +34,16 @@ struct NoteSyncTests {
 
     // MARK: - Coming back online
 
+    @Test func theWeekStripReachesDaysFromYearsAgo() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        let now = Date(timeIntervalSince1970: 1_798_329_600) // Sunday, December 27, 2026
+        func week(_ offset: Int) -> Date { calendar.date(byAdding: .day, value: offset * 7, to: now)! }
+        #expect(WeekStripView.base(for: week(-52), now: now, calendar: calendar) == now)
+        #expect(WeekStripView.base(for: week(-53), now: now, calendar: calendar) == week(-53))
+        #expect(WeekStripView.base(for: now, now: week(-125), calendar: calendar) == now, "And back to today")
+    }
+
     @Test func theWeekStripRecoversAfterAFailedStart() async throws {
         let server = StubServer()
         let store = makeStore(server)
@@ -226,7 +236,7 @@ struct NoteSyncTests {
         )
         let note = MockNote(
             occurredAt: .now, type: kind == "workout" ? .workout : .mood,
-            content: .text(title: "Details", message: AttributedString("Body")),
+            content: .text(title: "Details", message: "Body"),
             workoutActivity: kind == "workout" ? "Yoga" : nil,
             healthImportUUID: kind == "details" ? nil : "hk-1", details: details
         )
@@ -329,6 +339,36 @@ struct NoteSyncTests {
         #expect(fetched.details?.checklist?.map(\.isDone) == [false, true])
     }
 
+    @Test func stylesPhotosAndUnknownBlocksComeBackFromTheServer() async throws {
+        let server = StubServer()
+        let store = makeStore(server)
+        let text = RichText(
+            "Saturday\nthe ridge 🌄 at sunrise\nHeadlamp",
+            lines: [.init(kind: .heading), .init(), .init(kind: .check, indent: 1, isChecked: true)],
+            runs: [
+                .init(start: 9, length: 12, look: .init(isBold: true, highlightId: NoteHighlight.butter.id)),
+                .init(start: 24, length: 7, look: .init(fontId: "playfair", size: 20, colorId: "bold.teal", link: "https://a.example")),
+            ]
+        )
+        let placement = MediaPlacement(group: UUID(), layout: .wrap, side: .left)
+        let photo = MediaPayload(kind: .image, data: nil, aspectRatio: 1.5, ref: .init(provider: "supabase", path: "a/b.heic"))
+        let note = MockNote(occurredAt: .now, type: .general, content: .text(title: "Cabin", body: [
+            .paragraph(text), .media(photo, size: .small, placement: placement),
+            TextBlock(kind: .unsupported(Data(#"{"kind":"map","lat":1.5}"#.utf8))),
+        ]))
+        store.add(note)
+        try await server.settle(store)
+        let body = try #require(server.row(note.id)?["body"] as? [[String: Any]])
+        #expect(body[0]["text"] as? String == text.text, "Older versions of the app read the words")
+        #expect(body[2]["kind"] as? String == "map" && body[2]["lat"] as? Double == 1.5)
+
+        let fetched = try #require(try await NotesRepository(client: server.client).fetchForDay(userId: userId, day: .now).first)
+        #expect(fetched.textBodyBlocks[0].text == text)
+        #expect(fetched.textBodyBlocks[1].placement == placement && fetched.textBodyBlocks[1].isMedia)
+        store.toggleCheck(noteId: note.id, block: store.notes[0].textBodyBlocks[0].id, line: 2)
+        #expect(store.notes[0].textBodyBlocks[0].text?.lines[2].isChecked == false)
+    }
+
     // MARK: - Failed and overlapping saves
 
     @Test func aNoteThatCannotBeSavedIsKeptAndSentLater() async throws {
@@ -372,8 +412,7 @@ struct NoteSyncTests {
         server.isOffline = true
         let outbox = NoteOutbox(root: folder)
         let store = makeStore(server, outbox: outbox)
-        var styled = AttributedString("Body with ")
-        styled.append(AttributedString("style", attributes: AttributeContainer().font(.title)))
+        let styled = RichText("Body with style", runs: [.init(start: 10, length: 5, look: .init(isBold: true))])
         let photo = MediaPayload(kind: .image, data: Data([1, 2, 3]), aspectRatio: 1.5, caption: "Snow")
         var note = reminder("Kept")
         note.content = .text(title: "Kept", body: [.paragraph(styled), .media(photo)])
@@ -389,6 +428,7 @@ struct NoteSyncTests {
         await reopened.load(userId: userId)
         #expect(reopened.notes.map(\.timelineTitle) == ["Kept"], "Shown right away, before it's sent")
         #expect(reopened.notes.first?.textBodyBlocks.last?.mediaKind == .image)
+        #expect(reopened.notes.first?.textBodyBlocks.first?.text == styled)
         try await server.settle(reopened)
         #expect(server.row(note.id)?["title"] as? String == "Kept")
 
@@ -657,7 +697,7 @@ struct NoteSyncTests {
     @Test func fetchingTheSameNoteTwiceGivesEqualNotes() async throws {
         let server = StubServer()
         let store = makeStore(server)
-        store.add(MockNote(occurredAt: .now, type: .mood, content: .text(title: "A", message: AttributedString("b"))))
+        store.add(MockNote(occurredAt: .now, type: .mood, content: .text(title: "A", message: "b")))
         try await server.settle(store)
         let repository = NotesRepository(client: server.client)
         let once = try await repository.fetchForDay(userId: userId, day: .now)
@@ -697,7 +737,7 @@ final class StubServer: @unchecked Sendable {
     var deletesAllowed = Int.max
     /// What the `Date` header says.
     var date = Date.now
-    private static let typeIds = Dictionary(uniqueKeysWithValues: NoteType.allCases.map { ($0.rawValue, UUID().uuidString) })
+    private static let typeIds = Dictionary(uniqueKeysWithValues: NoteType.builtIn.map { ($0.rawValue, UUID().uuidString) })
 
     let client: SupabaseClient
 
@@ -739,6 +779,47 @@ final class StubServer: @unchecked Sendable {
     }
     private static func exercise(_ json: [String: Any]) -> [String: Any] {
         ["muscle_groups": [String](), "created_at": "2026-01-01T00:00:00Z", "deleted_at": NSNull()].merging(json) { $1 }
+    }
+
+    /// The user's own rows in `note_types`.
+    private var ownTypes: [String: [String: Any]] = [:]
+    var noteTypes: [[String: Any]] { lock.withLock { Array(ownTypes.values) } }
+    /// Removes a type as another device would, with its notes moved.
+    func removeType(_ id: UUID) {
+        lock.withLock {
+            ownTypes[id.uuidString.lowercased()] = nil
+            for (key, row) in rows where Self.isSame(row["type_id"], id.uuidString) { rows[key]!["type_id"] = Self.typeIds["general"]! }
+        }
+    }
+    func typeName(ofNote id: UUID) -> String? {
+        lock.withLock {
+            let type = rows[id.uuidString.lowercased()]?["type_id"]
+            return Self.typeIds.first { Self.isSame($0.value, type) }?.key
+                ?? (type as? String).flatMap { ownTypes[$0.lowercased()]?["display_name"] as? String }
+        }
+    }
+    private static func isSame(_ a: Any?, _ b: Any?) -> Bool { (a as? String)?.lowercased() == (b as? String)?.lowercased() }
+    private static let foreignKeyError = ["code": "23503", "message": "violates foreign key constraint"]
+
+    private func respondToTypes(_ method: String, _ query: [URLQueryItem], _ json: [String: Any]) -> (Int, Any?) {
+        func filter(_ name: String) -> String? { query.first { $0.name == name }?.value?.replacing("eq.", with: "") }
+        if method == "GET" {
+            if let slug = filter("slug") { return (200, ["id": Self.typeIds[slug]!]) }
+            let isOwn = query.contains { $0.name == "created_by_user_id" && $0.value?.hasPrefix("eq.") == true }
+            if isOwn { return (200, Array(ownTypes.values)) }
+            return (200, Self.typeIds.map { ["id": $0.value, "slug": $0.key] })
+        }
+        if failWrites { return (503, ["message": "unavailable"]) }
+        let id = (filter("id") ?? json["id"] as! String).lowercased()
+        switch method {
+        case "POST" where ownTypes[id] != nil: return (409, ["code": "23505", "message": "duplicate key"])
+        case "POST": ownTypes[id] = json
+        case "PATCH": ownTypes[id]?.merge(json) { $1 }
+        default:
+            if rows.values.contains(where: { Self.isSame($0["type_id"], id) }) { return (409, Self.foreignKeyError) }
+            ownTypes[id] = nil
+        }
+        return (200, nil)
     }
 
     /// The `workout_sets` view, newest first.
@@ -790,7 +871,7 @@ final class StubServer: @unchecked Sendable {
             if isOffline { throw URLError(.notConnectedToInternet) }
             log.append(Request(method: method, path: url.path, json: json))
             if url.path.hasSuffix("/note_types") {
-                return (200, Self.typeIds.map { ["id": $0.value, "slug": $0.key] })
+                return respondToTypes(method, url.queryItems ?? [], json)
             }
             if url.path.hasSuffix("/backgrounds"), method == "GET" || method == "DELETE" {
                 let id = url.queryItems?.first { $0.name == "id" }?.value.map { String($0.dropFirst(3)).lowercased() }
@@ -833,6 +914,14 @@ final class StubServer: @unchecked Sendable {
                 })
             }
             if failWrites { return (503, ["message": "unavailable"]) }
+            if let type = json["type_id"] as? String, ownTypes[type.lowercased()] == nil,
+               !Self.typeIds.values.contains(where: { Self.isSame($0, type) }) {
+                return (409, Self.foreignKeyError)
+            }
+            if method == "PATCH", let old = url.queryItems?.first(where: { $0.name == "type_id" })?.value?.dropFirst(3) {
+                for (key, row) in rows where Self.isSame(row["type_id"], String(old)) { rows[key]!.merge(json) { $1 } }
+                return (204, nil)
+            }
             let wantsRows = request.value(forHTTPHeaderField: "Prefer")?.contains("representation") == true
             var touched: [[String: Any]] = []
             if method == "DELETE" {

@@ -2,9 +2,6 @@ import Foundation
 import Testing
 @testable import DailyCadence
 
-/// Phase E.5.18 — `NoteDraftStore`'s block-list helpers (insertMedia,
-/// removeBlock, resizeMediaBlock, updateParagraph) and the
-/// single-paragraph compatibility bridge (`message` accessor).
 struct NoteDraftStoreTests {
 
     private static func samplePayload() -> MediaPayload {
@@ -18,155 +15,114 @@ struct NoteDraftStoreTests {
         #expect(store.isEmpty)
     }
 
-    @Test func messageBridgeReadsFirstParagraph() {
+    @Test func photosGoAfterTheLineWithTheCursor() {
         let store = NoteDraftStore()
-        store.body = [
-            .paragraph(AttributedString("hello")),
-            .media(Self.samplePayload(), size: .medium),
-        ]
-        #expect(String(store.message.characters) == "hello")
+        let text = TextBlock.paragraph("One\nTwo\nThree")
+        store.body = [text]
+        let below = store.insertMedia([Self.samplePayload(), Self.samplePayload()], at: .init(block: text.id, offset: 5))
+        #expect(store.body.map(\.text?.text) == ["One\nTwo", nil, nil, "Three"])
+        #expect(store.body.last?.id == below && store.body[0].id == text.id)
+        #expect(store.mediaGroup(of: store.body[1].id).count == 2, "Picked together, laid out together")
+        #expect(store.body.segments().count == 3)
     }
 
-    @Test func messageBridgeWritesIntoFirstParagraph() {
+    @Test func aPhotoAtTheEndLeavesRoomToKeepWriting() {
         let store = NoteDraftStore()
-        store.body = [
-            .paragraph(AttributedString("old")),
-            .media(Self.samplePayload(), size: .small),
-        ]
-        store.message = AttributedString("new")
-        if case .paragraph(let text) = store.body.first?.kind {
-            #expect(String(text.characters) == "new")
-        } else {
-            Issue.record("First block should remain a paragraph after message bridge write")
+        store.body = [.paragraph("typed")]
+        store.insertMedia(Self.samplePayload())
+        store.insertMedia(Self.samplePayload())
+        #expect(store.body.map(\.isMedia) == [false, true, false, true, false]
+            || store.body.map(\.isMedia) == [false, true, true, false])
+        #expect(store.body.first?.text == "typed" && store.body.last?.isEmptyParagraph == true)
+    }
+
+    @Test func photosAfterAChecklistDontAddAnItem() {
+        let store = NoteDraftStore()
+        store.body = [.paragraph(RichText("Milk", lines: [.init(kind: .check)]))]
+        store.insertMedia(Self.samplePayload())
+        #expect(store.body.last?.text == RichText() && store.body.last?.text?.lines.contains { $0.kind == .check } == false)
+    }
+
+    @Test func fullWidthStartsAsWideAsTheNote() {
+        let store = NoteDraftStore()
+        store.insertMedia([Self.samplePayload(), Self.samplePayload()])
+        let ids = store.body.filter(\.isMedia).map(\.id)
+        store.setLayout(.full, forGroupOf: ids[0])
+        let sizes = store.body.compactMap { if case .media(_, let size) = $0.kind { size } else { nil } }
+        #expect(sizes == [.large, .large])
+    }
+
+    @Test func photoGroupsCanChange() {
+        let store = NoteDraftStore()
+        store.insertMedia([Self.samplePayload(), Self.samplePayload()])
+        let ids = store.body.filter(\.isMedia).map(\.id)
+        store.setLayout(.wrap, side: .left, forGroupOf: ids[1])
+        store.setSize(.small, forGroupOf: ids[0])
+        store.addMedia([Self.samplePayload()], toGroupOf: ids[0])
+        let group = store.mediaGroup(of: ids[0])
+        #expect(group.count == 3 && Set(group.map(\.placement)).count == 1)
+        #expect(group.allSatisfy { $0.placement?.side == .left && $0.placement?.layout == .wrap })
+        store.moveMedia(id: ids[0], to: 2)
+        #expect(store.mediaGroup(of: ids[0]).map(\.id).last == ids[0])
+        #expect(store.body.segments().count == 2, "Wrapped photos share a segment with the text below them")
+        #expect(store.body.segments(wrapsText: false).count == 3)
+    }
+
+    @Test func undoTakesBackOneThingAtATime() {
+        let store = NoteDraftStore()
+        let id = store.body[0].id
+        let start = Date.now
+        for (index, text) in ["H", "Hi"].enumerated() {
+            store.willChange(typingIn: id, now: start.addingTimeInterval(Double(index)))
+            store.setText(RichText(text), of: id)
         }
-        // Media block beneath should be untouched.
-        #expect(store.body.count == 2)
-        #expect(store.body[1].isMedia)
+        store.willChange(typingIn: id, now: start.addingTimeInterval(10))
+        store.setText("Hi there", of: id)
+        store.willChange()
+        store.background = .color(swatchId: "x")
+        store.undo()
+        #expect(store.background == nil && store.body[0].text == "Hi there")
+        store.undo()
+        #expect(store.body[0].text == "Hi", "Letters typed together go together")
+        store.undo()
+        #expect(store.isEmpty && !store.canUndo)
+        store.redo()
+        #expect(store.body[0].text == "Hi" && store.canRedo)
+        store.willChange()
+        #expect(!store.canRedo, "A new change replaces what was undone")
     }
 
-    @Test func messageBridgePrependsParagraphIfNoneExists() {
-        // Body that starts with media (no paragraph) — writing through
-        // the bridge prepends a fresh paragraph rather than silently
-        // overwriting the media block.
+    @Test func oldChecklistsBecomeLinesOfText() throws {
+        let note = MockNote(
+            occurredAt: .now, type: .general, content: .text(title: "Pack", message: "For the trip"),
+            details: NoteDetails(checklist: [.init(text: "Shoes", isDone: true), .init(text: "Coat")])
+        )
         let store = NoteDraftStore()
-        store.body = [.media(Self.samplePayload(), size: .large)]
-        store.message = AttributedString("typed")
-        #expect(store.body.count == 2)
-        #expect(store.body[0].isParagraph)
-        #expect(store.body[1].isMedia)
+        store.populate(from: note)
+        let opened = store.snapshot
+        store.populate(from: note)
+        #expect(store.snapshot == opened)
+        let saved = try #require(store.makeNote(from: note, defaultDate: .now))
+        #expect(saved.details == nil && saved.timelineMessage == "For the trip\nShoes\nCoat")
+        #expect(saved.textBodyBlocks[0].text?.lines.map(\.isChecked) == [false, true, false])
+        let again = NoteDraftStore()
+        again.applyPreset(.again(saved))
+        #expect(again.body[0].text == RichText(items: [("Shoes", .init(kind: .check)), ("Coat", .init(kind: .check))]))
     }
 
-    @Test func insertMediaPlacesBeforeTrailingParagraphAndPreservesIt() {
-        // Phase E.5.18a — insertMedia maintains the structural invariant
-        // [firstP?, media*, trailingParagraph]. Inserting before an
-        // existing trailing paragraph keeps it as the trailer (so the
-        // trailer TextEditor stays anchored to a stable block).
+    @Test func aNoteFromANewerVersionKeepsWhatThisOneCannotShow() {
+        let unknown = TextBlock(kind: .unsupported(Data(#"{"kind":"map"}"#.utf8)))
+        let note = MockNote(occurredAt: .now, type: .general, content: .text(title: "Trip", body: [.paragraph("Hi"), unknown]))
         let store = NoteDraftStore()
-        let intro = TextBlock.paragraph(AttributedString("intro"))
-        let trailer = TextBlock.paragraph(AttributedString("outro"))
-        store.body = [intro, trailer]
-
-        let returned = store.insertMedia(Self.samplePayload(), size: .medium)
-        #expect(store.body.count == 3)
-        #expect(store.body[0].id == intro.id)
-        #expect(store.body[1].isMedia)
-        #expect(store.body[2].id == trailer.id)
-        #expect(returned == trailer.id,
-                "insertMedia returns the existing trailer id when one already exists")
-    }
-
-    @Test func insertMediaIntoMediaOnlyBodyEnsuresLeadingAndTrailingParagraphs() {
-        // Defensive — body contains only media (shouldn't happen with
-        // the invariant in place, but the helper still recovers).
-        // Phase E.5.18b: leading paragraph is prepended too so the
-        // messageEditor has a binding target.
-        let store = NoteDraftStore()
-        store.body = [.media(Self.samplePayload(), size: .small)]
-        let trailing = store.insertMedia(Self.samplePayload(), size: .small)
-        // Expect: [paragraph, originalMedia, newMedia, paragraph]
-        #expect(store.body.count == 4)
-        #expect(store.body[0].isEmptyParagraph)
-        #expect(store.body[1].isMedia)
-        #expect(store.body[2].isMedia)
-        #expect(store.body[3].id == trailing)
-        #expect(store.body[3].isEmptyParagraph)
-    }
-
-    @Test func insertMediaIntoSingleParagraphBodyAddsDistinctTrailingParagraph() {
-        // Phase E.5.18b regression: typing into the messageEditor then
-        // tapping +image used to produce [media, paragraph(text)] —
-        // both message and trailer accessors then resolved to the same
-        // block, causing the trailerEditor to mirror the messageEditor's
-        // text. Fix: insertMedia ensures a DISTINCT trailing paragraph.
-        let store = NoteDraftStore()
-        let typed = TextBlock.paragraph(AttributedString("my snack for today"))
-        store.body = [typed]
-
-        let trailingId = store.insertMedia(Self.samplePayload(), size: .medium)
-        // Expect: [typed, media, freshTrailingParagraph]
-        #expect(store.body.count == 3)
-        #expect(store.body[0].id == typed.id, "Typed paragraph stays as the leading block")
-        #expect(store.body[1].isMedia)
-        #expect(store.body[2].id == trailingId)
-        #expect(store.body[2].id != typed.id,
-                "Trailing paragraph must be distinct from the leading paragraph (duplicate-text bug)")
-        #expect(store.body[2].isEmptyParagraph)
-
-        // The bridges must point to different blocks now — no duplicate.
-        #expect(String(store.message.characters) == "my snack for today")
-        #expect(String(store.trailerMessage.characters) == "")
-    }
-
-    @Test func multipleInsertsKeepSingleTrailingParagraph() {
-        // Two consecutive insertions should still produce
-        // [firstP, media1, media2, trailerP] — not a paragraph between
-        // the media blocks.
-        let store = NoteDraftStore()
-        let intro = TextBlock.paragraph(AttributedString("intro"))
-        let trailer = TextBlock.paragraph()
-        store.body = [intro, trailer]
-
-        store.insertMedia(Self.samplePayload(), size: .medium)
-        store.insertMedia(Self.samplePayload(), size: .large)
-
-        // Expect: [intro, media1, media2, trailer]
-        #expect(store.body.count == 4)
-        #expect(store.body[0].id == intro.id)
-        #expect(store.body[1].isMedia)
-        #expect(store.body[2].isMedia)
-        #expect(store.body[3].id == trailer.id)
-    }
-
-    @Test func trailerMessageReadsLastParagraph() {
-        let store = NoteDraftStore()
-        store.body = [
-            .paragraph(AttributedString("first")),
-            .media(Self.samplePayload(), size: .medium),
-            .paragraph(AttributedString("last")),
-        ]
-        #expect(String(store.trailerMessage.characters) == "last")
-    }
-
-    @Test func trailerMessageWritesLastParagraph() {
-        let store = NoteDraftStore()
-        let trailer = TextBlock.paragraph(AttributedString(""))
-        store.body = [
-            .paragraph(AttributedString("first")),
-            .media(Self.samplePayload(), size: .medium),
-            trailer,
-        ]
-        store.trailerMessage = AttributedString("after image")
-        if case .paragraph(let text) = store.body.last?.kind {
-            #expect(String(text.characters) == "after image")
-        } else {
-            Issue.record("Last block should still be a paragraph")
-        }
+        store.populate(from: note)
+        store.title = "Trip two"
+        #expect(store.makeNote(from: note, defaultDate: .now)?.textBodyBlocks.contains(unknown) == true)
     }
 
     @Test func hasMediaReflectsBodyContents() {
         let store = NoteDraftStore()
         #expect(!store.hasMedia)
-        store.body = [.paragraph(AttributedString("x"))]
+        store.body = [.paragraph("x")]
         #expect(!store.hasMedia)
         store.body.append(.media(Self.samplePayload(), size: .medium))
         #expect(store.hasMedia)
@@ -176,8 +132,8 @@ struct NoteDraftStoreTests {
         let store = NoteDraftStore()
         let first = TextBlock.media(MediaPayload(kind: .image, data: Data([1]), aspectRatio: 1))
         let second = TextBlock.media(MediaPayload(kind: .image, data: Data([2]), aspectRatio: 1))
-        let above = TextBlock.paragraph(AttributedString("Above"))
-        let below = TextBlock.paragraph(AttributedString("Below"))
+        let above = TextBlock.paragraph("Above")
+        let below = TextBlock.paragraph("Below")
         store.body = [above, first, second, below]
 
         store.removeBlock(id: first.id)
@@ -208,7 +164,7 @@ struct NoteDraftStoreTests {
 
     @Test func resizeOnParagraphIsNoOp() {
         let store = NoteDraftStore()
-        let p = TextBlock.paragraph(AttributedString("text"))
+        let p = TextBlock.paragraph("text")
         store.body = [p]
         store.resizeMediaBlock(id: p.id, to: .large)
         if case .paragraph = store.body.first?.kind {
@@ -218,77 +174,14 @@ struct NoteDraftStoreTests {
         }
     }
 
-    @Test func updateParagraphMutatesText() {
+    @Test func openingANoteWithPhotosLeavesRoomToTypeAroundThem() {
         let store = NoteDraftStore()
-        let p = TextBlock.paragraph(AttributedString("first"))
-        store.body = [p]
-        store.updateParagraph(id: p.id, to: AttributedString("second"))
-        if case .paragraph(let text) = store.body.first?.kind {
-            #expect(String(text.characters) == "second")
-        } else {
-            Issue.record("Block should still be paragraph after updateParagraph")
+        let photo = TextBlock.media(Self.samplePayload())
+        for body in [[photo], [.paragraph("a"), photo], [photo, .paragraph("a")]] as [[TextBlock]] {
+            store.populate(from: MockNote(occurredAt: .now, type: .general, content: .text(title: "x", body: body)))
+            #expect(store.body.map(\.isMedia) == [false, true, false])
+            #expect(store.body[0].id != store.body[2].id)
         }
-    }
-
-    @Test func populateFromNoteWithMediaButNoTrailingParagraphPadsTheInvariant() {
-        // Phase F.1.2.bug-fix — regression of E.5.18b for the edit-mode
-        // path. `save()` strips empty trailing paragraphs from the body
-        // before persistence (so cards don't carry phantom blank rows).
-        // When the user later edits that saved note, populate() loads
-        // body = [paragraph("intro"), media] — no trailer. Without the
-        // invariant pad, message.get and trailerMessage.get both resolve
-        // to the same single paragraph and the trailerEditor mirrors the
-        // messageEditor's text in the editor UI.
-        let store = NoteDraftStore()
-        let intro = TextBlock.paragraph(AttributedString("DailyCadence: notes"))
-        let savedNote = MockNote(
-            occurredAt: Date(timeIntervalSince1970: 0),
-            type: .general,
-            content: .text(title: "Todo", body: [
-                intro,
-                .media(Self.samplePayload(), size: .medium),
-            ])
-        )
-        store.populate(from: savedNote)
-
-        // Body must end with a DISTINCT trailing paragraph so the two
-        // editors bind to different blocks.
-        #expect(store.body.count == 3, "Loaded body should be padded to [intro, media, trailingP]")
-        #expect(store.body[0].id == intro.id, "Leading paragraph preserved")
-        #expect(store.body[1].isMedia)
-        #expect(store.body[2].isParagraph)
-        #expect(store.body[2].id != intro.id, "Trailing paragraph must be a fresh distinct block")
-        #expect(store.body[2].isEmptyParagraph)
-
-        // The bridges resolve to different paragraphs — no duplication.
-        #expect(String(store.message.characters) == "DailyCadence: notes")
-        #expect(String(store.trailerMessage.characters) == "")
-    }
-
-    @Test func populateFromNoteWithMediaButNoLeadingParagraphPadsBoth() {
-        // Defensive — if a saved body somehow has shape [media, paragraph]
-        // (no leading paragraph), populate must prepend one too. The
-        // bridges would otherwise both resolve to the same trailing
-        // paragraph (the only paragraph in the body).
-        let store = NoteDraftStore()
-        let savedNote = MockNote(
-            occurredAt: Date(timeIntervalSince1970: 0),
-            type: .general,
-            content: .text(title: "Todo", body: [
-                .media(Self.samplePayload(), size: .medium),
-                .paragraph(AttributedString("after image")),
-            ])
-        )
-        store.populate(from: savedNote)
-
-        // Expect: [freshLeadingP, media, "after image"]
-        #expect(store.body.count == 3)
-        #expect(store.body[0].isParagraph)
-        #expect(store.body[0].isEmptyParagraph)
-        #expect(store.body[1].isMedia)
-        #expect(store.body[2].isParagraph)
-        #expect(String(store.message.characters) == "")
-        #expect(String(store.trailerMessage.characters) == "after image")
     }
 
     @Test func populateFromTextOnlyNoteSkipsTheInvariantPad() {
@@ -300,7 +193,7 @@ struct NoteDraftStoreTests {
             occurredAt: Date(timeIntervalSince1970: 0),
             type: .general,
             content: .text(title: "Todo", body: [
-                .paragraph(AttributedString("just text")),
+                .paragraph("just text"),
             ])
         )
         store.populate(from: savedNote)
@@ -311,7 +204,7 @@ struct NoteDraftStoreTests {
     @Test func clearResetsBodyToSingleEmptyParagraph() {
         let store = NoteDraftStore()
         store.body = [
-            .paragraph(AttributedString("typed")),
+            .paragraph("typed"),
             .media(Self.samplePayload(), size: .large),
         ]
         store.title = "title"
@@ -327,7 +220,7 @@ struct NoteDraftStoreTests {
     private func text(_ note: MockNote?) -> (title: String, body: [String])? {
         guard case .text(let title, let blocks)? = note?.content else { return nil }
         return (title, blocks.compactMap {
-            if case .paragraph(let text) = $0.kind { return String(text.characters) }
+            if case .paragraph(let text) = $0.kind { return text.text }
             return nil
         })
     }
@@ -336,17 +229,83 @@ struct NoteDraftStoreTests {
         let store = NoteDraftStore()
         #expect(!store.canSave && store.makeNote(defaultDate: .now) == nil)
 
-        store.message = AttributedString("Buy milk\nand eggs")
+        store.body = [.paragraph("Buy milk\nand eggs")]
         #expect(text(store.makeNote(defaultDate: .now))! == ("Buy milk", ["and eggs"]))
 
-        store.message = AttributedString("Just one line")
+        store.body = [.paragraph("Just one line")]
         #expect(text(store.makeNote(defaultDate: .now))! == ("Just one line", []))
 
         let long = String(repeating: "word ", count: 40).trimmingCharacters(in: .whitespaces)
-        store.message = AttributedString(long)
+        store.body = [.paragraph(RichText(long))]
         let saved = text(store.makeNote(defaultDate: .now))!
-        #expect(saved.title.count <= 61 && saved.title.hasSuffix("word…"))
+        #expect(saved.title.isEmpty)
+        let name = store.makeNote(defaultDate: .now)!.timelineTitle
+        #expect(name.count <= 61 && name.hasSuffix("word…"))
         #expect(saved.body == [long], "A long paragraph stays whole")
+    }
+
+    @Test func aStyledFirstLineKeepsItsStyle() throws {
+        let store = NoteDraftStore()
+        let line = RichText("Call Mom", runs: [.init(start: 5, length: 3, look: .init(highlightId: NoteHighlight.sky.id))])
+        store.body = [.paragraph(line)]
+        let note = try #require(store.makeNote(defaultDate: .now))
+        #expect(note.cardTitle.isEmpty && note.timelineTitle == "Call Mom" && note.textBodyBlocks.first?.text == line)
+    }
+
+    @Test func returnInTheTitleGoesOnToTheText() throws {
+        let store = NoteDraftStore()
+        let id = store.body[0].id
+        #expect(store.breakTitle("Lake loop\n") == id)
+        #expect(store.title == "Lake loop" && store.bodyIsEmpty)
+
+        store.setText("Map", of: id)
+        store.breakTitle("Lake\nloop")
+        #expect(store.title == "Lake" && store.body[0].text == "loop\nMap")
+    }
+
+    @Test func olderNotesKeepTheirSecondLineOnTheTimeline() {
+        let sleep = MockNote(occurredAt: .now, type: .sleep, content: .stat(title: "Slept", value: "7h 20m", sub: "Woke once"))
+        #expect(sleep.timelineBlocks.first?.text == "7h 20m · Woke once")
+        let meal = MockNote(occurredAt: .now, type: .meal, content: .list(title: "Breakfast", items: ["Oatmeal", "Coffee"]))
+        #expect(meal.timelineBlocks.first?.text == "Oatmeal · Coffee")
+    }
+
+    @Test func aNoteFromAnIdeaTakesTheLookAndNotTheWords() throws {
+        for idea in NoteIdea.all {
+            let store = NoteDraftStore()
+            store.applyPreset(idea.preset)
+            #expect(!store.canSave && !store.hasMedia, "Nothing of \(idea.id) is saved without the person's own words")
+            #expect(store.background == idea.note.background && store.titleStyle == idea.note.titleStyle)
+            #expect(store.prompts?.lines.count == store.body[0].text?.lines.count, "Every line of \(idea.id) asks for something")
+        }
+        let trip = NoteDraftStore()
+        let idea = try #require(NoteIdea.all.first { $0.id == "trip" })
+        trip.applyPreset(idea.preset)
+        trip.insertMedia(Self.samplePayload())
+        let photo = try #require(trip.body.first { $0.isMedia })
+        #expect(trip.placement(of: photo.id).layout == .grid)
+        #expect(NoteIdea.all.allSatisfy { $0.id != "trip" || $0.note.textBodyBlocks.filter(\.isMedia).count == 4 })
+    }
+
+    @Test func thereAreSixIdeasForEveryTopic() throws {
+        let ideas = NoteIdea.all
+        #expect(Set(ideas.map(\.id)).count == 42)
+        for topic in NoteIdea.Topic.allCases { #expect(ideas.count { $0.topic == topic } == 6) }
+        for idea in ideas {
+            if case .color(let id)? = idea.note.background { #expect(NoteDesignLibrary.shared.designs.contains { $0.id == id } || NoteDesignLibrary.shared.colors.contains { $0.id == id }, "\(id)") }
+            if idea.topic == .reminders {
+                #expect(try #require(idea.preset.occurredAt) > .now)
+                #expect(idea.preset.repeatRule == idea.note.repeatRule)
+            }
+        }
+        // Only photos, with nothing written on them.
+        #expect(ideas.count { $0.note.isMediaNote } == 4)
+        // The example's cover stays behind; how the card looks doesn't.
+        let lamp = try #require(ideas.first { $0.id == "lamp" })
+        #expect(lamp.note.details?.cover?.photo != nil && lamp.preset.details == NoteDetails(cardShows: .cover))
+        let bins = NoteDraftStore()
+        bins.applyPreset(try #require(ideas.first { $0.id == "bins" }).preset)
+        #expect(bins.repeatRule?.kind == .weekly && !bins.notificationOffsets.isEmpty)
     }
 
     @Test func aPhotoAloneIsEnoughForANote() {
@@ -399,20 +358,19 @@ struct NoteDraftStoreTests {
         let store = NoteDraftStore()
         store.populate(from: photo)
         let opened = store.snapshot
-        store.message = AttributedString("  \n")
+        let first = store.body[0].id
+        store.setText("  \n", of: first)
         #expect(store.snapshot == opened)
-        store.message = AttributedString("Words")
+        store.setText("Words", of: first)
         #expect(store.snapshot != opened)
     }
 
-    @Test func textUnderARemovedPhotoStaysEditable() {
+    @Test func textAroundARemovedPhotoJoins() {
         let store = NoteDraftStore()
-        store.message = AttributedString("Above")
-        store.insertMedia(MediaPayload(kind: .image, data: Data([1]), aspectRatio: 1))
-        store.trailerMessage = AttributedString("Below")
-        let photo = store.body.first(where: \.isMedia)!
+        let photo = TextBlock.media(Self.samplePayload())
+        store.body = [.paragraph("Above"), photo, .paragraph("Below")]
         store.removeBlock(id: photo.id)
-        #expect(String(store.message.characters) == "Above\nBelow", "The one text field left must show all the text")
+        #expect(store.body.map(\.text?.text) == ["Above\nBelow"])
     }
 
     @Test func alertsTurnedOffOnAnUpcomingNoteStayOff() {

@@ -229,9 +229,11 @@ final class AuthStore {
                 DraftStorage.shared.erase(userId: userId)
                 LibraryStore.shared.eraseOfflineCopy(userId: userId)
                 ExerciseStore.shared.erase(userId: userId)
+                NoteTypeStore.shared.erase(userId: userId)
                 GoalStore.shared.erase(userId: userId)
                 IslandStore.shared.erase(userId: userId)
                 ProgressStore.shared.erase(userId: userId)
+                BookCovers.shared.erase()
             }
             try? await AppSupabase.client.auth.signOut(scope: .local)
         } catch {
@@ -346,6 +348,7 @@ final class AuthStore {
         WeekStripStore.shared.resetForUserChange()
         DayMarkStore.shared.resetForUserChange()
         ExerciseStore.shared.resetForUserChange()
+        NoteTypeStore.shared.resetForUserChange()
         GoalStore.shared.resetForUserChange()
         IslandStore.shared.resetForUserChange()
         IslandStage.shared.forget()
@@ -355,9 +358,9 @@ final class AuthStore {
         if let previous {
             LibraryStore.shared.eraseOfflineCopy(userId: previous)
             ProgressStore.shared.erase(userId: previous)
+            BookCovers.shared.erase()
         }
         PinStore.shared.reset()
-        CardsViewOrderStore.shared.reset()
         DraftStorage.shared.close()
         NoteDraftStore.shared.clear()
         ProfileImageCache.shared.invalidate()

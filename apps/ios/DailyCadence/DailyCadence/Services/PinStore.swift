@@ -6,8 +6,7 @@ import Observation
 /// **Why a separate store.** Pinning is a per-note attribute (model state),
 /// not a per-view setting (view state). Keeping it in its own
 /// `@Observable` singleton — separate from `TimelineStore` (which owns the
-/// note collection) and `CardsViewOrderStore` (which owns the Board's
-/// custom ordering) — makes the eventual migration to Supabase a single
+/// note collection) — makes the eventual migration to Supabase a single
 /// boolean column with one store responsible for it. It also avoids
 /// mutating `MockNote`, which is intentionally immutable (`let` fields,
 /// snapshot-style).

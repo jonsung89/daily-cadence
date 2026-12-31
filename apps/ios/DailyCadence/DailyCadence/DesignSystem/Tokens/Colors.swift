@@ -86,6 +86,11 @@ extension Color {
         static let recipe       = dynamicColor(light: 0xCC462D, dark: 0xE16E50)
         static let recipeSoft   = dynamicColor(light: 0xF7DBD2, dark: 0x3F231C)
 
+        // Reminder: a clear blue, between sleep's navy and appointment's
+        // slate teal.
+        static let reminder        = dynamicColor(light: 0x5F6FB0, dark: 0x9AA6DC)
+        static let reminderSoft    = dynamicColor(light: 0xDEE2F2, dark: 0x262B45)
+
         // Appointment — slate teal. Sits in a different hue family from
         // sleep (navy) so the two cool note types stay distinguishable
         // at small dot sizes. Reads "calendar / clinical / scheduled."

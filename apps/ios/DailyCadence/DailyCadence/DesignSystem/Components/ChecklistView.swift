@@ -30,6 +30,7 @@ private struct ChecklistCardRow: View {
     let isInteractive: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .subheadline) private var boxSize: CGFloat = 18
     @State private var feedback = 0
 
     var body: some View {
@@ -56,8 +57,7 @@ private struct ChecklistCardRow: View {
 
     private var label: some View {
         HStack(spacing: 8) {
-            Image(systemName: item.isDone ? "checkmark.circle.fill" : "circle")
-                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+            CheckboxMark(isChecked: item.isDone, size: boxSize, edge: foreground.secondary)
                 .accessibilityHidden(true)
             Text(item.text)
                 .opacity(item.isDone ? 0 : 1)

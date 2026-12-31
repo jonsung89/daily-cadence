@@ -59,10 +59,10 @@ struct LogDetailsTests {
         editing.details.feelings = ["  ", ""]
         #expect(editing.snapshot == opened)
         editing.details.mood = .great
-        editing.message = AttributedString("Walked after work")
+        editing.body = [.paragraph("Walked after work")]
         let changed = try #require(editing.makeNote(from: note, defaultDate: now))
         #expect(changed.timelineTitle == "Great")
-        #expect(changed.timelineMessage == AttributedString("Walked after work"))
+        #expect(changed.timelineMessage == "Walked after work")
         #expect(editing.snapshot != opened)
     }
 
@@ -70,19 +70,13 @@ struct LogDetailsTests {
         let draft = NoteDraftStore()
         draft.selectedType = .mood
         draft.details = NoteDetails(mood: .okay, feelings: [" Calm ", ""], author: "  Ada ")
-        let blank = draft.addChecklistItem()
-        let first = draft.addChecklistItem(after: blank)
-        let second = draft.addChecklistItem()
-        draft.details.checklist?[1].text = " First "
-        draft.details.checklist?[2].text = "Second"
-        draft.moveChecklistItem(id: second, before: first)
-        draft.removeChecklistItem(id: blank)
-        #expect(draft.hasChecklist && draft.details.checklist?.map(\.id) == [second, first])
+        let list = RichText(items: [("Second", .init(kind: .check)), ("First", .init(kind: .check))])
+        draft.body = [.paragraph(list)]
 
         draft.selectedType = .book
         let book = try #require(draft.makeNote(defaultDate: now))
         #expect(book.details?.author == "Ada" && book.details?.mood == nil)
-        #expect(book.details?.checklist?.map(\.text) == ["Second", "First"])
+        #expect(book.textBodyBlocks.first?.text == list)
         #expect(draft.details.mood == .okay)
 
         draft.selectedType = .mood
@@ -94,7 +88,7 @@ struct LogDetailsTests {
         draft.populate(from: checklist)
         #expect(draft.title.isEmpty && draft.makeNote(from: checklist, defaultDate: now) == checklist)
         draft.clear()
-        #expect(draft.isEmpty && !draft.hasChecklist)
+        #expect(draft.isEmpty)
     }
 
     @Test func legacyContentSurvivesEditingWithDetails() throws {
@@ -104,23 +98,23 @@ struct LogDetailsTests {
         let opened = draft.snapshot
         draft.populate(from: list)
         #expect(draft.snapshot == opened)
-        #expect(draft.details.checklist?.map(\.text) == ["Shoes", "Coat"])
         let saved = try #require(draft.makeNote(from: list, defaultDate: now))
-        #expect(saved.content == .text(title: "Pack", body: []))
-        #expect(saved.details?.checklist?.map(\.text) == ["Shoes", "Coat"])
+        #expect(saved.textBodyBlocks.map(\.text) == [
+            RichText(items: [("Shoes", .init(kind: .check)), ("Coat", .init(kind: .check))]),
+        ])
 
         let unusual = MockNote(occurredAt: now, type: .general, content: .list(title: "Raw", items: [" tea "]))
         draft.populate(from: unusual)
-        #expect(!draft.hasChecklist && draft.makeNote(from: unusual, defaultDate: now) == unusual)
+        #expect(draft.bodyIsEmpty && draft.makeNote(from: unusual, defaultDate: now) == unusual)
 
         let stat = MockNote(occurredAt: now, type: .sleep, content: .stat(title: "Rest", value: "7h", sub: "Good"))
         draft.populate(from: stat)
         draft.details.sleepQuality = .fair
         #expect(draft.makeNote(from: stat, defaultDate: now)?.content == stat.content)
-        draft.message = AttributedString("Woke up early")
+        draft.body = [.paragraph("Woke up early")]
         let edited = try #require(draft.makeNote(from: stat, defaultDate: now))
         #expect(edited.textBodyBlocks.count == 2)
-        #expect(edited.timelineMessage == AttributedString("7h\nGood Woke up early"))
+        #expect(edited.timelineMessage == "7h\nGood\nWoke up early")
         #expect(edited.details?.sleepQuality == .fair)
     }
 
@@ -146,14 +140,14 @@ struct LogDetailsTests {
         #expect(NoteDraftPreset.log(.book).navTitle == "Log book")
         #expect(NoteDraftPreset.log(.mood).navTitle == "Log mood")
         #expect(NoteDraftPreset.log(.workout, now: now, calendar: calendar) == .workout(now: now, calendar: calendar))
-        #expect(NoteDraftPreset.log(.appointment).navTitle == NoteDraftPreset.reminder.navTitle)
+        #expect(NoteDraftPreset.log(.reminder).navTitle == NoteDraftPreset.reminder.navTitle)
     }
 
     @Test func repeatPresetsAndRecurrenceCarryOnlyReusableFields() throws {
         let item = NoteDetails.ChecklistItem(text: "Put away", isDone: true)
         let note = MockNote(
             occurredAt: now, type: .book, content: .text(title: "Read", body: [
-                .paragraph(AttributedString("Yesterday")), .media(.init(kind: .image, data: Data([1]), aspectRatio: 1)),
+                .paragraph("Yesterday"), .media(.init(kind: .image, data: Data([1]), aspectRatio: 1)),
             ]),
             background: .color(swatchId: "blue"), notificationOffsets: [60], repeatRule: .init(kind: .daily),
             tags: ["reading"], details: NoteDetails(
@@ -164,11 +158,11 @@ struct LogDetailsTests {
         let draft = NoteDraftStore()
         draft.applyPreset(.again(note))
         #expect(draft.selectedType == .book && draft.title == "Read" && draft.tags == ["reading"])
-        #expect(!draft.isEmpty && draft.bodyIsEmpty && draft.occurredAt == nil && draft.background == nil)
+        #expect(!draft.isEmpty && !draft.hasMedia && draft.occurredAt == nil && draft.background == nil)
         #expect(draft.notificationOffsets.isEmpty && draft.repeatRule == nil)
         #expect(draft.details.author == "Ada" && draft.details.bookStatus == .reading)
         #expect(draft.details.pagesRead == nil && draft.details.mood == nil)
-        #expect(draft.details.checklist == [.init(id: item.id, text: item.text)])
+        #expect(draft.body.map(\.text) == [RichText(items: [(item.text, .init(kind: .check))])])
         let next = try #require(note.nextOccurrence(now: now))
         #expect(next.details == NoteDetails(meal: .lunch, author: "Ada", checklist: [.init(id: item.id, text: item.text)]))
     }
@@ -180,8 +174,8 @@ struct LogDetailsTests {
             logged("Old", .workout, hoursAgo: 61 * 24), logged("Future", .workout, hoursAgo: -1),
             logged("General", .general, hoursAgo: 3), logged("Media", .media, hoursAgo: 3),
         ]
-        #expect(LogSuggestions.types(from: [], now: now) == [.mood, .meal, .workout, .sleep, .activity, .appointment, .book])
-        #expect(LogSuggestions.types(from: notes, limit: 4, now: now) == [.pets, .mood, .meal, .appointment])
+        #expect(LogSuggestions.types(from: [], now: now) == [.mood, .meal, .workout, .sleep, .activity, .reminder, .book])
+        #expect(LogSuggestions.types(from: notes, limit: 4, now: now) == [.pets, .mood, .meal, .reminder])
         #expect(!LogSuggestions.types(from: notes, limit: 99, now: now).contains(.general))
         #expect(!LogSuggestions.types(from: notes, limit: 99, now: now).contains(.media))
     }
@@ -196,7 +190,7 @@ struct LogDetailsTests {
             logged("Duplicate", .general, hoursAgo: 3),
         ]
         notes.append(notes[notes.count - 1])
-        let excludedTypes: [NoteType] = [.mood, .sleep, .media, .workout, .appointment]
+        let excludedTypes: [NoteType] = [.mood, .sleep, .media, .workout, .reminder, .appointment]
         for type in excludedTypes {
             notes += [logged("Excluded type", type, hoursAgo: 3), logged("Excluded type", type, hoursAgo: 5)]
         }

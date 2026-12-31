@@ -6,12 +6,15 @@
 // Flow:
 //   1. Verify the caller's JWT against `auth.users` (only the user themselves
 //      can delete their account; service-role can't be hijacked from outside).
-//   2. List + delete every Storage object under `{user_id}/` in both
+//   2. Delete the user's notes, as the user. A note type the user made can't
+//      be deleted while a note has it (`notes.type_id` is ON DELETE RESTRICT),
+//      so the cascade in step 4 would fail for them.
+//   3. List + delete every Storage object under `{user_id}/` in both
 //      `note-media` and `note-backgrounds` buckets — uses the SDK's `.remove()`
 //      which handles both metadata and the underlying S3 blob (direct
 //      `DELETE FROM storage.objects` would only remove metadata).
-//   3. `auth.admin.deleteUser(id)` — cascades the SQL data via FK ON DELETE
-//      CASCADE on `notes`, `backgrounds`, `note_types.created_by_user_id`,
+//   4. `auth.admin.deleteUser(id)` — cascades the SQL data via FK ON DELETE
+//      CASCADE on `backgrounds`, `note_types.created_by_user_id`,
 //      `shared_groups.owner_user_id`, etc.
 //
 // Called from iOS via `AppSupabase.client.functions.invoke("delete-account")`.
@@ -54,14 +57,21 @@ Deno.serve(async (req) => {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
-  // 1. Storage cleanup. Pagination guards against the (unlikely) case of
+  // 1. Notes, before anything else is gone. Through the user's own session:
+  //    the policies let them delete their notes, and only theirs.
+  const { error: notesError } = await userClient.from("notes").delete().eq("user_id", userId);
+  if (notesError) {
+    return json({ error: `deleting notes failed: ${notesError.message}` }, 500);
+  }
+
+  // 2. Storage cleanup. Pagination guards against the (unlikely) case of
   //    a user with > 1000 files in a single bucket.
   const removed: Record<string, number> = {};
   for (const bucket of BUCKETS) {
     removed[bucket] = await deleteAllFilesUnder(adminClient, bucket, userId);
   }
 
-  // 2. Auth user delete — cascades notes, backgrounds, custom note_types, etc.
+  // 3. Auth user delete — cascades backgrounds, custom note_types, etc.
   const { error: deleteError } = await adminClient.auth.admin.deleteUser(userId);
   if (deleteError) {
     return json({

@@ -9,6 +9,7 @@ struct AddSheet: View {
         case gallery
         case camera
         case goal
+        case ideas
     }
 
     @Environment(\.dismiss) private var dismiss
@@ -47,8 +48,11 @@ struct AddSheet: View {
                         repeatCards
                     }
                 }
-                newGoal
-                    .padding(.horizontal, 16)
+                Group {
+                    row("Ideas for a note", symbol: "sparkles.rectangle.stack", choice: .ideas)
+                    row("New goal", symbol: "target", choice: .goal)
+                }
+                .padding(.horizontal, 16)
             }
             .padding(.vertical, 18)
         }
@@ -103,14 +107,14 @@ struct AddSheet: View {
         .padding(.horizontal, 16)
     }
 
-    private var newGoal: some View {
+    private func row(_ title: String, symbol: String, choice: Choice) -> some View {
         Button {
-            pick(.goal)
+            pick(choice)
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: "target")
+                Image(systemName: symbol)
                     .foregroundStyle(Color.DS.sageDeep)
-                Text("New goal")
+                Text(title)
                     .font(.DS.sans(size: 14, weight: .semibold))
                     .foregroundStyle(Color.DS.ink)
                 Spacer(minLength: 0)
@@ -126,7 +130,7 @@ struct AddSheet: View {
         let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: dynamicTypeSize.isAccessibilitySize ? 2 : 4)
         return LazyVGrid(columns: columns, spacing: 8) {
             ForEach(Array(types.enumerated()), id: \.element) { index, type in
-                tile(type.logTitle, symbol: type == .appointment ? "bell" : type.systemImage, color: type.color, index: index) {
+                tile(type.title, symbol: type.systemImage, color: type.color, index: index) {
                     pick(.log(type))
                 }
             }
@@ -149,8 +153,8 @@ struct AddSheet: View {
                                 .font(.DS.sans(size: 14, weight: .semibold))
                                 .foregroundStyle(Color.DS.ink)
                                 .lineLimit(2)
-                            if let message = note.timelineMessage {
-                                Text(String(message.characters))
+                            if !note.cardTitle.isEmpty, let message = note.timelineMessage {
+                                Text(message)
                                     .font(.DS.caption)
                                     .foregroundStyle(Color.DS.fg2)
                                     .lineLimit(2)
@@ -203,6 +207,7 @@ struct AddSheet: View {
                     .frame(height: 26)
                 Text(title)
                     .font(.DS.sans(size: 12, weight: .semibold))
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                     .foregroundStyle(Color.DS.ink)
                     .multilineTextAlignment(.center)
             }

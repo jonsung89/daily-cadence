@@ -33,47 +33,33 @@ final class NoteDraftStore {
     /// Title text — plain `String`, styled by `titleStyle`.
     var title: String = ""
 
-    /// **Phase E.5.18 — block-based body.** The note's body is a vertical
-    /// list of text-and-media blocks. The editor renders each block as a
-    /// dedicated widget (TextEditor for paragraph blocks, image preview
-    /// for media blocks) and keeps this list in sync. Save serialises
-    /// the list straight into `MockNote.Content.text(title:body:)`.
-    ///
-    /// The first paragraph block is always present so the editor has a
-    /// guaranteed cursor target on a fresh open. Inserting media puts a
-    /// new media block after the focused paragraph and a fresh empty
-    /// paragraph after the media so the user can continue typing.
+    /// Text and photos from top to bottom. There's text at both ends and
+    /// between photo groups, empty if need be, so there's always somewhere to
+    /// type. See `tidyBody`.
     var body: [TextBlock] = [.paragraph()]
 
-    /// Tracks which paragraph block currently has the cursor. Drives
-    /// the StyleToolbar's font/color/size targeting + `+image` insertion
-    /// position. `nil` means no block is focused (editor just opened or
-    /// keyboard dismissed).
-    var focusedBlockId: UUID? = nil
+    /// What to write in an empty title and the empty lines of a note started
+    /// from an idea. Shown, never saved.
+    var prompts: Prompts?
 
-    /// Selection state for the focused paragraph block's `TextEditor`.
-    /// Reset when focus moves to a different block.
-    var messageSelection: AttributedTextSelection = AttributedTextSelection()
-
-    /// Mirrors the StyleToolbar's chip highlight for the message field. The
-    /// AttributedString itself is the source of truth for what gets rendered.
-    var messageFontId: String? = nil
-    var messageColorId: String? = nil
-
-    /// Current font size for the message editor — driven by the
-    /// `VerticalSizeSlider`. Defaults to 16pt.
-    var messageSize: CGFloat = 16
+    struct Prompts: Codable, Hashable {
+        var title: String?
+        /// For the first text, one per line.
+        var lines: [String] = []
+        /// How the first words typed look.
+        var look: RichText.Look?
+        /// For the first photos added.
+        var photoLayout: MediaPlacement.Layout?
+    }
 
     /// Per-field title styling (font + color).
     var titleStyle: TextStyle? = nil
 
     var selectedType: NoteType = .general
     var details = NoteDetails()
-    /// The item just added. Its row takes the cursor once it's on screen;
-    /// asked any sooner, the request can be lost.
-    @ObservationIgnored var itemToFocus: UUID?
     private var suggestedMeal: NoteDetails.Meal?
-    private var convertedLegacyList = false
+    /// A note of the old list kind has its items in the body now.
+    private var movedList = false
 
     /// Optional per-note background (color swatch or photo).
     var background: MockNote.Background? = nil
@@ -212,7 +198,8 @@ final class NoteDraftStore {
         var workoutEffort: WorkoutEffort?
         var details: NoteDetails? = nil
         var suggestedMeal: NoteDetails.Meal? = nil
-        var convertedLegacyList: Bool? = nil
+        var prompts: Prompts? = nil
+        var movedList: Bool? = nil
         var goals: [UUID: Bool]? = nil
     }
 
@@ -226,7 +213,7 @@ final class NoteDraftStore {
                 workoutDurationSeconds: workoutDurationSeconds,
                 workoutActivity: workoutActivity, workoutEffort: workoutEffort,
                 details: details, suggestedMeal: suggestedMeal,
-                convertedLegacyList: convertedLegacyList ? true : nil,
+                prompts: prompts, movedList: movedList ? true : nil,
                 goals: goals.isEmpty ? nil : goals
             )
         }
@@ -235,7 +222,8 @@ final class NoteDraftStore {
             title = newValue.title
             body = newValue.body
             titleStyle = newValue.titleStyle
-            selectedType = newValue.type
+            // The type may have been removed since this was written.
+            selectedType = NoteTypeStore.shared.current(newValue.type)
             background = newValue.background
             occurredAt = newValue.occurredAt
             notificationOffsets = newValue.notificationOffsets
@@ -248,8 +236,11 @@ final class NoteDraftStore {
             workoutEffort = newValue.workoutEffort
             details = newValue.details ?? NoteDetails()
             suggestedMeal = newValue.suggestedMeal
-            convertedLegacyList = newValue.convertedLegacyList ?? false
+            prompts = newValue.prompts
+            movedList = newValue.movedList ?? false
             goals = newValue.goals ?? [:]
+            moveChecklistIntoBody()
+            tidyBody()
         }
     }
 
@@ -284,41 +275,29 @@ final class NoteDraftStore {
 
     private var savedDetails: NoteDetails? { details.saved(for: selectedType) }
 
-    var hasChecklist: Bool { details.checklist?.isEmpty == false }
-
     var autoTitle: String? {
-        let saved = savedDetails
-        if let title = saved?.autoTitle(for: selectedType) { return title }
-        if let checklist = saved?.checklist, saved == NoteDetails(checklist: checklist),
-           savedBody.isEmpty, workoutEntries.isEmpty, workoutActivity == nil {
-            return "Checklist"
+        if let title = savedDetails?.autoTitle(for: selectedType) { return title }
+        // Taking the first item for the title would leave it out of the list.
+        switch savedBody.first?.text?.lines.first?.kind {
+        case .check: return "Checklist"
+        case .bullet, .number: return "List"
+        default: return nil
         }
-        return nil
     }
 
-    @discardableResult
-    func addChecklistItem(after id: UUID? = nil) -> UUID {
-        var items = details.checklist ?? []
-        let item = NoteDetails.ChecklistItem(text: "")
-        let index = id.flatMap { id in items.firstIndex { $0.id == id } }
-        items.insert(item, at: index.map { $0 + 1 } ?? items.endIndex)
-        details.checklist = items
-        itemToFocus = item.id
-        return item.id
+    /// Checklists used to be kept apart from the text. Now an item is a line
+    /// of it.
+    private func moveChecklistIntoBody() {
+        guard let items = details.checklist else { return }
+        details.checklist = nil
+        appendList(items.map { ($0.text, RichText.Line(kind: .check, isChecked: $0.isDone)) }, id: items.first?.id)
     }
 
-    func removeChecklistItem(id: UUID) {
-        details.checklist?.removeAll { $0.id == id }
-        if details.checklist?.isEmpty == true { details.checklist = nil }
-    }
-
-    func moveChecklistItem(id: UUID, before target: UUID) {
-        guard id != target, var items = details.checklist,
-              let from = items.firstIndex(where: { $0.id == id }),
-              let destination = items.firstIndex(where: { $0.id == target }) else { return }
-        let item = items.remove(at: from)
-        items.insert(item, at: from < destination ? destination - 1 : destination)
-        details.checklist = items
+    /// The same list has to get the same block id each time, or opening the
+    /// note would count as a change.
+    private func appendList(_ items: [(text: String, line: RichText.Line)], id: UUID?) {
+        guard !items.isEmpty else { return }
+        body.append(TextBlock(id: id ?? UUID(), kind: .paragraph(RichText(items: items))))
     }
 
     /// The note this draft saves as, or `nil` when there's nothing in it.
@@ -368,9 +347,8 @@ final class NoteDraftStore {
     /// The body without empty paragraphs or stray whitespace at the ends.
     private var savedBody: [TextBlock] {
         body.compactMap { block in
-            guard case .paragraph(let text) = block.kind else { return block }
-            let trimmed = text.trimmingTrailingAndLeadingWhitespace()
-            return trimmed.characters.isEmpty ? nil : TextBlock(id: block.id, kind: .paragraph(trimmed))
+            guard let text = block.text?.trimmed else { return block }
+            return text.isEmpty ? nil : TextBlock(id: block.id, kind: .paragraph(text))
         }
     }
 
@@ -393,27 +371,23 @@ final class NoteDraftStore {
 
     /// Keep the legacy format when it can hold the edited content.
     private func content(title: String, body: [TextBlock], original: MockNote.Content?) -> MockNote.Content {
-        if convertedLegacyList { return .text(title: title, body: body) }
         if body.isEmpty {
             switch original {
             case .stat(_, let value, let sub): return .stat(title: title, value: value, sub: sub)
-            case .list(_, let items):          return .list(title: title, items: items)
+            case .list(_, let items) where !movedList: return .list(title: title, items: items)
             case .quote:                       return .quote(text: title)
             default:                           break
             }
         }
-        // Keep legacy values when details and a text body are added together.
+        // Older kinds of note have no room for text, so their values join it.
+        // A list's items are in the body already.
         var blocks = body
-        if savedDetails != nil {
-            switch original {
-            case .stat(_, let value, let sub):
-                let text = [value, sub].compactMap { $0 }.joined(separator: "\n")
-                blocks.insert(.paragraph(AttributedString(text)), at: 0)
-            case .list(_, let items):
-                blocks.insert(contentsOf: items.map { .paragraph(AttributedString($0)) }, at: 0)
-            default:
-                break
-            }
+        if case .stat(_, let value, let sub) = original {
+            blocks.insert(.paragraph(RichText([value, sub].compactMap(\.self).joined(separator: "\n"))), at: 0)
+        }
+        // A list too unusual to turn into checkboxes was left as it is.
+        if case .list(_, let items) = original, !movedList {
+            blocks.insert(.paragraph(RichText(items: items.map { ($0, RichText.Line(kind: .bullet)) })), at: 0)
         }
         return .text(title: title, body: blocks)
     }
@@ -425,19 +399,16 @@ final class NoteDraftStore {
         if let autoTitle { return autoTitle }
 
         if let index = blocks.firstIndex(where: \.isParagraph),
-           case .paragraph(var text) = blocks[index].kind {
-            let line = String(text.characters.prefix { !$0.isNewline })
-            guard line.count <= 80 else {
-                let start = line.prefix(60)
-                let end = start.lastIndex(of: " ") ?? start.endIndex
-                return start[..<end] + "…"
-            }
-            text.characters.removeFirst(line.count)
-            text = text.trimmingTrailingAndLeadingWhitespace()
-            if text.characters.isEmpty {
+           let text = blocks[index].text {
+            let line = String(text.text.prefix { $0 != "\n" })
+            // A title would lose the styles, or cut the paragraph short.
+            guard line.count <= 80, text.slice(NSRange(location: 0, length: line.utf16.count)).isPlain else { return "" }
+            let start = line.utf16.count + 1
+            let rest = text.slice(NSRange(location: start, length: max(0, text.length - start))).trimmed
+            if rest.isEmpty {
                 blocks.remove(at: index)
             } else {
-                blocks[index].kind = .paragraph(text)
+                blocks[index].kind = .paragraph(rest)
             }
             return line.trimmingCharacters(in: .whitespaces)
         }
@@ -452,7 +423,7 @@ final class NoteDraftStore {
     /// typed something / attached a photo." Phase F.1.0 widened to
     /// internal so `NoteEditorScreen`'s edit-mode dirty-check can read it.
     var bodyIsEmpty: Bool {
-        body.allSatisfy { $0.isEmptyParagraph }
+        body.allSatisfy { $0.text?.isBlank == true }
     }
 
     /// Reset the draft to its pristine state — called from Save (the note
@@ -460,17 +431,15 @@ final class NoteDraftStore {
     func clear() {
         title = ""
         body = [.paragraph()]
-        focusedBlockId = nil
-        messageSelection = AttributedTextSelection()
-        messageFontId = nil
-        messageColorId = nil
-        messageSize = 16
         titleStyle = nil
         selectedType = .general
         details = NoteDetails()
-        itemToFocus = nil
         suggestedMeal = nil
-        convertedLegacyList = false
+        prompts = nil
+        movedList = false
+        past = []
+        future = []
+        lastTyping = nil
         background = nil
         occurredAt = nil
         notificationOffsets = []
@@ -490,14 +459,20 @@ final class NoteDraftStore {
         clear()
         selectedType = preset.noteType
         occurredAt = preset.occurredAt
+        repeatRule = preset.repeatRule
         title = preset.titleSeed ?? ""
         details = preset.details ?? NoteDetails()
         tags = preset.tags ?? []
         if let goal = preset.goalId { goals = [goal: true] }
-        if let text = preset.bodyText {
-            body = [.paragraph(AttributedString(text))]
+        if let look = preset.look {
+            body = look.body
+            background = look.background
+            titleStyle = look.titleStyle
+            prompts = look.prompts
         }
-        if preset.noteType == .meal, preset.titleSeed == nil, preset.tags == nil, preset.bodyText == nil {
+        moveChecklistIntoBody()
+        tidyBody()
+        if preset.noteType == .meal, preset.titleSeed == nil, preset.tags == nil, preset.look == nil {
             suggestedMeal = preset.details?.meal
         }
         // Only future-scheduled presets seed reminder offsets; presets
@@ -530,31 +505,19 @@ final class NoteDraftStore {
         switch note.content {
         case .text(let title, let blocks):
             self.title = title
-            // Empty body → leave the default empty paragraph so the
-            // user has something to type into.
-            self.body = blocks.isEmpty ? [.paragraph()] : blocks
-            // `save()` strips empty trailing paragraphs to avoid
-            // persisting phantom rows in card rendering — but the
-            // editor needs a distinct trailing paragraph for the
-            // trailerEditor's binding target whenever the body has
-            // media. Re-add one on load so messageEditor and
-            // trailerEditor bind to different blocks (otherwise both
-            // resolve to the same paragraph and the trailer mirrors
-            // the message — duplicate-text bug, regression of E.5.18b).
-            ensureMediaParagraphInvariant()
+            body = blocks
         case .stat(let title, _, _):
             self.title = title
         case .list(let title, let items):
             self.title = title
             // Keep the legacy list if conversion would alter its text or merge two lists.
-            if !note.unreadColumns.contains(.structuredData), !hasChecklist, !items.isEmpty,
+            if !note.unreadColumns.contains(.structuredData), details.checklist == nil, !items.isEmpty,
                items.count <= Int(UInt16.max), items.allSatisfy({
                    !$0.isEmpty && $0 == $0.trimmingCharacters(in: .whitespacesAndNewlines)
                }) {
-                convertedLegacyList = true
-                details.checklist = items.enumerated().map { index, text in
-                    .init(id: MockNote.itemId(noteId: note.id, index: index), text: text)
-                }
+                movedList = true
+                body = []
+                appendList(items.map { ($0, RichText.Line(kind: .check)) }, id: MockNote.itemId(noteId: note.id, index: 0))
             }
         case .quote(let text):
             self.title = text
@@ -562,6 +525,8 @@ final class NoteDraftStore {
             // Caller filters this out — see TimelineScreen.requestEdit.
             break
         }
+        moveChecklistIntoBody()
+        tidyBody()
         if let autoTitle, title == autoTitle { title = "" }
     }
 
@@ -661,206 +626,211 @@ final class NoteDraftStore {
         workoutEntries[i].note = note?.isEmpty == false ? note : nil
     }
 
-    // MARK: - Single-paragraph compatibility bridge
-    //
-    // Phase E.5.18 introduces the block model, but the existing
-    // `NoteEditorScreen` flow operates on a single `message` AttributedString
-    // (one big TextEditor). These computed properties bridge between the
-    // legacy single-message API and the new block list by reading/writing
-    // the first paragraph block. As long as the editor stays single-pane
-    // (Phase E.5.18a), this lets us migrate without rewriting the editor in
-    // the same round. Phase E.5.18b will replace these uses with proper
-    // per-block bindings.
+    // MARK: - Body
 
-    /// Reads/writes the first paragraph block's text. If the body has no
-    /// paragraph blocks (e.g. it starts with a media block), falls back
-    /// to a fresh empty paragraph; setting then prepends one.
-    var message: AttributedString {
-        get {
-            for block in body {
-                if case .paragraph(let text) = block.kind {
-                    return text
-                }
-            }
-            return AttributedString("")
-        }
-        set {
-            for i in body.indices {
-                if case .paragraph = body[i].kind {
-                    body[i].kind = .paragraph(newValue)
-                    return
-                }
-            }
-            // No paragraph block exists — prepend one with the new text.
-            body.insert(.paragraph(newValue), at: 0)
-        }
+    var hasMedia: Bool { body.contains(where: \.isMedia) }
+
+    /// Where the cursor is.
+    struct Position: Equatable {
+        var block: UUID
+        /// In UTF-16 units.
+        var offset: Int
     }
 
-    /// Reads/writes the **trailing** paragraph block's text — the
-    /// "type after the images" editor (Phase E.5.18a). Only meaningful
-    /// when `hasMedia` is true; otherwise this is the same paragraph
-    /// as `message` and the editor only renders one TextEditor.
-    var trailerMessage: AttributedString {
-        get {
-            for block in body.reversed() {
-                if case .paragraph(let text) = block.kind {
-                    return text
-                }
-            }
-            return AttributedString("")
+    /// Keeps the first line as the title and puts the rest at the start of
+    /// the text. Returns that text's id.
+    @discardableResult
+    func breakTitle(_ typed: String) -> UUID? {
+        let parts = typed.split(maxSplits: 1, omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        title = parts.first.map(String.init) ?? ""
+        guard let block = body.first(where: \.isParagraph) else { return nil }
+        if parts.count > 1, !parts[1].isEmpty {
+            var text = RichText(String(parts[1]))
+            if let old = block.text, !(old.isEmpty && old.lines.count <= 1) { text.append(old) }
+            setText(text, of: block.id)
         }
-        set {
-            for i in body.indices.reversed() {
-                if case .paragraph = body[i].kind {
-                    body[i].kind = .paragraph(newValue)
-                    return
-                }
-            }
-            body.append(.paragraph(newValue))
-        }
+        return block.id
     }
 
-    /// True when the body contains at least one media block. Drives
-    /// whether the editor renders the trailing TextEditor below the
-    /// attachments strip — when there's no media, the single message
-    /// editor handles all text.
-    var hasMedia: Bool {
-        body.contains { $0.isMedia }
+    func setText(_ text: RichText, of id: UUID) {
+        guard let index = body.firstIndex(where: { $0.id == id }), body[index].isParagraph else { return }
+        body[index].kind = .paragraph(text)
     }
 
-    // MARK: - Block-list mutation helpers (Phase E.5.18)
+    /// Puts photos and videos after the line the cursor is on, or at the end.
+    /// Several are laid out together. Returns the text below them.
+    @discardableResult
+    func insertMedia(
+        _ payloads: [MediaPayload], size: MediaBlockSize = .medium,
+        layout: MediaPlacement.Layout? = nil, at position: Position? = nil
+    ) -> UUID {
+        let layout = layout ?? (hasMedia ? nil : prompts?.photoLayout)
+        let placement = payloads.count > 1 || layout != nil
+            ? MediaPlacement(group: UUID(), layout: layout ?? .grid) : nil
+        let blocks = payloads.map { TextBlock.media($0, size: size, placement: placement) }
+        guard let index = body.firstIndex(where: { $0.id == position?.block && $0.isParagraph })
+                ?? body.lastIndex(where: \.isParagraph), let text = body[index].text else {
+            body += blocks
+            tidyBody()
+            return body[body.count - 1].id
+        }
+        // Splitting inside a line would cut a sentence in two.
+        let offset = position.map(\.offset) ?? text.length
+        let lineEnd = text.lineRanges.first { $0.upperBound >= offset }?.upperBound ?? text.length
+        // Nothing below is a plain line, not one more item of a list.
+        let below = TextBlock.paragraph(lineEnd < text.length
+            ? text.slice(NSRange(location: lineEnd + 1, length: text.length - lineEnd - 1)) : RichText())
+        body[index].kind = .paragraph(text.slice(NSRange(location: 0, length: lineEnd)))
+        body.insert(contentsOf: blocks + [below], at: index + 1)
+        tidyBody()
+        return below.id
+    }
 
-    /// Inserts a media block while maintaining the editor's structural
-    /// invariant `[firstParagraph, media*, trailingParagraph]` where
-    /// **the leading and trailing paragraphs are distinct blocks** —
-    /// the messageEditor binds to the first paragraph and the
-    /// trailerEditor binds to the last; if they're the same block, both
-    /// TextEditors render the same content (duplicate-text bug).
-    ///
-    /// Phase E.5.18b: the prior implementation only guaranteed a
-    /// trailing paragraph. Inserting media into a body that contained a
-    /// single typed paragraph would push that paragraph to the trailer
-    /// position with NO leading paragraph remaining — causing both
-    /// `message.get` and `trailerMessage.get` to return the same block.
-    ///
-    /// Algorithm:
-    /// 1. Ensure body starts with a paragraph (the leading one). If the
-    ///    body is empty or starts with media, prepend a fresh paragraph.
-    /// 2. Ensure body ends with a paragraph that's NOT the same block as
-    ///    the leading one. If the body has only one paragraph (which is
-    ///    both first and last), append a fresh trailing paragraph.
-    /// 3. Insert the media just before the trailing paragraph.
-    ///
-    /// Returns the trailing paragraph's id so the caller can move focus
-    /// into it after inserting.
     @discardableResult
     func insertMedia(_ payload: MediaPayload, size: MediaBlockSize = .medium) -> UUID {
-        let mediaBlock = TextBlock.media(payload, size: size)
-
-        // Step 1 — ensure leading paragraph exists.
-        if body.first?.isParagraph != true {
-            body.insert(.paragraph(), at: 0)
-        }
-        let leadingId = body.first!.id
-
-        // Step 2 — ensure trailing paragraph is distinct from leading.
-        if body.last?.isParagraph != true || body.last!.id == leadingId {
-            body.append(.paragraph())
-        }
-        let trailingId = body.last!.id
-
-        // Step 3 — insert media just before the trailing paragraph.
-        body.insert(mediaBlock, at: body.count - 1)
-        return trailingId
+        insertMedia([payload], size: size)
     }
 
-    /// Removes the block with the given id. If removing leaves the body
-    /// empty, restores a single empty paragraph block so the editor
-    /// keeps a cursor target.
+    /// The photos laid out together with this one, itself included.
+    func mediaGroup(of id: UUID) -> [TextBlock] {
+        for case .media(let group) in body.segments(wrapsText: false) where group.blocks.contains(where: { $0.id == id }) {
+            return group.blocks
+        }
+        return []
+    }
+
+    func placement(of id: UUID) -> MediaPlacement {
+        body.first { $0.id == id }?.placement ?? MediaPlacement(layout: .full)
+    }
+
+    /// Adds photos to the end of a group.
+    func addMedia(_ payloads: [MediaPayload], toGroupOf id: UUID) {
+        let group = mediaGroup(of: id)
+        guard let last = group.last, let index = body.firstIndex(where: { $0.id == last.id }),
+              case .media(_, let size) = last.kind else { return }
+        var placement = last.placement ?? MediaPlacement(layout: .grid)
+        placement.group = placement.group ?? UUID()
+        body.insert(contentsOf: payloads.map { .media($0, size: size, placement: placement) }, at: index + 1)
+        for block in group { setPlacement(placement, of: block.id) }
+    }
+
+    /// Changes the layout of a photo and the ones laid out with it.
+    func setLayout(_ layout: MediaPlacement.Layout, side: MediaPlacement.Side? = nil, forGroupOf id: UUID) {
+        // Full width starts out as wide as the note.
+        if layout == .full, placement(of: id).layout != .full { setSize(.large, forGroupOf: id) }
+        for block in mediaGroup(of: id) {
+            var placement = block.placement ?? MediaPlacement(layout: layout)
+            placement.group = placement.group ?? UUID()
+            placement.layout = layout
+            placement.side = layout == .wrap ? side ?? placement.side ?? .right : nil
+            setPlacement(placement, of: block.id)
+        }
+    }
+
+    func setSize(_ size: MediaBlockSize, forGroupOf id: UUID) {
+        for block in mediaGroup(of: id) { resizeMediaBlock(id: block.id, to: size) }
+    }
+
+    /// Moves a photo to another place among the ones it's laid out with.
+    func moveMedia(id: UUID, to place: Int) {
+        let group = mediaGroup(of: id)
+        guard let first = group.first, let start = body.firstIndex(where: { $0.id == first.id }),
+              let from = group.firstIndex(where: { $0.id == id }), group.indices.contains(place) else { return }
+        body.insert(body.remove(at: start + from), at: start + place)
+    }
+
+    func resizeMediaBlock(id: UUID, to newSize: MediaBlockSize) {
+        guard let index = body.firstIndex(where: { $0.id == id }), let payload = body[index].media else { return }
+        body[index].kind = .media(payload, size: newSize)
+    }
+
+    /// Puts another photo in its place, such as a cropped one.
+    func replaceMedia(id: UUID, with payload: MediaPayload) {
+        guard let index = body.firstIndex(where: { $0.id == id }), case .media(_, let size) = body[index].kind else { return }
+        body[index].kind = .media(payload, size: size)
+    }
+
+    private func setPlacement(_ placement: MediaPlacement, of id: UUID) {
+        guard let index = body.firstIndex(where: { $0.id == id }) else { return }
+        body[index].placement = placement
+    }
+
+    /// The text around it becomes one again.
     func removeBlock(id: UUID) {
         body.removeAll { $0.id == id }
-        mergeUnreachableParagraphs()
-        if body.isEmpty {
-            body = [.paragraph()]
+        tidyBody()
+    }
+
+    /// Joins texts that ended up next to each other, and puts an empty one
+    /// wherever photos would leave nowhere to type.
+    func tidyBody() {
+        var tidy: [TextBlock] = []
+        for block in body {
+            guard let last = tidy.last else {
+                if !block.isParagraph { tidy.append(.paragraph()) }
+                tidy.append(block)
+                continue
+            }
+            if let text = block.text, var joined = last.text {
+                joined.append(text)
+                tidy[tidy.count - 1].kind = .paragraph(joined)
+            } else {
+                let isNewGroup = block.isMedia && last.isMedia && block.placement?.group != last.placement?.group
+                if isNewGroup { tidy.append(.paragraph()) }
+                tidy.append(block)
+            }
+        }
+        if tidy.last?.isParagraph != true { tidy.append(.paragraph()) }
+        body = tidy
+    }
+
+    // MARK: - Undo
+
+    private struct Step {
+        var title: String
+        var titleStyle: TextStyle?
+        var body: [TextBlock]
+        var background: MockNote.Background?
+    }
+
+    private var past: [Step] = []
+    private var future: [Step] = []
+    @ObservationIgnored private var lastTyping: (field: AnyHashable, at: Date)?
+
+    private var step: Step {
+        get { Step(title: title, titleStyle: titleStyle, body: body, background: background) }
+        set {
+            title = newValue.title
+            titleStyle = newValue.titleStyle
+            body = newValue.body
+            background = newValue.background
         }
     }
 
-    /// The editor shows two text fields: one above the photos, and one below
-    /// when there are any. This folds every other paragraph into those two,
-    /// so no text ends up saved but impossible to see or edit, like the
-    /// words under a photo that was just removed.
-    private func mergeUnreachableParagraphs() {
-        let firstMedia = body.firstIndex(where: \.isMedia) ?? body.endIndex
-        body = Self.merged(body[..<firstMedia].filter(\.isParagraph))
-            + body.filter(\.isMedia)
-            + Self.merged(body[firstMedia...].filter(\.isParagraph))
+    var canUndo: Bool { !past.isEmpty }
+    var canRedo: Bool { !future.isEmpty }
+
+    /// Call right before changing the title, the body or the background.
+    /// Letters typed without a pause in the same `field` undo together.
+    func willChange(typingIn field: AnyHashable? = nil, now: Date = .now) {
+        defer { lastTyping = field.map { ($0, now) } }
+        if let field, let lastTyping, lastTyping.field == field, now.timeIntervalSince(lastTyping.at) < 1.5 { return }
+        past.append(step)
+        if past.count > 100 { past.removeFirst() }
+        future = []
     }
 
-    private static func merged(_ paragraphs: [TextBlock]) -> [TextBlock] {
-        guard var first = paragraphs.first else { return [] }
-        var text = AttributedString()
-        for case .paragraph(let part) in paragraphs.map(\.kind) where !part.characters.isEmpty {
-            if !text.characters.isEmpty { text.append(AttributedString("\n")) }
-            text.append(part)
-        }
-        first.kind = .paragraph(text)
-        return [first]
+    func undo() {
+        guard let last = past.popLast() else { return }
+        future.append(step)
+        step = last
+        lastTyping = nil
     }
 
-    /// Updates the size preset of a media block. No-op if the id refers
-    /// to a paragraph block or doesn't exist.
-    func resizeMediaBlock(id: UUID, to newSize: MediaBlockSize) {
-        guard let i = body.firstIndex(where: { $0.id == id }) else { return }
-        if case .media(let payload, _) = body[i].kind {
-            body[i].kind = .media(payload, size: newSize)
-        }
-    }
-
-    /// Updates a paragraph block's text (used by the editor's per-block
-    /// `TextEditor` binding). No-op if the id refers to a media block.
-    func updateParagraph(id: UUID, to text: AttributedString) {
-        guard let i = body.firstIndex(where: { $0.id == id }) else { return }
-        if case .paragraph = body[i].kind {
-            body[i].kind = .paragraph(text)
-        }
-    }
-
-    /// Pads the body so that, when media is present, there's a leading
-    /// paragraph AND a distinct trailing paragraph. Mirrors `insertMedia`'s
-    /// invariant logic but without inserting media. Used by
-    /// `populate(from:)` since `save()` strips empty trailing paragraphs
-    /// and the persisted body may have only one paragraph when reloaded
-    /// for edit. Without this, `message.get` and `trailerMessage.get`
-    /// both resolve to the same paragraph block and the trailerEditor
-    /// renders identical text to the messageEditor.
-    func ensureMediaParagraphInvariant() {
-        mergeUnreachableParagraphs()
-        guard hasMedia else { return }
-        if body.first?.isParagraph != true {
-            body.insert(.paragraph(), at: 0)
-        }
-        let leadingId = body.first!.id
-        if body.last?.isParagraph != true || body.last!.id == leadingId {
-            body.append(.paragraph())
-        }
-    }
-}
-
-// MARK: - AttributedString helpers
-
-private extension AttributedString {
-    /// Drops leading and trailing whitespace+newline characters, preserving
-    /// per-run attributes on surviving characters.
-    func trimmingTrailingAndLeadingWhitespace() -> AttributedString {
-        var copy = self
-        while let first = copy.characters.first,
-              first.isWhitespace || first.isNewline {
-            copy.characters.removeFirst()
-        }
-        while let last = copy.characters.last,
-              last.isWhitespace || last.isNewline {
-            copy.characters.removeLast()
-        }
-        return copy
+    func redo() {
+        guard let next = future.popLast() else { return }
+        past.append(step)
+        step = next
+        lastTyping = nil
     }
 }

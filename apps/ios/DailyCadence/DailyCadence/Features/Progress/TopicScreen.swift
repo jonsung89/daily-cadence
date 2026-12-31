@@ -274,10 +274,11 @@ struct TopicScreen: View {
 
     @ViewBuilder
     private var books: some View {
-        let notes = ProgressStore.shared.notes, calendar = Calendar.current, year = calendar.component(.year, from: .now)
+        let notes = ProgressStore.shared.notes, calendar = Calendar.current
+        let years = Set(LookBack.finished(notes, in: .distantPast..<Date.now).map { calendar.component(.year, from: $0.day) })
         let reading = LookBack.reading(notes, since: calendar.date(byAdding: .month, value: -3, to: .now) ?? .now)
         list("Reading now", reading)
-        ForEach([year, year - 1], id: \.self) { year in
+        ForEach(years.sorted(by: >), id: \.self) { year in
             if let start = calendar.date(from: DateComponents(year: year)), let end = calendar.date(from: DateComponents(year: year + 1)) {
                 let finished = LookBack.finished(notes, in: start..<end)
                 list("Finished in \(String(year)): \(finished.count)", finished)
@@ -294,7 +295,8 @@ struct TopicScreen: View {
                 VStack(spacing: 0) {
                     ForEach(books) { book in
                         Button { onOpenDay(Calendar.current.startOfDay(for: book.day)) } label: {
-                            HStack {
+                            HStack(spacing: 12) {
+                                BookCoverView(title: book.title, cover: book.cover, height: 54, maxWidth: 42).frame(width: 42)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(book.title).font(.DS.sans(size: 15, weight: .medium)).foregroundStyle(Color.DS.ink)
                                     if let author = book.author { Text(author).font(.DS.sans(size: 13)).foregroundStyle(Color.DS.fg2) }

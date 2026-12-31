@@ -132,10 +132,9 @@ struct OnboardingScreen: View {
 
                 // Same height either way, so nothing jumps.
                 ZStack {
-                    Text("By continuing you agree to our terms.")
-                        .font(.DS.caption)
-                        .foregroundStyle(Color.DS.fg2)
+                    LegalAgreementLine()
                         .opacity(inFlight ? 0 : 1)
+                        .allowsHitTesting(!inFlight)
                         .accessibilityHidden(inFlight)
                     if inFlight {
                         HStack(spacing: Spacing.s2) {

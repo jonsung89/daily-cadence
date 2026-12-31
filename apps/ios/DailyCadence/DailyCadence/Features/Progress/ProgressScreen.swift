@@ -5,6 +5,7 @@ import SwiftUI
 struct ProgressScreen: View {
     /// Goes to the Timeline on that day.
     var onOpenDay: (Date) -> Void = { _ in }
+    var onOpenGoal: (Goal) -> Void = { _ in }
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -22,12 +23,17 @@ struct ProgressScreen: View {
 
     var body: some View {
         NavigationStack {
+            let active = GoalStore.shared.active(on: CalendarDay(TimelineStore.shared.currentDay)), logged = LoggedCard.all(goals: active)
+            // A goal about books or runs is a line on their card.
+            let goals = active.filter { goal in !logged.contains { $0.goals.contains(goal) } }
             let tiles = tiles, hasStrength = !StrengthCard.exercises().isEmpty
             ScrollView {
                 // Next to each other, everything fits without scrolling.
                 let isSplit = isWide && hasStrength && !tiles.isEmpty && !typeSize.isAccessibilitySize
                 let top = isSplit ? AnyLayout(HStackLayout(alignment: .top, spacing: 14)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
                 VStack(alignment: .leading, spacing: 14) {
+                    if !logged.isEmpty { cards(logged) }
+                    if !goals.isEmpty { GoalCharts(goals: goals, isWide: isWide, onOpen: onOpenGoal) }
                     top {
                         if hasStrength { StrengthCard(onOpenDay: onOpenDay) }
                         if !tiles.isEmpty {
@@ -36,7 +42,7 @@ struct ProgressScreen: View {
                             }
                         }
                     }
-                    if tiles.isEmpty, !hasStrength { nothingYet }
+                    if tiles.isEmpty, !hasStrength, goals.isEmpty, logged.isEmpty { nothingYet }
                     health
                 }
                 .padding(16)
@@ -67,6 +73,21 @@ struct ProgressScreen: View {
         // last person's exercises.
         if ExerciseStore.shared.needsLoad, AuthStore.shared.currentUserId == userId { await ExerciseStore.shared.load(userId: userId) }
         await health
+    }
+
+    // MARK: What was logged
+
+    private func cards(_ cards: [LoggedCard]) -> some View {
+        let columns = isWide && cards.count > 1 && !typeSize.isAccessibilitySize ? 2 : 1
+        return HStack(alignment: .top, spacing: 14) {
+            ForEach(0..<columns, id: \.self) { column in
+                VStack(spacing: 14) {
+                    ForEach(cards.indices.filter { $0 % columns == column }, id: \.self) {
+                        LoggedCardView(card: cards[$0], onOpenDay: onOpenDay, onOpenGoal: onOpenGoal)
+                    }
+                }
+            }
+        }
     }
 
     // MARK: Tiles
@@ -100,19 +121,12 @@ struct ProgressScreen: View {
         }
     }
 
+    /// The one being read, until there's a finished one. Those have a card.
     private var books: Tile? {
-        let notes = ProgressStore.shared.notes, calendar = Calendar.current, now = Date.now
-        guard let start = calendar.dateInterval(of: .year, for: now)?.start, let lastStart = calendar.date(byAdding: .year, value: -1, to: start),
-              let lastYear = calendar.date(byAdding: .year, value: -1, to: now) else { return nil }
-        let finished = LookBack.finished(notes, in: start..<now.addingTimeInterval(1)).count, before = LookBack.finished(notes, in: lastStart..<lastYear).count
-        if finished > 0 || before > 0 {
-            return Tile(topic: .books, value: "\(finished) this year", detail: before > 0 ? "\(before) by this time last year" : "Finished so far")
-        }
-        let reading = LookBack.reading(notes, since: calendar.date(byAdding: .month, value: -3, to: now) ?? now)
-        if let book = reading.first { return Tile(topic: .books, value: "Reading", detail: book.title) }
-        // Finished later last year than it is now.
-        let all = LookBack.finished(notes, in: lastStart..<start).count
-        return all > 0 ? Tile(topic: .books, value: "0 this year", detail: "\(all) last year") : nil
+        let notes = ProgressStore.shared.notes, now = Date.now
+        guard LookBack.finished(notes, in: .distantPast..<now).isEmpty, let since = Calendar.current.date(byAdding: .month, value: -3, to: now),
+              let book = LookBack.reading(notes, since: since).first else { return nil }
+        return Tile(topic: .books, value: "Reading", detail: book.title)
     }
 
     private func tile(_ tile: Tile) -> some View {

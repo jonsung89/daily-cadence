@@ -5,14 +5,14 @@ import Foundation
 /// Carries enough state to bootstrap a fresh `NoteDraftStore` into
 /// "ready to be saved as X kind of note" without having to mutate the
 /// shared draft singleton. Used by the FAB → Reminder flow to land
-/// the user on the editor with `appointment` type + tomorrow 9:00 AM
+/// the user on the editor with `reminder` type + tomorrow 9:00 AM
 /// + cascade offsets pre-applied — so the first thing they do is
 /// type a title rather than configure four other fields.
 ///
 /// Future entry points (Recurring template, Quick capture from a
 /// notification action, etc.) can ship more presets without touching
 /// the editor's core init shape — just add another static.
-struct NoteDraftPreset: Hashable, Sendable {
+struct NoteDraftPreset: Hashable {
     let noteType: NoteType
 
     /// Pre-selected schedule. `nil` = leave the draft's `occurredAt`
@@ -33,24 +33,34 @@ struct NoteDraftPreset: Hashable, Sendable {
     let navTitle: String
 
     let details: NoteDetails?
-    let bodyText: String?
     let tags: [String]?
     /// The goal this note is for.
     let goalId: UUID?
+    let repeatRule: RepeatRule?
+    /// The layout and look to start with.
+    let look: Look?
+
+    struct Look: Hashable {
+        var body: [TextBlock]
+        var background: MockNote.Background?
+        var titleStyle: TextStyle?
+        var prompts: NoteDraftStore.Prompts?
+    }
 
     init(
         noteType: NoteType, occurredAt: Date?, titleSeed: String?, navTitle: String,
-        details: NoteDetails? = nil, bodyText: String? = nil, tags: [String]? = nil,
-        goalId: UUID? = nil
+        details: NoteDetails? = nil, tags: [String]? = nil,
+        goalId: UUID? = nil, repeatRule: RepeatRule? = nil, look: Look? = nil
     ) {
         self.noteType = noteType
         self.occurredAt = occurredAt
         self.titleSeed = titleSeed
         self.navTitle = navTitle
         self.details = details
-        self.bodyText = bodyText
         self.tags = tags
         self.goalId = goalId
+        self.repeatRule = repeatRule
+        self.look = look
     }
 
     /// Writing about a goal: a note of the kind that suits it.
@@ -74,8 +84,10 @@ struct NoteDraftPreset: Hashable, Sendable {
         switch type {
         case .workout:
             return workout(now: now, calendar: calendar)
-        case .appointment:
+        case .reminder:
             return reminder
+        case .appointment:
+            return NoteDraftPreset(noteType: type, occurredAt: reminder.occurredAt, titleSeed: nil, navTitle: "New appointment")
         case .meal:
             let meal: NoteDetails.Meal
             switch calendar.component(.hour, from: now) {
@@ -92,7 +104,7 @@ struct NoteDraftPreset: Hashable, Sendable {
             return NoteDraftPreset(noteType: type, occurredAt: nil, titleSeed: nil, navTitle: "New note")
         default:
             return NoteDraftPreset(
-                noteType: type, occurredAt: nil, titleSeed: nil, navTitle: "Log \(type.title.lowercased())"
+                noteType: type, occurredAt: nil, titleSeed: nil, navTitle: "Log \(type.isCustom ? type.title : type.title.lowercased())"
             )
         }
     }
@@ -100,11 +112,12 @@ struct NoteDraftPreset: Hashable, Sendable {
     static func again(_ note: MockNote) -> NoteDraftPreset {
         NoteDraftPreset(
             noteType: note.type, occurredAt: nil, titleSeed: note.timelineTitle, navTitle: log(note.type).navTitle,
-            details: note.details?.resetForRepeat.cleaned, tags: note.tags
+            details: note.details?.resetForRepeat.cleaned, tags: note.tags,
+            look: note.textBodyBlocks.checklist.map { Look(body: [.paragraph($0)]) }
         )
     }
 
-    /// FAB → Reminder preset. Appointment type, scheduled for
+    /// FAB → Reminder preset. Reminder type, scheduled for
     /// **tomorrow at 9:00 AM** in the user's local calendar.
     /// `ReminderOffsetCascade` will fill `notificationOffsets`
     /// when this preset is applied to a draft store; the cascade
@@ -124,7 +137,7 @@ struct NoteDraftPreset: Hashable, Sendable {
             of: tomorrow
         ) ?? tomorrow
         return NoteDraftPreset(
-            noteType: .appointment,
+            noteType: .reminder,
             occurredAt: tomorrowAtNine,
             titleSeed: nil,
             navTitle: "New reminder"

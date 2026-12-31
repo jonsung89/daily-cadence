@@ -3,13 +3,8 @@ import SwiftUI
 /// Note types page — gives the user an early peek at the type
 /// vocabulary and a chance to recolor any of them. Reuses the
 /// `TextColorPickerScreen` from Settings (presented as a sheet) so
-/// the picker UI is exactly what they'll see later.
-///
-/// Custom-type creation is deferred to a follow-up round (the
-/// `+ Add custom type` button surfaces a placeholder alert). Schema
-/// supports it via `note_types.created_by_user_id`; the missing piece
-/// is the INSERT UI + per-type structured-data schema picker, which
-/// warrants its own session.
+/// the picker UI is exactly what they'll see later. Making a type comes
+/// later too, in the editor or Settings.
 struct OnboardingNoteTypesPage: View {
     let pageIndex: Int
     let pageCount: Int
@@ -17,7 +12,6 @@ struct OnboardingNoteTypesPage: View {
     let onSkip: () -> Void
 
     @State private var editingType: NoteType?
-    @State private var customAlertVisible = false
 
     var body: some View {
         // Touch the override store so the row chips re-render when
@@ -45,11 +39,6 @@ struct OnboardingNoteTypesPage: View {
                 )
             }
         }
-        .alert("Custom types coming soon", isPresented: $customAlertVisible) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("You'll be able to create your own note types in a future update. For now you can recolor any of the existing ones.")
-        }
     }
 
     private var heroStack: some View {
@@ -59,7 +48,7 @@ struct OnboardingNoteTypesPage: View {
         // slight rotation so it reads as a fanned deck and previews
         // exactly what the list will look like.
         ZStack {
-            ForEach(Array(NoteType.allCases.prefix(3).enumerated()), id: \.element) { index, type in
+            ForEach(Array(NoteType.builtIn.prefix(3).enumerated()), id: \.element) { index, type in
                 ZStack {
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .fill(type.color)
@@ -82,33 +71,10 @@ struct OnboardingNoteTypesPage: View {
 
     private var controlStack: some View {
         VStack(spacing: 10) {
-            ForEach(NoteType.allCases) { type in
+            ForEach(NoteType.builtIn) { type in
                 Button { editingType = type } label: { typeRow(type) }
                     .buttonStyle(.plain)
             }
-
-            Button {
-                customAlertVisible = true
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "plus.circle")
-                        .font(.system(size: 18, weight: .medium))
-                    Text("Add custom type")
-                        .font(.DS.body.weight(.medium))
-                    Spacer()
-                }
-                .foregroundStyle(Color.DS.fg2)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 14)
-                .frame(maxWidth: .infinity)
-                .background(Color.DS.bg2)
-                .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                        .stroke(Color.DS.border1, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                )
-            }
-            .padding(.top, 4)
         }
     }
 

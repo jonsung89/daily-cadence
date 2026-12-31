@@ -269,7 +269,7 @@ private struct ExpandedColumnSection: View {
 
 private func groupsForPreview() -> [(type: NoteType, notes: [MockNote])] {
     let byType = Dictionary(grouping: MockNotes.today, by: \.type)
-    return NoteType.allCases.compactMap { type in
+    return NoteType.ordered(present: byType.keys).compactMap { type in
         guard let notes = byType[type], !notes.isEmpty else { return nil }
         return (type, notes)
     }

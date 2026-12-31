@@ -44,7 +44,8 @@ struct PendingNoteChange: Codable, Equatable {
     }
 }
 
-/// Changes to a note's timestamp columns. A property that is `nil` is left
+/// Changes to the columns saved apart from a note's content: its timestamps
+/// and its place among the day's cards. A property that is `nil` is left
 /// alone; `.clear` empties the column on the server.
 struct NoteStatusChange: Codable, Equatable {
     enum Value: Codable, Equatable {
@@ -58,10 +59,22 @@ struct NoteStatusChange: Codable, Equatable {
         }
     }
 
+    enum Position: Codable, Equatable {
+        case set(Double), clear
+
+        init(_ position: Double?) { self = position.map(Position.set) ?? .clear }
+
+        var value: Double? {
+            if case .set(let value) = self { return value }
+            return nil
+        }
+    }
+
     var completedAt: Value?
     var cancelledAt: Value?
     var pinnedAt: Value?
     var deletedAt: Value?
+    var position: Position?
 
     var isEmpty: Bool { self == NoteStatusChange() }
 
@@ -70,12 +83,14 @@ struct NoteStatusChange: Codable, Equatable {
         cancelledAt = newer.cancelledAt ?? cancelledAt
         pinnedAt = newer.pinnedAt ?? pinnedAt
         deletedAt = newer.deletedAt ?? deletedAt
+        position = newer.position ?? position
     }
 
     func apply(to note: inout MockNote) {
         if let completedAt { note.completedAt = completedAt.date }
         if let cancelledAt { note.cancelledAt = cancelledAt.date }
         if let pinnedAt { note.pinnedAt = pinnedAt.date }
+        if let position { note.position = position.value }
     }
 
     /// Done and cancelled are mutually exclusive, so each one clears the other.
@@ -88,6 +103,9 @@ struct NoteStatusChange: Codable, Equatable {
     static let unresolved = Self(completedAt: .clear, cancelledAt: .clear)
     static func pinned(_ isPinned: Bool) -> Self {
         Self(pinnedAt: Value(isPinned ? .now : nil))
+    }
+    static func positioned(_ position: Double?) -> Self {
+        Self(position: Position(position))
     }
     static func deleted(_ isDeleted: Bool) -> Self {
         Self(deletedAt: Value(isDeleted ? .now : nil))

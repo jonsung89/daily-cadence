@@ -168,7 +168,7 @@ enum HealthMatcher {
               case .text(let title, let body) = note.content, activityNames.contains(title) else { return false }
         if body.isEmpty { return true }
         guard body.count == 1, case .paragraph(let text) = body[0].kind else { return false }
-        return String(text.characters).wholeMatch(of: /\d+ min( · [\d.,]+ (mi|km))?( · \d+ kcal)? · via [^\n]+/) != nil
+        return text.text.wholeMatch(of: /\d+ min( · [\d.,]+ (mi|km))?( · \d+ kcal)? · via [^\n]+/) != nil
     }
 
     static let importTag = "apple-health"

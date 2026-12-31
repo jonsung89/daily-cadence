@@ -1,0 +1,147 @@
+{
+  "lines": {
+    "newYear": "Got a goal in mind for {year}?",
+    "midJanuary": "It's not too late for a resolution",
+    "lateJanuary": "Still thinking about a resolution?",
+    "spring": "Got a goal for this spring?",
+    "summer": "Got a goal for this summer?",
+    "fall": "Got a goal for this fall?",
+    "autumn": "Got a goal for this autumn?",
+    "start": "Even one day a week counts.",
+    "distanceRun": "You've run {distance} this year",
+    "distanceWalk": "You've walked {distance} this year",
+    "distanceBoth": "You've covered {distance} this year",
+    "tooMany": "If {days} a week is too many, pick a smaller number. You can raise it again later.",
+    "rest": "If now isn't a good time, pause it. You can pick it up again later.",
+    "praise": "Nice work.",
+    "longestLastWeek": "Last week was your longest yet, {distance}.",
+    "longestThisWeek": "This is your longest week yet, {distance}.",
+    "moreDays": "{count} more than last month.",
+    "twice": "Twice as many as last month.",
+    "oneMoreBook": "One more than this time last year.",
+    "moreBooks": "{count} more than this time last year.",
+    "moreSleep": "That's about {hours} more hours of sleep in the last 30 days.",
+    "bestLift": "{amount} is your best so far."
+  },
+  "goals": {
+    "own": {
+      "month": "{name}: {days} {when}",
+      "quiet": "How's \"{name}\" going?",
+      "title": "{days} in {month}",
+      "everyWeek": "You did it every week this month.",
+      "year": "{name}: {days} this year"
+    },
+    "run": {
+      "month": "You ran on {days} {when}",
+      "quiet": "How's the running going?",
+      "title": "{days} of running in {month}",
+      "everyWeek": "You ran every week this month.",
+      "year": "You've gone on {count} this year"
+    },
+    "read": {
+      "month": "You read on {days} {when}",
+      "quiet": "How's the reading going?",
+      "title": "{days} of reading in {month}",
+      "everyWeek": "You read every week this month.",
+      "year": "You've read on {days} this year"
+    },
+    "sleep": {
+      "month": "You tracked your sleep on {days} {when}",
+      "quiet": "How are you sleeping?",
+      "title": "{days} of tracked sleep in {month}",
+      "everyWeek": "You tracked your sleep every week this month.",
+      "year": "You've tracked your sleep on {days} this year"
+    },
+    "strong": {
+      "month": "You worked out on {days} {when}",
+      "quiet": "How are the workouts going?",
+      "title": "{days} of workouts in {month}",
+      "everyWeek": "You worked out every week this month.",
+      "year": "You've worked out on {days} this year"
+    },
+    "cook": {
+      "month": "You cooked on {days} {when}",
+      "quiet": "How's the cooking going?",
+      "title": "{days} of cooking in {month}",
+      "everyWeek": "You cooked every week this month.",
+      "year": "You've cooked on {days} this year"
+    },
+    "walk": {
+      "month": "You went for a walk on {days} {when}",
+      "quiet": "How are the walks going?",
+      "title": "{days} of walking in {month}",
+      "everyWeek": "You went for walks every week this month.",
+      "year": "You've gone on {count} this year"
+    },
+    "journal": {
+      "month": "You wrote on {days} {when}",
+      "quiet": "How's the writing going?",
+      "title": "{days} of writing in {month}",
+      "everyWeek": "You wrote every week this month.",
+      "year": "You've written on {days} this year"
+    },
+    "calm": {
+      "month": "You took a quiet moment on {days} {when}",
+      "quiet": "Feeling any calmer lately?",
+      "title": "Quiet moments on {days} in {month}",
+      "everyWeek": "You took a quiet moment every week this month.",
+      "year": "You've taken a quiet moment on {days} this year"
+    },
+    "family": {
+      "month": "You kept in touch on {days} {when}",
+      "quiet": "Talked to anyone you miss lately?",
+      "title": "{days} of keeping in touch in {month}",
+      "everyWeek": "You kept in touch every week this month.",
+      "year": "You've kept in touch on {days} this year"
+    },
+    "money": {
+      "month": "You kept an eye on your money on {days} {when}",
+      "quiet": "How's the saving going?",
+      "title": "{days} of saving in {month}",
+      "everyWeek": "You kept at it every week this month.",
+      "year": "You've kept an eye on your money on {days} this year"
+    },
+    "phone": {
+      "month": "You put your phone away on {days} {when}",
+      "quiet": "How's it going with less screen time?",
+      "title": "{days} of less screen time in {month}",
+      "everyWeek": "You did it every week this month.",
+      "year": "You've put your phone away on {days} this year"
+    },
+    "water": {
+      "month": "You drank more water on {days} {when}",
+      "quiet": "Drinking enough water lately?",
+      "title": "More water on {days} in {month}",
+      "everyWeek": "You did it every week this month.",
+      "year": "You've drunk more water on {days} this year"
+    },
+    "lang": {
+      "month": "You practiced on {days} {when}",
+      "quiet": "How's the language going?",
+      "title": "{days} of practice in {month}",
+      "everyWeek": "You practiced every week this month.",
+      "year": "You've practiced on {days} this year"
+    },
+    "music": {
+      "month": "You played music on {days} {when}",
+      "quiet": "Played any music lately?",
+      "title": "{days} of music in {month}",
+      "everyWeek": "You played every week this month.",
+      "year": "You've played music on {days} this year"
+    },
+    "home": {
+      "month": "You tidied up on {days} {when}",
+      "quiet": "How's the tidying going?",
+      "title": "{days} of tidying in {month}",
+      "everyWeek": "You tidied up every week this month.",
+      "year": "You've tidied up on {days} this year"
+    },
+    "art": {
+      "month": "You made things on {days} {when}",
+      "quiet": "Made anything lately?",
+      "title": "{days} of making things in {month}",
+      "everyWeek": "You made things every week this month.",
+      "year": "You've made things on {days} this year"
+    }
+  }
+}

@@ -66,9 +66,7 @@ final class GoalFlowUITests: XCTestCase {
         shot("island-11-back", after: 2)
         // A finished task waters the tree and goes into the campfire.
         if app.buttons["Close"].firstMatch.exists { tap("Close") }
-        tap("Timeline")
         app.buttons["Read more"].firstMatch.tap()
-        tap("Goals")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
         for second in 0..<9 { shot("island-\(12 + second)-work", after: 1) }
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Campfire, 1 of 5'")).firstMatch.waitForExistence(timeout: 15))
@@ -78,7 +76,8 @@ final class GoalFlowUITests: XCTestCase {
     /// The stand-in server from the test setup.
     @discardableResult
     private func server(_ path: String, body: String? = nil) async throws -> String {
-        var request = URLRequest(url: try XCTUnwrap(URL(string: "http://localhost:54987\(path)")))
+        let port = ProcessInfo.processInfo.environment["PORT"] ?? "54987"
+        var request = URLRequest(url: try XCTUnwrap(URL(string: "http://localhost:\(port)\(path)")))
         if let body {
             request.httpMethod = "POST"
             request.httpBody = Data(body.utf8)
@@ -90,7 +89,7 @@ final class GoalFlowUITests: XCTestCase {
 
     @MainActor
     func testKeepsACheckOffMadeOffline() async throws {
-        launch(tab: "today")
+        launch(tab: "goals")
         let ring = app.buttons["Read more"].firstMatch
         XCTAssertTrue(ring.waitForExistence(timeout: 10))
         func sent() async throws -> Int {
@@ -124,7 +123,7 @@ final class GoalFlowUITests: XCTestCase {
         XCTAssertEqual(after, before + 1)
     }
 
-    /// Needs a stand-in without goals: no list, the New Year card, a first
+    /// Needs a stand-in without goals: no list, the line on Today, a first
     /// goal, then one that's been quiet.
     @MainActor
     func testStartsFromNothingAndPicksUpAgain() async throws {
@@ -132,11 +131,13 @@ final class GoalFlowUITests: XCTestCase {
         launch(tab: "goals")
         shot("empty-1-goals", after: 3)
         tap("Timeline")
-        XCTAssertTrue(app.buttons["Pick a goal"].waitForExistence(timeout: 5))
-        shot("empty-2-new-year", after: 1)
-        tap("Pick a goal")
-        shot("empty-3-ideas", after: 1)
-        app.navigationBars.buttons["Cancel"].firstMatch.tap()
+        // Only there around New Year and early in a season.
+        if app.buttons["goalLine"].waitForExistence(timeout: 5) {
+            shot("empty-2-line", after: 1)
+            tap("goalLine")
+            XCTAssertTrue(app.buttons["Stay in touch"].waitForExistence(timeout: 5))
+            shot("empty-3-ideas", after: 1)
+        }
         let user = "11111111-2222-4333-8444-555555555555", id = UUID().uuidString.lowercased()
         let format = ISO8601DateFormatter()
         format.formatOptions = [.withFullDate]
@@ -192,21 +193,24 @@ final class GoalFlowUITests: XCTestCase {
     }
 
     @MainActor
-    func testChecksOffFromToday() {
+    func testChecksOffFromCalendar() {
         launch(tab: "today")
+        XCTAssertFalse(app.buttons["Read more"].waitForExistence(timeout: 4), "Today is for notes")
+        tap("Calendar")
         let ring = app.buttons["Read more"].firstMatch
         XCTAssertTrue(ring.waitForExistence(timeout: 10))
-        shot("today-1", after: 1)
+        shot("calendar-goal-1", after: 1)
         let before = ring.value as? String ?? ""
         ring.tap()
-        shot("today-2-done", after: 0.6)
+        shot("calendar-goal-2-done", after: 0.6)
         XCTAssertNotEqual(before, ring.value as? String ?? "")
         tap("Goals")
-        shot("today-3-watering", after: 3)
-        shot("today-4-hammering", after: 4)
-        tap("Timeline")
+        shot("calendar-goal-3-watering", after: 3)
+        tap("Calendar")
         ring.tap()
-        shot("today-5-undo", after: 1)
+        tap("Write about it")
+        XCTAssertTrue(app.buttons["Save"].firstMatch.waitForExistence(timeout: 5))
+        shot("calendar-goal-4-note", after: 1)
     }
 
     @MainActor
@@ -256,10 +260,11 @@ final class GoalFlowUITests: XCTestCase {
 
     @MainActor
     func testCountsANoteTowardAGoal() {
-        launch(tab: "today")
+        launch(tab: "goals")
         let ring = app.buttons["Learn a language"].firstMatch
         XCTAssertTrue(ring.waitForExistence(timeout: 10))
         let before = ring.value as? String ?? ""
+        tap("Timeline")
         app.buttons["What's on your mind? Write a note"].firstMatch.tap()
         app.typeText("Twenty minutes of Spanish")
         app.swipeUp()
@@ -267,6 +272,7 @@ final class GoalFlowUITests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label == 'Learn a language'")).allElementsBoundByIndex.first { $0.isHittable }?.tap()
         shot("note-2-picked")
         tap("Save")
+        tap("Goals")
         XCTAssertTrue(ring.waitForExistence(timeout: 5))
         shot("note-3-counted", after: 1.5)
         XCTAssertNotEqual(ring.value as? String ?? "", before)
@@ -310,7 +316,11 @@ final class GoalFlowUITests: XCTestCase {
         shot("year-2-done", after: 2)
         tap("See your year")
         shot("year-3-review", after: 2)
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sail to '")).firstMatch.tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Choose goals for '")).firstMatch.tap()
+        let sail = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sail to '")).firstMatch
+        XCTAssertTrue(sail.waitForExistence(timeout: 5))
+        shot("year-3-choose", after: 1)
+        sail.tap()
         shot("year-4-sailing", after: 2)
         shot("year-5-new", after: 4)
         tap("More")
@@ -336,7 +346,9 @@ final class GoalFlowUITests: XCTestCase {
         app.swipeUp()
         shot("progress-3-rest")
         for topic in ["Mood", "Sleep", "Books", "Workouts"] {
-            let tile = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", topic)).firstMatch
+            // Finished books have their own card with a shelf.
+            let start = topic == "Books" ? "label MATCHES '[0-9]+ books?,.*'" : "label BEGINSWITH '\(topic)'"
+            let tile = app.buttons.matching(NSPredicate(format: start)).firstMatch
             XCTAssertTrue(tile.waitForExistence(timeout: 5), topic)
             tile.tap()
             XCTAssertTrue(app.navigationBars[topic].waitForExistence(timeout: 5))
@@ -434,6 +446,9 @@ final class GoalFlowUITests: XCTestCase {
         for _ in 0..<6 where !mood.isHittable { app.swipeUp() }
         mood.tap()
         shot("tour-10-mood", after: 1.2)
+        app.navigationBars["Mood"].buttons.firstMatch.tap()
+        // Scrolling leaves only the current tab's button until it's tapped.
+        if !app.buttons["Goals"].firstMatch.waitForExistence(timeout: 2) { tap("Progress") }
         tap("Goals")
         app.swipeDown()
         card.tap()

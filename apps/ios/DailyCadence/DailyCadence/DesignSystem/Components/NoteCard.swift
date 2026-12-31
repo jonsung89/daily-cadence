@@ -4,14 +4,10 @@ import SwiftUI
 struct NoteCard: View {
     let type: NoteType
     let title: String
-    let message: AttributedString?
     /// Optional timestamp shown in the head row. Pass `nil` if the surrounding
     /// container already shows the time.
     let time: String?
-    /// Optional per-note background. `.none` uses the neutral default surface
-    /// (`bg-2`); `.color` fills with the user-picked swatch at full opacity
-    /// (Phase E.5.20 — WYSIWYG); `.image` renders a photo scaled-to-fill
-    /// with user-chosen opacity.
+    /// `.none` uses the neutral default surface (`bg-2`).
     let background: NoteBackgroundStyle
     /// Optional font + color override for the title text. `nil` = card default.
     let titleStyle: TextStyle?
@@ -83,9 +79,10 @@ struct NoteCard: View {
     let isHealthImport: Bool
 
     let details: NoteDetails?
-    let mediaBlocks: [TextBlock]
+    let textBlocks: [TextBlock]
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var completedFeedback = 0
     @ScaledMetric(relativeTo: .body) private var moodSize: CGFloat = 24
@@ -107,7 +104,6 @@ struct NoteCard: View {
     init(
         type: NoteType,
         title: String,
-        message: AttributedString? = nil,
         time: String? = nil,
         background: NoteBackgroundStyle = .none,
         titleStyle: TextStyle? = nil,
@@ -128,11 +124,10 @@ struct NoteCard: View {
         workoutEffort: WorkoutEffort? = nil,
         isHealthImport: Bool = false,
         details: NoteDetails? = nil,
-        mediaBlocks: [TextBlock] = []
+        textBlocks: [TextBlock] = []
     ) {
         self.type = type
         self.title = title
-        self.message = message
         self.time = time
         self.background = background
         self.titleStyle = titleStyle
@@ -153,7 +148,7 @@ struct NoteCard: View {
         self.workoutEffort = workoutEffort
         self.isHealthImport = isHealthImport
         self.details = details
-        self.mediaBlocks = mediaBlocks
+        self.textBlocks = textBlocks
     }
 
     /// Lifecycle state for reminder-shaped notes. Computed once in the
@@ -198,10 +193,7 @@ struct NoteCard: View {
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-            ZStack {
-                Color.DS.bg2
-                if media == nil { customBackgroundLayer }
-            }
+            NoteBackgroundView(style: media == nil ? background : .none, type: type, place: .timelineCard)
         }
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -311,6 +303,11 @@ struct NoteCard: View {
         }
     }
 
+    private var hasLog: Bool {
+        !workoutEntries.isEmpty || workoutActivity != nil || workoutDurationSeconds != nil
+            || details?.health != nil || isHealthImport
+    }
+
     // MARK: - Text scaffold
 
     private var textScaffold: some View {
@@ -323,30 +320,58 @@ struct NoteCard: View {
                         ReminderHeaderRow(state: state, repeatRule: repeatRule, size: .compact,
                                           foreground: cardForeground)
                     }
-                    if !title.isEmpty || (type == .mood && details?.mood != nil) {
-                        HStack(spacing: 7) {
-                            if type == .mood, let mood = details?.mood {
-                                MoodFace(mood: mood, size: moodSize)
-                                    .accessibilityHidden(true)
-                            }
-                            Text(title)
-                                .font(titleStyle.resolvedFont(defaultFontId: "inter", size: 16, weight: .semibold))
-                                .foregroundStyle(titleStyle.resolvedColor(default: cardForeground.primary))
+                    if details?.showsOnlyCover(type) == true {
+                        BookCoverCard(title: title, details: details, height: 224, maxWidth: 190).padding(.vertical, 8)
+                    } else {
+                        BookCardHeading(title: title, details: details, type: type, height: 104, maxWidth: 96) { heading }
+                    }
+                }
+            }
+            if details?.showsOnlyCover(type) != true { writing }
+            GoalTags(noteId: noteId, occurredAt: occurredAt)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(minHeight: background.minCardHeight(150), alignment: .top)
+    }
+
+    @ViewBuilder
+    private var heading: some View {
+        let summary = details?.summary(for: type, title: title)
+        if !title.isEmpty || summary != nil || (type == .mood && details?.mood != nil) {
+            VStack(alignment: .leading, spacing: 4) {
+                if !title.isEmpty || (type == .mood && details?.mood != nil) {
+                    HStack(spacing: 7) {
+                        if type == .mood, let mood = details?.mood {
+                            MoodFace(mood: mood, size: moodSize)
+                                .accessibilityHidden(true)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        Text(title)
+                            .font(titleStyle.resolvedFont(defaultFontId: "inter", size: 16, weight: .semibold))
+                            .foregroundStyle(titleStyle.resolvedColor(default: cardForeground.primary))
                     }
-                    if let summary = details?.summary(for: type, title: title) {
-                        Text(summary)
-                            .font(.DS.small)
-                            .foregroundStyle(cardForeground.secondary)
-                    }
-                    if let message, !message.characters.isEmpty {
-                        Text(message)
-                            .font(.DS.sans(size: 14, weight: .regular))
-                            .foregroundStyle(cardForeground.secondary)
-                            .lineLimit(5)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if let summary {
+                    Text(summary)
+                        .font(.DS.small)
+                        .foregroundStyle(cardForeground.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder
+    private var writing: some View {
+        NoteBodyView(
+            segments: textBlocks.segments(wrapsText: !dynamicTypeSize.isAccessibilitySize),
+            foreground: cardForeground, noteId: noteId, mediaTapHandler: mediaTapHandler, onOpen: onTap,
+            bleed: 14
+        )
+        if hasLog {
+            CardOpenArea(action: onTap) {
+                VStack(alignment: .leading, spacing: 4) {
                     if !workoutEntries.isEmpty || workoutActivity != nil || workoutDurationSeconds != nil {
                         WorkoutSummaryView(
                             entries: workoutEntries,
@@ -366,21 +391,10 @@ struct NoteCard: View {
                     }
                 }
             }
-            if let noteId, let items = details?.checklist, !items.isEmpty {
-                ChecklistView(noteId: noteId, items: items, maxRows: 5, foreground: cardForeground)
-            }
-            TimelinePhotos(blocks: mediaBlocks, mediaTapHandler: mediaTapHandler)
-                .padding(.top, 4)
-            ForEach(mediaBlocks) { block in
-                if case .media(let payload, let size) = block.kind, payload.kind == .video {
-                    InlineMediaBlockView(payload: payload, size: size, mediaTapHandler: mediaTapHandler,
-                                         blockId: block.id)
-                }
-            }
-            GoalTags(noteId: noteId, occurredAt: occurredAt)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        if let noteId, let items = details?.checklist, !items.isEmpty {
+            ChecklistView(noteId: noteId, items: items, maxRows: 5, foreground: cardForeground)
+        }
     }
 
     // MARK: - Media scaffold (full-bleed media + caption-below)
@@ -532,34 +546,6 @@ struct NoteCard: View {
             return nil
         }
     }
-
-    @ViewBuilder
-    private var customBackgroundLayer: some View {
-        switch background {
-        case .none:
-            EmptyView()
-        case .color(let swatch):
-            // Phase E.5.20 — full-opacity user-picked swatch (WYSIWYG).
-            // Matches the picker preview; the user can pick a contrasting
-            // text color via the editor's style toolbar if their swatch
-            // demands it. Same change as KeepCard.
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(swatch.color())
-        case .image(let data, let opacity, let cacheKey):
-            // Phase F.1.2.bgcache — go through the shared decoded-image
-            // cache so post-navigation re-renders don't re-decode the
-            // JPEG bytes. cacheKey nil → bypass cache (newly-picked,
-            // not-yet-uploaded image in the editor; rare in card render
-            // surfaces).
-            if let uiImage = BackgroundImageCache.shared.image(forKey: cacheKey, data: data) {
-                Image(uiImage: uiImage)
-                    .resizable()
-                    .scaledToFill()
-                    .opacity(opacity)
-                    .clipped()
-            }
-        }
-    }
 }
 
 #Preview("Light") {
@@ -567,8 +553,8 @@ struct NoteCard: View {
         NoteCard(
             type: .workout,
             title: "Leg day — felt strong",
-            message: AttributedString("PR attempt on squats today. Bumped from 215 to 225 for 4×6."),
-            time: "7:32 AM"
+            time: "7:32 AM",
+            textBlocks: [.paragraph("PR attempt on squats today. Bumped from 215 to 225 for 4×6.")]
         )
         NoteCard(
             type: .meal,
@@ -578,8 +564,8 @@ struct NoteCard: View {
         NoteCard(
             type: .sleep,
             title: "7h 18m",
-            message: AttributedString("Slept through the night. Woke up refreshed."),
-            time: "6:45 AM"
+            time: "6:45 AM",
+            textBlocks: [.paragraph("Slept through the night. Woke up refreshed.")]
         )
         NoteCard(
             type: .mood,
@@ -596,14 +582,14 @@ struct NoteCard: View {
         NoteCard(
             type: .workout,
             title: "Leg day — felt strong",
-            message: AttributedString("PR attempt on squats today. Bumped from 215 to 225 for 4×6."),
-            time: "7:32 AM"
+            time: "7:32 AM",
+            textBlocks: [.paragraph("PR attempt on squats today. Bumped from 215 to 225 for 4×6.")]
         )
         NoteCard(
             type: .activity,
             title: "4.2 mile walk",
-            message: AttributedString("Morning loop around the neighborhood."),
-            time: "6:20 AM"
+            time: "6:20 AM",
+            textBlocks: [.paragraph("Morning loop around the neighborhood.")]
         )
     }
     .padding(20)

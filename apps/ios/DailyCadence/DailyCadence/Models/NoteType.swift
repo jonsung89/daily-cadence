@@ -1,40 +1,11 @@
 import SwiftUI
 
-/// The type of a note — drives its semantic color, icon, and (eventually)
-/// type-specific form fields in the editor.
+/// What kind of note it is: its name, icon and color, and which extra fields
+/// the editor shows. Either one the app ships with or one the user made.
 ///
-/// Phase 1 ships the five default category types defined in the product
-/// spec, plus `.general` (neutral default for text notes; Phase E.2.3) and
-/// `.media` (auto-assigned to bare photo/video notes; Phase E.5.10).
-/// Custom user-defined types are Phase 3+.
-///
-/// **Why `.general`.** Without a default neutral type, the editor had to
-/// pre-select one of the five category types (we chose `.mood`), which
-/// implicitly tagged every quickly-typed note as a Mood. `.general` lets
-/// users start typing without committing to a category and opt into one
-/// later. It uses warm-gray pigment + taupe soft color so neutral notes
-/// don't fight the colored ones on the timeline.
-///
-/// **Why `.media`.** Bare photo/video notes don't carry a meaningful
-/// category — the asset *is* the substance. Forcing the user to pick a
-/// type just to log a photo was friction. `.media` auto-tags every
-/// `MediaNoteEditorScreen` save so Group/Stack views naturally collect
-/// them in their own section. If the user wants semantic context with a
-/// photo (e.g., "great workout" + photo), the canonical pattern is a text
-/// note with an attached image — once inline-attachments-in-text-notes
-/// ships (deferred follow-up).
-///
-/// `.general` is declared **first** in `allCases` so pickers list it as
-/// the default option; `.media` is declared **last** so the type-picker
-/// row in `NoteEditorScreen` keeps its existing visual order for the five
-/// category types.
-///
-/// The icon mapping uses SF Symbols as a Phase 1 placeholder. The design
-/// system ships a custom hand-drawn line icon set in
-/// `design/claude-design-system/preview/icons.html` — swap to those once the
-/// glyphs are extracted into individual SVGs (see the design system README's
-/// "Iconography" section).
-enum NoteType: String, CaseIterable, Identifiable, Hashable, Codable {
+/// `.general` is what a new note starts as. `.media` is given to a photo or
+/// video saved on its own.
+nonisolated enum NoteType: RawRepresentable, Identifiable, Hashable, Codable, Sendable {
     case general
     case workout
     case meal
@@ -44,20 +15,108 @@ enum NoteType: String, CaseIterable, Identifiable, Hashable, Codable {
     case pets
     case book
     case recipe
+    case reminder
     case appointment
     case milestone
     case media
+    /// One of the user's own, or one this version of the app doesn't know.
+    /// The id is its row in `note_types`; `NoteTypeStore` has its name and
+    /// look. Without a row it shows as a plain "Note" and still saves back
+    /// with the same id.
+    case custom(UUID)
+
+    static let builtIn: [NoteType] = [
+        .general, .workout, .meal, .sleep, .mood, .activity, .pets, .book, .recipe, .reminder, .appointment, .milestone, .media,
+    ]
+
+    private static let customPrefix = "custom:"
+
+    /// The `slug` of a built-in type, or "custom:" and an id. Kept in files on
+    /// this device.
+    var rawValue: String {
+        switch self {
+        case .general:     "general"
+        case .workout:     "workout"
+        case .meal:        "meal"
+        case .sleep:       "sleep"
+        case .mood:        "mood"
+        case .activity:    "activity"
+        case .pets:        "pets"
+        case .book:        "book"
+        case .recipe:      "recipe"
+        case .reminder:    "reminder"
+        case .appointment: "appointment"
+        case .milestone:   "milestone"
+        case .media:       "media"
+        case .custom(let id): Self.customPrefix + id.uuidString.lowercased()
+        }
+    }
+
+    init?(rawValue: String) {
+        if rawValue.hasPrefix(Self.customPrefix) {
+            guard let id = UUID(uuidString: String(rawValue.dropFirst(Self.customPrefix.count))) else { return nil }
+            self = .custom(id)
+        } else if let type = Self.builtIn.first(where: { $0.rawValue == rawValue }) {
+            self = type
+        } else {
+            return nil
+        }
+    }
+
+    /// A type this version can't read mustn't cost the note it's on.
+    init(from decoder: Decoder) throws {
+        self = NoteType(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .general
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    // Written out because the ones Swift gives `RawRepresentable` would build
+    // two strings to compare two ids.
+    static func == (a: NoteType, b: NoteType) -> Bool {
+        switch (a, b) {
+        case (.custom(let a), .custom(let b)): a == b
+        case (.custom, _), (_, .custom): false
+        default: a.rawValue == b.rawValue
+        }
+    }
+
+    func hash(into hasher: inout Hasher) {
+        if case .custom(let id) = self { hasher.combine(id) } else { hasher.combine(rawValue) }
+    }
 
     var id: String { rawValue }
 
-    /// Cases the user can pick as the *type* of a text note. Excludes
-    /// `.media`, which is auto-assigned by `MediaNoteEditorScreen` and
-    /// would be misleading on a text note (a text note isn't media).
-    /// Group / Stack views, Settings → Note Types, and other surfaces
-    /// that iterate `allCases` continue to show `.media` like any
-    /// other category.
-    static var textEditorPickable: [NoteType] {
-        allCases.filter { $0 != .media }
+    var isCustom: Bool {
+        if case .custom = self { return true }
+        return false
+    }
+}
+
+@MainActor
+extension NoteType {
+    /// The user's own types, then the built-in ones.
+    static var all: [NoteType] { NoteTypeStore.shared.noteTypes + builtIn }
+
+    /// The types in `present`, in a fixed order: the user's own, the
+    /// built-in ones, then any whose name isn't known yet.
+    static func ordered(present: some Sequence<NoteType>) -> [NoteType] {
+        let present = Set(present)
+        let known = all
+        let unknown = present.subtracting(known).sorted { $0.rawValue < $1.rawValue }
+        return known.filter(present.contains) + unknown
+    }
+
+    /// Types a written note can have. `.media` is only for a photo or video
+    /// on its own.
+    static var textEditorPickable: [NoteType] { all.filter { $0 != .media } }
+
+    /// The row behind a custom type, once it's known.
+    private var custom: CustomNoteType? {
+        guard case .custom(let id) = self else { return nil }
+        return NoteTypeStore.shared.type(id)
     }
 
     /// Display title. Sentence case per the design system voice rules.
@@ -72,9 +131,11 @@ enum NoteType: String, CaseIterable, Identifiable, Hashable, Codable {
         case .pets:     return "Pets"
         case .book:     return "Book"
         case .recipe:      return "Recipe"
+        case .reminder:    return "Reminder"
         case .appointment: return "Appointment"
         case .milestone:   return "Milestone"
         case .media:       return "Media"
+        case .custom:      return custom?.name ?? "Note"
         }
     }
 
@@ -103,9 +164,11 @@ enum NoteType: String, CaseIterable, Identifiable, Hashable, Codable {
         case .pets:     return .DS.blush
         case .book:     return .DS.book
         case .recipe:      return .DS.recipe
+        case .reminder:    return .DS.reminder
         case .appointment: return .DS.appointment
         case .milestone:   return .DS.milestone
         case .media:       return .DS.periwinkle
+        case .custom:      return custom?.color ?? .DS.warmGray
         }
     }
 
@@ -121,9 +184,11 @@ enum NoteType: String, CaseIterable, Identifiable, Hashable, Codable {
         case .pets:     return .DS.blushSoft
         case .book:     return .DS.bookSoft
         case .recipe:      return .DS.recipeSoft
+        case .reminder:    return .DS.reminderSoft
         case .appointment: return .DS.appointmentSoft
         case .milestone:   return .DS.milestoneSoft
         case .media:       return .DS.periwinkleSoft
+        case .custom:      return custom?.color.opacity(0.18) ?? .DS.taupe
         }
     }
 
@@ -132,8 +197,7 @@ enum NoteType: String, CaseIterable, Identifiable, Hashable, Codable {
         scheme == .dark ? 0.22 : 0.18
     }
 
-    /// SF Symbol placeholder name. Replace with the design system's custom
-    /// line icons when extracted.
+    /// SF Symbol name.
     var systemImage: String {
         switch self {
         case .general:  return "note.text"
@@ -145,9 +209,11 @@ enum NoteType: String, CaseIterable, Identifiable, Hashable, Codable {
         case .pets:     return "pawprint.fill"
         case .book:     return "book.closed.fill"
         case .recipe:      return "frying.pan.fill"
+        case .reminder:    return "bell.fill"
         case .appointment: return "calendar.badge.clock"
         case .milestone:   return "sparkles"
         case .media:       return "photo.on.rectangle"
+        case .custom:      return custom?.symbol ?? "note.text"
         }
     }
 }

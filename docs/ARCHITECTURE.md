@@ -31,14 +31,17 @@ daily-cadence/
 
 **iOS stack**
 - SwiftUI, Swift 5.9+
-- iOS 26.0 minimum deployment target (raised from 17.6 in Phase E.2 — needed for the native `TextEditor(text: $attributedString, selection: $selection)` API and `AttributedString.transformAttributes(in: &selection)` used by rich-text note bodies)
+- iOS 26.0 minimum deployment target (Liquid Glass, FoundationModels)
+- Note text is `Models/RichText.swift`, shown and edited in a UIKit text view on TextKit 2 (`Features/NoteEditor/Body/RichTextField.swift`). SwiftUI's `TextEditor` can't draw checkboxes, let text flow around a photo or share undo with the rest of the page
 - `@Observable` macro for view models
 - System `TabView` + `NavigationStack` for navigation. Liquid Glass comes from the system controls
 - In-memory session caches, plus `NoteOutbox`: unsent note changes as files, one per note and per user. `DraftStorage` (open editor) and `LibraryStore` (offline copy of all notes) keep files per user too (SwiftData deliberately parked — see PROGRESS "Phase F.0"; the repository layer is the seam to add it behind later)
 - Swift Charts for progress graphs (exercise progression, Progress histories)
 - RealityKit for the island. Shapes and colors are made in code, so there are no model files. One `ARView` (no camera, no AR) is shared by the card and the full screen
 - FoundationModels (Apple's on-device model) for plans of goals people type themselves. No server and no key. `PlanWriter` checks every line, and `PlanMaker`'s built-in outlines are the fallback
+- The wording of the goal line is `Resources/goal-lines.json`. `GoalWordsStore` lays the server's `app_words` over it when that table has a row, so lines can change without a release
 - `GoalStore` and `IslandStore` save to files first and send when they can, like `NoteOutbox`. `ProgressStore` keeps a small copy of what it reads
+- Books are looked up at Open Library straight from the phone, with no account or key (`BookFinder`, `BookCovers`). The cover's number, shape and page count are in the note's `structured_data`; the pictures are cached in Caches and erased on sign-out
 - HealthKit (read-only; modern descriptor query APIs). WHOOP / Oura / Apple Watch data arrives through their Apple Health sync — no vendor OAuth in Phase 1
 - `async`/`await` for all I/O; build is Swift-6-warning-free (MainActor default isolation)
 
@@ -48,6 +51,8 @@ daily-cadence/
 - Supabase Swift SDK (`supabase-community/supabase-swift`) called directly from iOS
 - Schema maintained as SQL migrations in `supabase/migrations/`
 - Structured data rides the `notes` table (`structured_data jsonb` — e.g. workout entries `{"kind": "workout", "entries": [...]}`), not sibling entity tables. Supporting tables exist only where a real catalog is needed (`exercises`), and SQL views (`workout_sets`, security-invoker) give chart queries flat, server-filtered access to jsonb contents
+- `notes.body` is a list of blocks: `paragraph` (with styles under `rich`) and `media` (with `group`, `layout` and `side`). Blocks an app version doesn't know are saved back as they were
+- Note types people make are rows in `note_types` with `created_by_user_id`. `notes.type_id` is `ON DELETE RESTRICT`, so removing one moves its notes first, and `delete-account` deletes the notes before the user
 - Goals have their own tables (`goals`, `goal_completions` with one row per goal per day, `islands` with one `jsonb` per year) and a `goal_months` view for totals. `goals.starts_on` is only set for a goal made ahead of time. See migration `20261230000001_goals.sql`
 - `Models/NoteDetails.swift` uses the existing `notes.structured_data` column as `{"kind":"details","details":{...}}` or as a `details` key alongside an existing payload such as `workout` or `health_import`. No migration is needed, and an older app can drop the nested details when it edits a workout or Health note. `details.health` holds a matched session's numbers (`Models/HealthSummary.swift`), and `hk_uuid` names the session.
 

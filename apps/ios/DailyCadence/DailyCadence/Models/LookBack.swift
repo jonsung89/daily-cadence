@@ -8,12 +8,31 @@ struct LookBackNote: Codable, Hashable {
     var details: NoteDetails?
     /// An older sleep note's "7h 20m".
     var stat: String?
+    /// How far a run or walk was, by `GoalSource`. 0 when it wasn't recorded.
+    var distances: [String: Double]?
+    /// The exercises lifted with weight.
+    var lifts: [UUID]?
 
     var sleepMinutes: Int? {
         if let minutes = details?.sleepMinutes, minutes > 0 { return minutes }
         guard type == .sleep, let match = stat?.wholeMatch(of: /(?:(\d{1,2})\s*h)?\s*(?:(\d{1,2})\s*m)?/) else { return nil }
         let minutes = (match.1.flatMap { Int($0) } ?? 0) * 60 + (match.2.flatMap { Int($0) } ?? 0)
         return minutes > 0 && minutes < 24 * 60 ? minutes : nil
+    }
+}
+
+extension LookBackNote {
+    /// A workout or activity, if it has a run, a walk or a lift in it.
+    init?(move note: MockNote) {
+        guard let at = note.occurredAt else { return nil }
+        let distances = GoalSource.distances(note)
+        let lifts = note.workoutEntries.filter { $0.sets.contains { ($0.weightKg ?? 0) > 0 } }.compactMap(\.exerciseId)
+        guard !distances.isEmpty || !lifts.isEmpty else { return nil }
+        self.init(
+            occurredAt: at, type: note.type, title: "",
+            distances: distances.isEmpty ? nil : Dictionary(uniqueKeysWithValues: distances.map { ($0.key.rawValue, $0.value) }),
+            lifts: lifts.isEmpty ? nil : lifts
+        )
     }
 }
 
@@ -163,9 +182,10 @@ enum LookBack {
         let title: String
         let author: String?
         let day: Date
+        var cover: BookCover?
     }
 
-    /// Finished in a year, newest first, each book once.
+    /// Finished in a stretch of time, newest first, each book once.
     static func finished(_ notes: [LookBackNote], in range: Range<Date>) -> [Book] {
         books(notes.filter { $0.details?.bookStatus == .finished && range.contains($0.occurredAt) })
     }
@@ -177,11 +197,18 @@ enum LookBack {
     }
 
     private static func books(_ notes: [LookBackNote]) -> [Book] {
-        var seen: Set<String> = []
-        return notes.filter { $0.type == .book && !$0.title.isEmpty }.sorted { $0.occurredAt > $1.occurredAt }.compactMap { note in
-            let title = note.title.trimmingCharacters(in: .whitespaces)
-            return seen.insert(title.lowercased()).inserted ? Book(title: title, author: note.details?.author, day: note.occurredAt) : nil
+        var books: [Book] = [], places: [String: Int] = [:]
+        for note in notes.filter({ $0.type == .book && !$0.title.isEmpty }).sorted(by: { $0.occurredAt > $1.occurredAt }) {
+            let book = Book(title: note.title.trimmingCharacters(in: .whitespaces), author: note.details?.author, day: note.occurredAt, cover: note.details?.cover)
+            if let place = places[book.id] {
+                // Read before, and the older note is the one with the cover.
+                if books[place].cover == nil { books[place].cover = book.cover }
+            } else {
+                places[book.id] = books.count
+                books.append(book)
+            }
         }
+        return books
     }
 
     // MARK: Charts

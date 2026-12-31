@@ -204,19 +204,7 @@ struct GoalForm: View {
     }
 
     private func circle(_ title: String, label: String, isOn: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.DS.sans(size: 15, weight: .semibold))
-                .foregroundStyle(isOn ? Color.DS.fgOnAccent : Color.DS.ink)
-                .frame(width: 38, height: 38)
-                .background(isOn ? goal.color.main : Color.DS.bg1, in: .circle)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .sensoryFeedback(.selection, trigger: isOn)
-        .accessibilityLabel(label)
-        .accessibilityAddTraits(isOn ? .isSelected : [])
+        GoalDayCircle(title: title, label: label, color: goal.color, isOn: isOn, action: action)
     }
 
     private var summary: String {
@@ -275,6 +263,31 @@ struct GoalForm: View {
             }
         }
         onSaved()
+    }
+}
+
+/// One of the seven circles for how many days, or which ones.
+struct GoalDayCircle: View {
+    let title: String
+    let label: String
+    let color: GoalColor
+    let isOn: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.DS.sans(size: 15, weight: .semibold))
+                .foregroundStyle(isOn ? Color.DS.fgOnAccent : Color.DS.ink)
+                .frame(width: 38, height: 38)
+                .background(isOn ? color.main : Color.DS.bg1, in: .circle)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .sensoryFeedback(.selection, trigger: isOn)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
 

@@ -96,7 +96,7 @@ enum WorkoutDevSeeder {
                 let note = MockNote(
                     occurredAt: when,
                     type: .workout,
-                    content: .text(title: "Leg day", message: AttributedString(s.note)),
+                    content: .text(title: "Leg day", message: RichText(s.note)),
                     tags: ["legs"],
                     workoutEntries: entries,
                     workoutDurationSeconds: (62 + s.week * 3) * 60

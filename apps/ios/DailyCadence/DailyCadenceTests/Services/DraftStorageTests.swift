@@ -23,7 +23,7 @@ struct DraftStorageTests {
     @Test func aPlainNoteComesBackWithEverythingInIt() {
         let draft = NoteDraftStore()
         draft.title = "Half a thou"
-        draft.message = AttributedString("Trailing space ")
+        draft.body = [.paragraph("Trailing space ")]
         draft.tags = ["family"]
         draft.background = .color(swatchId: "sage")
         draft.insertMedia(MediaPayload(kind: .image, data: Data([1, 2, 3]), aspectRatio: 1))
