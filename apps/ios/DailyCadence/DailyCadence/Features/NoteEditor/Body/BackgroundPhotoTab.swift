@@ -5,6 +5,7 @@ import SwiftUI
 struct BackgroundPhotoTab: View {
     @Binding var selection: MockNote.Background?
     let fading: Binding<MockNote.Background?>
+    let onLoading: (Bool) -> Void
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var pickedItem: PhotosPickerItem?
@@ -171,8 +172,9 @@ struct BackgroundPhotoTab: View {
     private func load(_ item: PhotosPickerItem) async {
         isLoading = true
         didFail = false
+        onLoading(true)
         // Cleared so the same photo can be picked again.
-        defer { isLoading = false; pickedItem = nil }
+        defer { isLoading = false; pickedItem = nil; onLoading(false) }
 
         let maxDimension = Self.maxDimension
         guard let raw = try? await item.loadTransferable(type: Data.self),

@@ -197,6 +197,23 @@ struct RichTextEditorTests {
         #expect(NoteLink.address(from: typed) == nil)
     }
 
+    @Test func aRemovedLinkStaysAwayWhileTypingOn() {
+        let page = Page()
+        page.type("example.com ")
+        page.select(4)
+        page.controller.setLink(nil, words: "")
+        page.type(" and more ")
+        #expect(page.sent == "example.com and more  ")
+    }
+
+    @Test func onlyWebAndEmailLinksOpen() {
+        func link(_ address: String) -> Any? {
+            RichTextStyler(opensLinks: true).attributes(.init(link: address), line: .init())[.link]
+        }
+        #expect(link("https://example.com") != nil)
+        #expect(link("shortcuts://run-shortcut?name=x") == nil)
+    }
+
     // MARK: - Copy and paste
 
     private func board() -> UIPasteboard { UIPasteboard.withUniqueName() }
@@ -256,6 +273,16 @@ struct RichTextEditorTests {
         #expect(page.view.text == "aか")
         page.type("b")
         #expect(page.sent == "aかb")
+    }
+
+    @Test func aHalfWrittenWordIsSentBeforeTheNoteChanges() {
+        let page = Page("a")
+        page.view.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0))
+        page.controller.finishComposing()
+        #expect(page.view.markedTextRange == nil)
+        #expect(page.sent == "aか")
+        page.editor.show("b")
+        #expect(page.view.text == "b")
     }
 
     @Test func emptyLastLineSitsBelowTheOthersWhereverTheCursorIs() {

@@ -119,11 +119,13 @@ struct NoteEditorScreen: View {
     @State private var photoItems: [PhotosPickerItem] = []
     /// The photo to add the picked ones next to. `nil` puts them at the cursor.
     @State private var addsToGroupOf: UUID?
+    /// Everything being added right now, which can be more than one pick.
     @State private var importProgress: (done: Int, total: Int)?
     @State private var importError: String?
     /// Videos over the limit wait here to be trimmed, one at a time.
-    @State private var trimQueue: [MediaImporter.VideoTrimSource] = []
+    @State private var trimQueue: [(source: MediaImporter.VideoTrimSource, nextTo: UUID?)] = []
     @State private var trimSource: MediaImporter.VideoTrimSource?
+    @State private var trimNextTo: UUID?
 
     /// Reminders v1 — drives the recurrence picker sheet. Presented from
     /// `repeatRow` (only visible when the note has a future `occurredAt`).
@@ -177,7 +179,8 @@ struct NoteEditorScreen: View {
             .onChange(of: photoItems) { _, items in
                 guard !items.isEmpty else { return }
                 photoItems = []
-                Task { await importPhotos(items) }
+                let group = addsToGroupOf
+                Task { await importPhotos(items, nextTo: group) }
             }
             .sheet(item: $trimSource, onDismiss: showNextTrim) { source in
                 VideoTrimSheet(
@@ -407,7 +410,7 @@ struct NoteEditorScreen: View {
         case .mood:
             MoodNoteSection(details: $draft.details)
         case .meal:
-            MealNoteSection(meal: $draft.details.meal) { isPhotoPickerPresented = true }
+            MealNoteSection(meal: $draft.details.meal) { pickPhotos(nextTo: nil) }
         case .sleep:
             SleepNoteSection(details: $draft.details, wake: occurredAtBinding)
         case .book:
@@ -511,6 +514,7 @@ struct NoteEditorScreen: View {
                 BackgroundPanel(
                     selection: undoable($draft.background),
                     fading: undoable($draft.background, typingIn: "photo fade"),
+                    onLoading: { $0 ? beginImport(of: 1) : endImport(of: 1) },
                     onClose: closePanel
                 )
             case .photo(let id):
@@ -535,6 +539,7 @@ struct NoteEditorScreen: View {
     /// slide in the same `field` undo together.
     private func undoable<Value>(_ binding: Binding<Value>, typingIn field: AnyHashable? = nil) -> Binding<Value> {
         Binding(get: { binding.wrappedValue }, set: { value in
+            guard !isClosed else { return }
             draft.willChange(typingIn: field)
             binding.wrappedValue = value
         })
@@ -543,6 +548,19 @@ struct NoteEditorScreen: View {
     // MARK: - Photos
 
     private var isImporting: Bool { importProgress != nil }
+    /// Saved or discarded. A photo that finishes loading after that has no note
+    /// to go in, and the shared draft already belongs to the next one.
+    private var isClosed: Bool { didCommit || didDiscard }
+
+    private func beginImport(of count: Int) {
+        importProgress = (importProgress?.done ?? 0, (importProgress?.total ?? 0) + count)
+    }
+
+    private func endImport(of count: Int) {
+        guard var progress = importProgress else { return }
+        progress.done += count
+        importProgress = progress.done < progress.total ? progress : nil
+    }
 
     @ViewBuilder
     private var importStatus: some View {
@@ -569,37 +587,41 @@ struct NoteEditorScreen: View {
         isPhotoPickerPresented = true
     }
 
-    private func importPhotos(_ items: [PhotosPickerItem]) async {
+    private func importPhotos(_ items: [PhotosPickerItem], nextTo group: UUID?) async {
         importError = nil
-        importProgress = (0, items.count)
+        beginImport(of: items.count)
         var payloads: [MediaPayload] = []
+        var videos: [MediaImporter.VideoTrimSource] = []
         var failed = 0
         for item in items {
             do {
                 switch try await MediaImporter.makePayload(from: item) {
                 case .payload(let payload): payloads.append(payload)
-                case .needsTrim(let source): trimQueue.append(source)
+                case .needsTrim(let source): videos.append(source)
                 }
             } catch {
                 failed += 1
             }
-            importProgress?.done += 1
+            endImport(of: 1)
         }
-        importProgress = nil
+        guard !isClosed else { return videos.forEach(MediaImporter.discardTrimSource) }
         if failed > 0 {
             importError = items.count == 1
                 ? "Couldn't load that file. Try another one."
                 : "Couldn't load \(failed) of \(items.count) files. Try those again."
         }
-        insert(payloads)
+        insert(payloads, nextTo: group)
+        trimQueue += videos.map { ($0, group) }
         showNextTrim()
     }
 
-    private func insert(_ payloads: [MediaPayload]) {
-        guard !payloads.isEmpty else { return }
+    private func insert(_ payloads: [MediaPayload], nextTo group: UUID?) {
+        guard !payloads.isEmpty, !isClosed else { return }
+        // Splitting the text would leave a half-written word behind.
+        text.finishComposing()
         draft.willChange()
         withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
-            if let id = addsToGroupOf, draft.body.contains(where: { $0.id == id }) {
+            if let id = group, draft.body.contains(where: { $0.id == id }) {
                 draft.addMedia(payloads, toGroupOf: id)
             } else {
                 draft.insertMedia(payloads, at: isTitleActive ? nil : text.position)
@@ -609,7 +631,7 @@ struct NoteEditorScreen: View {
 
     private func showNextTrim() {
         guard trimSource == nil, !trimQueue.isEmpty else { return }
-        trimSource = trimQueue.removeFirst()
+        (trimSource, trimNextTo) = trimQueue.removeFirst()
     }
 
     private func cancelTrim(_ source: MediaImporter.VideoTrimSource) {
@@ -620,11 +642,12 @@ struct NoteEditorScreen: View {
     private func confirmTrim(source: MediaImporter.VideoTrimSource, range: CMTimeRange) {
         trimSource = nil
         importError = nil
-        importProgress = (0, 1)
+        beginImport(of: 1)
+        let group = trimNextTo
         Task {
-            defer { importProgress = nil }
+            defer { endImport(of: 1) }
             do {
-                insert([try await MediaImporter.makeTrimmedVideoPayload(source: source, range: range)])
+                insert([try await MediaImporter.makeTrimmedVideoPayload(source: source, range: range)], nextTo: group)
             } catch {
                 importError = (error as? LocalizedError)?.errorDescription ?? "Couldn't trim that video. Try a different clip."
             }
@@ -644,9 +667,9 @@ struct NoteEditorScreen: View {
             }
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
-            Button("Undo", systemImage: "arrow.uturn.backward", action: draft.undo)
+            Button("Undo", systemImage: "arrow.uturn.backward") { text.finishComposing(); draft.undo() }
                 .disabled(!draft.canUndo)
-            Button("Redo", systemImage: "arrow.uturn.forward", action: draft.redo)
+            Button("Redo", systemImage: "arrow.uturn.forward") { text.finishComposing(); draft.redo() }
                 .disabled(!draft.canRedo)
         }
         // Phase F.1.0 — edit mode adds a per-note actions menu next to

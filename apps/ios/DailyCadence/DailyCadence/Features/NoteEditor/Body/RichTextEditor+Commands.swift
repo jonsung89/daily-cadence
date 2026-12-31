@@ -101,7 +101,7 @@ extension RichTextEditor {
     }
 
     /// Ends a word that's half composed, so a command can change the text.
-    private func finishComposing() {
+    func finishComposing() {
         guard textView.markedTextRange != nil else { return }
         textView.unmarkText()
         textView.settle()
@@ -141,6 +141,7 @@ extension RichTextEditor {
             insert(RichText(shown, runs: [.init(start: 0, length: shown.utf16.count, look: look)]), in: selection)
             return
         }
+        if address == nil { unlinked.formUnion(NoteLink.links(in: self.words(in: target)).map(\.address)) }
         let shown = RichTextEditor.cleaned(words)
         let isNewWords = !shown.isEmpty && shown != self.words(in: target) && address != nil
         let length = isNewWords ? shown.utf16.count : target.length

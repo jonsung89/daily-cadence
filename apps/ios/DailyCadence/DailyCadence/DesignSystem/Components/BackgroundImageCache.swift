@@ -22,7 +22,7 @@ import UIKit
 ///
 /// **Cache key contract**: caller-provided `key` is the
 /// `backgrounds.id.uuidString`. A photo that isn't uploaded yet has no key.
-/// Only the last one of those is kept, for the note page being edited.
+/// Those are found by their bytes, and only a few are kept.
 ///
 /// **No invalidation method needed**: each `backgrounds` row is
 /// immutable once written (we always INSERT a new row on edit rather
@@ -34,21 +34,21 @@ final class BackgroundImageCache {
 
     private let cache = NSCache<NSString, UIImage>()
 
-    private var unsaved: (data: Data, image: UIImage)?
+    private let unsaved = NSCache<NSData, UIImage>()
 
-    private init() {}
+    private init() { unsaved.countLimit = 6 }
 
     /// Returns `nil` only for bytes that aren't an image.
     func image(forKey key: String?, data: Data) -> UIImage? {
         if let key, let cached = cache.object(forKey: key as NSString) {
             return cached
         }
-        if key == nil, let unsaved, unsaved.data == data { return unsaved.image }
+        if key == nil, let image = unsaved.object(forKey: data as NSData) { return image }
         guard let image = UIImage(data: data) else { return nil }
         if let key {
             cache.setObject(image, forKey: key as NSString)
         } else {
-            unsaved = (data, image)
+            unsaved.setObject(image, forKey: data as NSData)
         }
         return image
     }

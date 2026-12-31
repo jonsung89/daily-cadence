@@ -28,6 +28,8 @@ final class RichTextEditor: RichTextCanvas, UITextViewDelegate, UIGestureRecogni
     /// Sent out before `known`, and not yet known to have been replaced by it.
     private var outdated: [RichText] = []
     private var latestShown = RichText()
+    /// Addresses whose link was taken away, so typing on doesn't bring it back.
+    var unlinked: Set<String> = []
     private var isShowing = false
     private var isRevealing = false
 
@@ -126,6 +128,12 @@ final class RichTextEditor: RichTextCanvas, UITextViewDelegate, UIGestureRecogni
         }
         controller.update(from: self)
         revealCursor()
+    }
+
+    func commitComposing() {
+        guard textView.markedTextRange != nil else { return }
+        finishComposing()
+        send()
     }
 
     // MARK: - Typing

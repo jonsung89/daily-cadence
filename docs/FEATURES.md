@@ -710,7 +710,7 @@ Trash button in Library's toolbar. Deleted notes, most recent first, each with *
 - **On a wide screen** the island fills the whole Goals tab and the goals float over its right side, so checking one off and watching it land happen together. See "Wide screens".
 - **Today** shows a ring per goal. Tapping it checks the goal off, with "Write about it" to add a note on the day it was checked off.
 - **After ten quiet days** the goal's page offers "Pick up from here?": did it today, one day a week less, or pause.
-- **New Year card:** 26 December to 14 January on Today, only for people without goals. Dismissing it lasts until the next year.
+- **New Year card:** "Goals for 2027" with **Pick a goal**. 26 December to 14 January on Today, only for people without goals. Dismissing it lasts until the next year.
 - **Reminders** are local and quiet on days already done and once the week is full.
 
 ### Plans

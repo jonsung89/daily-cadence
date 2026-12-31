@@ -23,7 +23,7 @@ struct NewYearCard: View {
                     .padding(.top, 13)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(CalendarDay(today).year == year ? "What do you want from this year?" : "What do you want from next year?")
+                    Text(verbatim: "Goals for \(year)")
                         .font(.DS.sans(size: 15, weight: .semibold))
                         .foregroundStyle(Color.DS.ink)
                         .padding(.top, 12)

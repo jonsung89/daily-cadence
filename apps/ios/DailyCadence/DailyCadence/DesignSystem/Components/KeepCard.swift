@@ -124,7 +124,7 @@ struct KeepCard: View {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .frame(maxHeight: note.details?.checklist?.isEmpty == false ? nil : Self.maxHeight)
+        .frame(maxHeight: note.details?.checklist?.isEmpty == false ? nil : Self.maxHeight, alignment: .top)
         // Reminders v1 — leading 3pt bar with state-driven color.
         // Drawn before `clipShape` so the rounded corners trim its
         // top + bottom cleanly.
@@ -289,7 +289,8 @@ struct KeepCard: View {
                 .padding(.bottom, 4)
                 .padding(.trailing, showsActions && isPinned ? 34 : 0)
             } else {
-                head
+                // With no title, this is what VoiceOver opens the note with.
+                CardOpenArea(action: hasHeading ? nil : cardOpenAction) { head }
                     .padding(.trailing, showsActions && isPinned ? 34 : 0)
             }
             if case .text = note.content {
@@ -302,6 +303,13 @@ struct KeepCard: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Whether there's anything between the type and the note's own words.
+    private var hasHeading: Bool {
+        guard case .text(let title, _) = note.content else { return true }
+        return !title.isEmpty || (note.type == .mood && note.details?.mood != nil)
+            || note.details?.summary(for: note.type, title: title) != nil
     }
 
     private var head: some View {
@@ -341,7 +349,7 @@ struct KeepCard: View {
 
     private func textContent(title: String, segments: some Collection<BodySegment>) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            CardOpenArea(action: cardOpenAction) {
+            CardOpenArea(action: hasHeading ? cardOpenAction : nil) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
                         if note.type == .mood, let mood = note.details?.mood {

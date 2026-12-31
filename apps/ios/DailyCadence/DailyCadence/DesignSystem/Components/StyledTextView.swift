@@ -53,9 +53,10 @@ class StyledTextView: UITextView, NSTextStorageDelegate {
             textStorage.replaceCharacters(in: changed.old, with: words.substring(with: changed.new))
         }
         for stretch in new.stretches { textStorage.addAttribute(.noteLook, value: stretch.look, range: stretch.range) }
+        // Ending the edit can ask where the cursor is, which needs both.
+        lines = new.lines
         textStorage.endEditing()
         isLoading = false
-        lines = new.lines
         restyleAll()
         return changed?.new.upperBound
     }

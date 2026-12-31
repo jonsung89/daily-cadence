@@ -43,6 +43,8 @@ final class RichTextController {
     /// Inside a link it changes that link. `nil` takes the link away. Does
     /// nothing with an address that isn't one; see `NoteLink.address`.
     func setLink(_ link: String?, words: String) { active?.setLink(link, words: words) }
+    /// Ends a word still being put together, before the note changes around it.
+    func finishComposing() { active?.commitComposing() }
     /// The words and address of the link the cursor is in.
     var currentLink: (words: String, address: String)? { active?.currentLink }
 

@@ -5,6 +5,8 @@ struct BackgroundPanel: View {
     @Binding var selection: MockNote.Background?
     /// Same value, for the many small steps of the fade slider.
     let fading: Binding<MockNote.Background?>
+    /// `true` when a photo starts loading, `false` when it's done.
+    let onLoading: (Bool) -> Void
     let onClose: () -> Void
 
     private enum Tab: String, CaseIterable {
@@ -19,10 +21,12 @@ struct BackgroundPanel: View {
     init(
         selection: Binding<MockNote.Background?>,
         fading: Binding<MockNote.Background?>? = nil,
+        onLoading: @escaping (Bool) -> Void = { _ in },
         onClose: @escaping () -> Void
     ) {
         _selection = selection
         self.fading = fading ?? selection
+        self.onLoading = onLoading
         self.onClose = onClose
         let tab: Tab = switch NoteBackgroundStyle(selection.wrappedValue) {
         case .none, .design: .designs
@@ -40,7 +44,7 @@ struct BackgroundPanel: View {
                     switch tab {
                     case .designs: BackgroundDesignGrid(selection: $selection)
                     case .colors: BackgroundColorGrid(selection: $selection)
-                    case .photo: BackgroundPhotoTab(selection: $selection, fading: fading)
+                    case .photo: BackgroundPhotoTab(selection: $selection, fading: fading, onLoading: onLoading)
                     }
                 }
                 // Room for the selection rings.

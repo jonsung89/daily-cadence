@@ -160,8 +160,13 @@ struct RichTextStyler: Equatable {
         if Self.isUnderlined(look) { result[.underlineStyle] = NSUnderlineStyle.single.rawValue }
         if Self.isStruck(look, line: line) { result[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
         if let highlight = highlight(look) { result[.backgroundColor] = highlight }
-        if opensLinks, let link = look.link.flatMap(URL.init(string:)) { result[.link] = link }
+        if opensLinks, let link = Self.address(look) { result[.link] = link }
         return result
+    }
+
+    /// A pasted or saved link could be of any kind. Only web and email open.
+    private static func address(_ look: RichText.Look) -> URL? {
+        look.link.flatMap { NoteLink.address(from: $0) }.flatMap(URL.init(string:))
     }
 
     // MARK: - SwiftUI text
@@ -177,7 +182,7 @@ struct RichTextStyler: Equatable {
             if Self.isUnderlined(look) { part.swiftUI.underlineStyle = .single }
             if Self.isStruck(look, line: row.line) { part.swiftUI.strikethroughStyle = .single }
             if let highlight = highlight(look) { part.swiftUI.backgroundColor = Color(uiColor: highlight) }
-            if let link = look.link { part.link = URL(string: link) }
+            if let link = Self.address(look) { part.link = link }
             result += part
         }
     }

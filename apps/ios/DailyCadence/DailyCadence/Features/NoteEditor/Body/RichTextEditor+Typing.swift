@@ -91,7 +91,7 @@ extension RichTextEditor {
 
     func linkAddresses(in range: NSRange) {
         guard range.length > 3 else { return }
-        for found in NoteLink.links(in: (textView.textStorage.string as NSString).substring(with: range)) {
+        for found in NoteLink.links(in: (textView.textStorage.string as NSString).substring(with: range)) where !unlinked.contains(found.address) {
             let place = NSRange(location: range.location + found.range.location, length: found.range.length)
             guard textView.looks(in: place).allSatisfy({ $0.look.link == nil }) else { continue }
             textView.setLooks(in: place) { $0.link = found.address }
