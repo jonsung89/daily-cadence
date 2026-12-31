@@ -198,6 +198,7 @@ final class LocalReminderScheduler: ReminderScheduler {
         struct PendingFire {
             let identifier: String
             let title: String
+            let message: String?
             let fireDate: Date
             let noteId: UUID
             let occurredAt: Date
@@ -215,6 +216,7 @@ final class LocalReminderScheduler: ReminderScheduler {
                 return PendingFire(
                     identifier: identifier(for: candidate.noteId, offsetMinutes: offsetMinutes),
                     title: candidate.title.isEmpty ? "Reminder" : candidate.title,
+                    message: candidate.message,
                     fireDate: fireDate,
                     noteId: candidate.noteId,
                     occurredAt: candidate.occurredAt,
@@ -237,6 +239,7 @@ final class LocalReminderScheduler: ReminderScheduler {
             // identical-looking alerts for the same note become three
             // distinct ones.
             content.subtitle = Self.leadTimeLabel(forOffsetMinutes: fire.offsetMinutes)
+            if let message = fire.message { content.body = message }
             content.sound = .default
             content.userInfo = [
                 "noteId": fire.noteId.uuidString.lowercased(),

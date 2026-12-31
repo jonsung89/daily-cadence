@@ -60,15 +60,15 @@ struct TimelineScreen: View {
 
     @State private var isNewGoalPresented = false
 
-    private struct IdeasRequest: Identifiable {
-        let id = UUID()
-        /// The one to show up close. `nil` shows them all.
-        var first: NoteIdea?
-    }
-    @State private var ideas: IdeasRequest?
+    @State private var isIdeasPresented = false
     @State private var pickedIdea: NoteIdea?
 
+    /// The line about goals that was tapped.
+    @State private var goalLine: GoalLine?
+
     var onOpenGoal: (Goal) -> Void = { _ in }
+    /// A goal to start a note about, set from another tab.
+    @Binding var writeAbout: Goal?
 
     @Environment(\.mediaTapHandler) private var mediaTapHandler
 
@@ -180,9 +180,15 @@ struct TimelineScreen: View {
         .sheet(isPresented: $isAddSheetPresented, onDismiss: openAddChoice) {
             AddSheet { addChoice = $0 }
         }
-        .sheet(isPresented: $isNewGoalPresented) { NewGoalSheet() }
-        .sheet(item: $ideas, onDismiss: startFromIdea) { request in
-            IdeasScreen(first: request.first) { pickedIdea = $0 }
+        .sheet(isPresented: $isNewGoalPresented) { NewGoalSheet(onAdded: announce) }
+        .sheet(item: $goalLine) { GoalLineSheet(line: $0, onOpenGoal: onOpenGoal, onAdded: announce) }
+        .onChange(of: writeAbout, initial: true) { _, goal in
+            guard let goal else { return }
+            writeAbout = nil
+            openNewNote(preset: .about(goal))
+        }
+        .sheet(isPresented: $isIdeasPresented, onDismiss: startFromIdea) {
+            IdeasScreen { pickedIdea = $0 }
         }
         // Dev/UI-test entry: present the Workout editor directly (see
         // DevFlags.presentWorkoutEditor).
@@ -318,13 +324,8 @@ struct TimelineScreen: View {
                         header
                             .padding(.horizontal, 16)
 
-                        if !GoalStore.shared.active(on: CalendarDay(TimelineStore.shared.selectedDate)).isEmpty {
-                            GoalRingsRow(
-                                day: CalendarDay(TimelineStore.shared.selectedDate),
-                                onWrite: writeAbout, onOpen: onOpenGoal, onCheckOff: announceCheckOff
-                            )
-                        } else if TimelineStore.shared.isViewingToday {
-                            NewYearCard { isNewGoalPresented = true }
+                        if TimelineStore.shared.isViewingToday {
+                            GoalLineRow { goalLine = $0 }
                                 .padding(.horizontal, 16)
                         }
                     }
@@ -375,7 +376,7 @@ struct TimelineScreen: View {
         .overlay(alignment: .top) {
             if isHeaderScrolledAway, !isWide { scrolledDate.transition(.opacity) }
         }
-        .noticeToast(onView: selectDay, onWrite: { writeAbout($0, on: $1) }, aboveBottomBar: true)
+        .noticeToast(onView: selectDay, onOpenGoal: onOpenGoal, aboveBottomBar: true)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             captureBar
                 .padding(.horizontal, 16)
@@ -408,21 +409,13 @@ struct TimelineScreen: View {
         .animation(.easeOut(duration: 0.18), value: boardLayout)
     }
 
-    /// On a wide screen the date, week and goals stay in view next to the
-    /// notes, so another day or a goal is one tap away however far the notes
-    /// have been scrolled.
+    /// On a wide screen the date and week stay in view next to the notes, so
+    /// another day is one tap away however far the notes have been scrolled.
     private var sidePanel: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 header
-                if !GoalStore.shared.active(on: CalendarDay(TimelineStore.shared.selectedDate)).isEmpty {
-                    GoalRingsList(
-                        day: CalendarDay(TimelineStore.shared.selectedDate),
-                        onWrite: writeAbout, onOpen: onOpenGoal, onCheckOff: announceCheckOff
-                    )
-                } else if TimelineStore.shared.isViewingToday {
-                    NewYearCard { isNewGoalPresented = true }
-                }
+                if TimelineStore.shared.isViewingToday { GoalLineRow { goalLine = $0 } }
             }
             .padding(.leading, 16)
             .padding(.vertical, 6)
@@ -935,15 +928,7 @@ struct TimelineScreen: View {
     }
 
     private var emptyState: some View {
-        EmptyDayView(isNew: hasNoNotes) { idea in
-            ideas = IdeasRequest(first: idea)
-        }
-    }
-
-    /// `false` until that's certain.
-    private var hasNoNotes: Bool {
-        LibraryStore.shared.hasLoaded && LibraryStore.shared.entries.isEmpty
-            && TimelineStore.shared.notesByDay.values.allSatisfy(\.isEmpty)
+        EmptyDayView { isIdeasPresented = true }
     }
 
     private func startFromIdea() {
@@ -1129,21 +1114,12 @@ struct TimelineScreen: View {
         case .gallery: openGallery(source: .add)
         case .camera: openCamera(source: .add)
         case .goal: isNewGoalPresented = true
-        case .ideas: ideas = IdeasRequest()
+        case .ideas: isIdeasPresented = true
         case nil: break
         }
     }
 
-    private func writeAbout(_ goal: Goal) { openNewNote(preset: .about(goal)) }
-
-    /// From the toast, which stays up when the day on screen changes.
-    private func writeAbout(_ goal: Goal, on day: Date) {
-        openNewNote(preset: .about(goal, on: day, viewing: TimelineStore.shared.selectedDate))
-    }
-
-    private func announceCheckOff(_ goal: Goal) {
-        TimelineStore.shared.notice = .checkedOff(goal, TimelineStore.shared.selectedDate)
-    }
+    private func announce(_ goal: Goal) { TimelineStore.shared.notice = .goalAdded(goal) }
 
     // The editor writes to the local outbox synchronously on save.
     private var localInsertions: Set<UUID> {
@@ -1193,10 +1169,10 @@ private struct DayCardArrival: ViewModifier {
 // MARK: - Previews
 
 #Preview("Timeline view, light") {
-    TimelineScreen()
+    TimelineScreen(writeAbout: .constant(nil))
 }
 
 #Preview("Timeline view, dark") {
-    TimelineScreen()
+    TimelineScreen(writeAbout: .constant(nil))
         .preferredColorScheme(.dark)
 }

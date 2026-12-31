@@ -121,4 +121,29 @@ enum DevFlags {
         false
         #endif
     }
+
+    /// `-devToday 2027-01-30` — opens the app as if it's that day, for lines
+    /// and pages that only show at some times of the year. New notes still
+    /// get the real time.
+    static var today: Date? {
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        guard let index = args.firstIndex(of: "-devToday"), args.indices.contains(index + 1) else { return nil }
+        return CalendarDay(args[index + 1])?.date()
+        #else
+        return nil
+        #endif
+    }
+
+    /// `-devBookHost http://127.0.0.1:54988` — looks books up on a practice
+    /// server instead of Open Library.
+    static let bookHost: URL? = {
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        guard let index = args.firstIndex(of: "-devBookHost"), args.indices.contains(index + 1) else { return nil }
+        return URL(string: args[index + 1])
+        #else
+        return nil
+        #endif
+    }()
 }

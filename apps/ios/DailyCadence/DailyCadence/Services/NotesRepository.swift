@@ -311,7 +311,7 @@ final class NotesRepository {
 
     /// Progress: the details of some kinds of note, without their words and
     /// photos.
-    func fetchLookBack(userId: UUID, types: [NoteType], since: Date) async throws -> [LookBackNote] {
+    func fetchLookBack(userId: UUID, types: [NoteType], since: Date, before: Date = .distantFuture) async throws -> [LookBackNote] {
         try await ensureNoteTypesLoaded()
         struct Row: Decodable {
             let occurred_at: Date?
@@ -340,6 +340,7 @@ final class NotesRepository {
                 .is("deleted_at", value: nil)
                 .is("cancelled_at", value: nil)
                 .gte("occurred_at", value: since)
+                .lt("occurred_at", value: before)
                 .order("occurred_at", ascending: false).order("id")
                 .range(from: from, to: to)
         }
@@ -347,6 +348,76 @@ final class NotesRepository {
             guard let at = row.occurred_at else { return nil }
             return LookBackNote(occurredAt: at, type: type(for: row.type_id), title: row.title ?? "", details: row.details, stat: row.stat)
         }
+    }
+
+    /// Progress: how far runs and walks were, and what was lifted.
+    func fetchMoves(userId: UUID, since: Date, before: Date = .distantFuture) async throws -> [LookBackNote] {
+        try await ensureNoteTypesLoaded()
+        struct Row: Decodable {
+            let id: UUID
+            let occurred_at: Date?
+            let type_id: UUID
+            let title: String?
+            /// Only read for its first words, which stand in for a title.
+            let body: [BodyBlockDTO]
+            let structured_data: StructuredDataDTO?
+
+            enum CodingKeys: CodingKey { case id, occurred_at, type_id, title, body, structured_data }
+
+            init(from decoder: Decoder) throws {
+                let box = try decoder.container(keyedBy: CodingKeys.self)
+                id = try box.decode(UUID.self, forKey: .id)
+                occurred_at = try box.decodeIfPresent(Date.self, forKey: .occurred_at)
+                type_id = try box.decode(UUID.self, forKey: .type_id)
+                title = try box.decodeIfPresent(String.self, forKey: .title)
+                body = (try? box.decodeIfPresent([BodyBlockDTO].self, forKey: .body)) ?? []
+                // One note from a newer version doesn't cost the rest.
+                structured_data = try? box.decode(StructuredDataDTO.self, forKey: .structured_data)
+            }
+        }
+        let ids = try [NoteType.workout, .activity].map(typeId(for:))
+        let rows: [Row] = try await fetchAllPages { from, to in
+            client.from("notes").select("id, occurred_at, type_id, title, body, structured_data")
+                .eq("user_id", value: userId)
+                .in("type_id", values: ids)
+                .is("deleted_at", value: nil)
+                .is("cancelled_at", value: nil)
+                .gte("occurred_at", value: since)
+                .lt("occurred_at", value: before)
+                .order("occurred_at", ascending: false).order("id")
+                .range(from: from, to: to)
+        }
+        return rows.compactMap { row in
+            guard let at = row.occurred_at else { return nil }
+            let body = row.body.compactMap { block -> TextBlock? in
+                if case .paragraph(let text) = block { return .paragraph(text) }
+                return nil
+            }
+            var note = MockNote(id: row.id, occurredAt: at, type: type(for: row.type_id), content: .text(title: row.title ?? "", body: body))
+            if case .workout(let entries, _, let activity, _, let uuid)? = row.structured_data?.payload {
+                (note.workoutEntries, note.workoutActivity, note.healthImportUUID) = (entries, activity, uuid)
+            }
+            note.details = row.structured_data?.details
+            return LookBackNote(move: note)
+        }
+    }
+
+    /// The first photo of each of these notes that has one.
+    func fetchPhotos(userId: UUID, noteIds: [UUID]) async throws -> [UUID: GoalSummary.Photo] {
+        guard !noteIds.isEmpty else { return [:] }
+        struct Row: Decodable {
+            let id: UUID
+            let title: String?
+            let body: [BodyBlockDTO]
+        }
+        let rows: [Row] = try await client.from("notes").select("id, title, body")
+            .eq("user_id", value: userId)
+            .in("id", values: noteIds)
+            .is("deleted_at", value: nil)
+            .execute().value
+        return Dictionary(rows.compactMap { row in
+            row.body.lazy.compactMap { block in if case .media(let media) = block { media.toPayload() } else { nil } }.first.map { (row.id, .init(id: row.id, title: row.title ?? "", media: $0)) }
+        }, uniquingKeysWith: { $1 })
     }
 
     /// Every row of a query, a page at a time. Supabase caps a single
@@ -601,12 +672,13 @@ final class NotesRepository {
         struct ReminderRow: Decodable {
             let id: UUID
             let title: String?
+            let body: Lenient<[BodyBlockDTO]>?
             let occurred_at: Date
             let notification_offsets: [Int]?
         }
         let rows: [ReminderRow] = try await client
             .from("notes")
-            .select("id, title, occurred_at, notification_offsets")
+            .select("id, title, body, occurred_at, notification_offsets")
             .eq("user_id", value: userId)
             .gt("occurred_at", value: Date.now)
             .is("deleted_at", value: nil)
@@ -619,9 +691,15 @@ final class NotesRepository {
             .value
         return rows.compactMap { row in
             guard let offsets = row.notification_offsets, !offsets.isEmpty else { return nil }
+            let body = (row.body?.value ?? []).compactMap { block -> TextBlock? in
+                if case .paragraph(let text) = block { return .paragraph(text) }
+                return nil
+            }
+            let words = ReminderCandidate.words(title: row.title ?? "", body: body)
             return ReminderCandidate(
                 noteId: row.id,
-                title: row.title ?? "",
+                title: words.title,
+                message: words.message,
                 occurredAt: row.occurred_at,
                 notificationOffsets: offsets
             )
@@ -649,7 +727,9 @@ final class NotesRepository {
 
     private func typeId(for type: NoteType) throws -> UUID {
         if case .custom(let id) = type { return id }
-        guard let id = noteTypeIdBySlug[type.rawValue] else {
+        // A server that hasn't been given Reminder yet keeps it as an
+        // Appointment, which is what reminders were before.
+        guard let id = noteTypeIdBySlug[type.rawValue] ?? (type == .reminder ? noteTypeIdBySlug[NoteType.appointment.rawValue] : nil) else {
             throw NotesRepositoryError.unknownNoteTypeSlug(type.rawValue)
         }
         return id

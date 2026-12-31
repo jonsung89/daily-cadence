@@ -287,6 +287,27 @@ struct NoteDraftStoreTests {
         #expect(NoteIdea.all.allSatisfy { $0.id != "trip" || $0.note.textBodyBlocks.filter(\.isMedia).count == 4 })
     }
 
+    @Test func thereAreSixIdeasForEveryTopic() throws {
+        let ideas = NoteIdea.all
+        #expect(Set(ideas.map(\.id)).count == 42)
+        for topic in NoteIdea.Topic.allCases { #expect(ideas.count { $0.topic == topic } == 6) }
+        for idea in ideas {
+            if case .color(let id)? = idea.note.background { #expect(NoteDesignLibrary.shared.designs.contains { $0.id == id } || NoteDesignLibrary.shared.colors.contains { $0.id == id }, "\(id)") }
+            if idea.topic == .reminders {
+                #expect(try #require(idea.preset.occurredAt) > .now)
+                #expect(idea.preset.repeatRule == idea.note.repeatRule)
+            }
+        }
+        // Only photos, with nothing written on them.
+        #expect(ideas.count { $0.note.isMediaNote } == 4)
+        // The example's cover stays behind; how the card looks doesn't.
+        let lamp = try #require(ideas.first { $0.id == "lamp" })
+        #expect(lamp.note.details?.cover?.photo != nil && lamp.preset.details == NoteDetails(cardShows: .cover))
+        let bins = NoteDraftStore()
+        bins.applyPreset(try #require(ideas.first { $0.id == "bins" }).preset)
+        #expect(bins.repeatRule?.kind == .weekly && !bins.notificationOffsets.isEmpty)
+    }
+
     @Test func aPhotoAloneIsEnoughForANote() {
         let store = NoteDraftStore()
         store.insertMedia(MediaPayload(kind: .image, data: Data([1]), aspectRatio: 1))

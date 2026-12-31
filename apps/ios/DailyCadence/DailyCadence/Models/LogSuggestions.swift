@@ -1,7 +1,7 @@
 import Foundation
 
 enum LogSuggestions {
-    private static let defaultTypes: [NoteType] = [.mood, .meal, .workout, .sleep, .activity, .appointment, .book]
+    private static let defaultTypes: [NoteType] = [.mood, .meal, .workout, .sleep, .activity, .reminder, .book]
 
     /// Most used first. `own` are the types the user made: a few of them come
     /// before built-in ones that are used as little.
@@ -16,12 +16,12 @@ enum LogSuggestions {
         for note in recent(notes, now: now) { counts[note.type, default: 0] += 1 }
         var types = Array(candidates.sorted { counts[$0, default: 0] > counts[$1, default: 0] }.prefix(max(0, limit)))
         // Reminders aren't logged after the fact, so they'd never earn a place by count.
-        if !types.isEmpty, !types.contains(.appointment) { types[types.count - 1] = .appointment }
+        if !types.isEmpty, !types.contains(.reminder) { types[types.count - 1] = .reminder }
         return types
     }
 
     static func again(from notes: [MockNote], limit: Int = 6, now: Date = .now) -> [MockNote] {
-        let excludedTypes: Set<NoteType> = [.mood, .sleep, .media, .workout, .appointment]
+        let excludedTypes: Set<NoteType> = [.mood, .sleep, .media, .workout, .reminder, .appointment]
         let excludedTitles: Set<String> = ["", "checklist", "list", "photo", "video"]
         var groups: [RepeatKey: (count: Int, newest: MockNote)] = [:]
         for note in recent(notes, now: now) {

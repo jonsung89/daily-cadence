@@ -23,6 +23,8 @@ struct GoalPreset: Identifiable, Hashable {
 
     /// Shown before "More ideas".
     static let firstShown = 10
+    /// For the small sheet on Today.
+    static let short = ["run", "read", "sleep", "strong", "cook", "family"].compactMap(find)
 
     static let all: [GoalPreset] = [
         .init("run", "Run", "figure.run", .clay, 3, ("run", "runs"), [.run], evening, "A slow lap around the block counts."),

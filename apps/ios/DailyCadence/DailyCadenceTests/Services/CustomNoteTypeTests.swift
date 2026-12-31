@@ -157,6 +157,6 @@ struct CustomNoteTypeTests {
         #expect(LibraryFilter(query: "zucchini").results(in: entries).notes.map(\.type) == [garden.noteType])
         #expect(LibraryFilter(query: "meal").results(in: entries).notes.map(\.type) == [.meal])
         #expect(LibraryFilter().results(in: entries).types == [garden.noteType, .meal])
-        #expect(LogSuggestions.types(from: [], own: [garden.noteType], limit: 3) == [garden.noteType, .mood, .appointment])
+        #expect(LogSuggestions.types(from: [], own: [garden.noteType], limit: 3) == [garden.noteType, .mood, .reminder])
     }
 }

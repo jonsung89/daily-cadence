@@ -16,6 +16,9 @@ extension NoteDetails {
             matching.author = author
             matching.pagesRead = pagesRead
             matching.bookStatus = bookStatus
+            matching.cover = cover
+            matching.pageCount = pageCount
+            matching.cardShows = cover == nil ? nil : cardShows
         default:
             break
         }
@@ -23,7 +26,7 @@ extension NoteDetails {
     }
 
     var resetForRepeat: NoteDetails {
-        NoteDetails(meal: meal, author: author, bookStatus: bookStatus, checklist: checklist?.map { item in
+        NoteDetails(meal: meal, author: author, bookStatus: bookStatus, cover: cover, pageCount: pageCount, cardShows: cardShows, checklist: checklist?.map { item in
             var item = item
             item.isDone = false
             return item

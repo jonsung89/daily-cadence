@@ -320,61 +320,81 @@ struct NoteCard: View {
                         ReminderHeaderRow(state: state, repeatRule: repeatRule, size: .compact,
                                           foreground: cardForeground)
                     }
-                    if !title.isEmpty || (type == .mood && details?.mood != nil) {
-                        HStack(spacing: 7) {
-                            if type == .mood, let mood = details?.mood {
-                                MoodFace(mood: mood, size: moodSize)
-                                    .accessibilityHidden(true)
-                            }
-                            Text(title)
-                                .font(titleStyle.resolvedFont(defaultFontId: "inter", size: 16, weight: .semibold))
-                                .foregroundStyle(titleStyle.resolvedColor(default: cardForeground.primary))
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    if let summary = details?.summary(for: type, title: title) {
-                        Text(summary)
-                            .font(.DS.small)
-                            .foregroundStyle(cardForeground.secondary)
+                    if details?.showsOnlyCover(type) == true {
+                        BookCoverCard(title: title, details: details, height: 224, maxWidth: 190).padding(.vertical, 8)
+                    } else {
+                        BookCardHeading(title: title, details: details, type: type, height: 104, maxWidth: 96) { heading }
                     }
                 }
             }
-            NoteBodyView(
-                segments: textBlocks.segments(wrapsText: !dynamicTypeSize.isAccessibilitySize),
-                foreground: cardForeground, noteId: noteId, mediaTapHandler: mediaTapHandler, onOpen: onTap,
-                bleed: 14
-            )
-            if hasLog {
-                CardOpenArea(action: onTap) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        if !workoutEntries.isEmpty || workoutActivity != nil || workoutDurationSeconds != nil {
-                            WorkoutSummaryView(
-                                entries: workoutEntries,
-                                accentColor: type.color,
-                                maxRows: 4,
-                                foreground: cardForeground,
-                                durationSeconds: workoutDurationSeconds,
-                                activity: workoutActivity == title ? nil : workoutActivity,
-                                effort: workoutEffort
-                            )
-                            .padding(.top, 2)
-                        }
-                        if let health = details?.health {
-                            HealthSummaryView(health: health, showsLength: workoutDurationSeconds == nil, foreground: cardForeground)
-                        } else if isHealthImport {
-                            HealthImportChip(foreground: cardForeground)
-                        }
-                    }
-                }
-            }
-            if let noteId, let items = details?.checklist, !items.isEmpty {
-                ChecklistView(noteId: noteId, items: items, maxRows: 5, foreground: cardForeground)
-            }
+            if details?.showsOnlyCover(type) != true { writing }
             GoalTags(noteId: noteId, occurredAt: occurredAt)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .frame(minHeight: background.minCardHeight(150), alignment: .top)
+    }
+
+    @ViewBuilder
+    private var heading: some View {
+        let summary = details?.summary(for: type, title: title)
+        if !title.isEmpty || summary != nil || (type == .mood && details?.mood != nil) {
+            VStack(alignment: .leading, spacing: 4) {
+                if !title.isEmpty || (type == .mood && details?.mood != nil) {
+                    HStack(spacing: 7) {
+                        if type == .mood, let mood = details?.mood {
+                            MoodFace(mood: mood, size: moodSize)
+                                .accessibilityHidden(true)
+                        }
+                        Text(title)
+                            .font(titleStyle.resolvedFont(defaultFontId: "inter", size: 16, weight: .semibold))
+                            .foregroundStyle(titleStyle.resolvedColor(default: cardForeground.primary))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if let summary {
+                    Text(summary)
+                        .font(.DS.small)
+                        .foregroundStyle(cardForeground.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder
+    private var writing: some View {
+        NoteBodyView(
+            segments: textBlocks.segments(wrapsText: !dynamicTypeSize.isAccessibilitySize),
+            foreground: cardForeground, noteId: noteId, mediaTapHandler: mediaTapHandler, onOpen: onTap,
+            bleed: 14
+        )
+        if hasLog {
+            CardOpenArea(action: onTap) {
+                VStack(alignment: .leading, spacing: 4) {
+                    if !workoutEntries.isEmpty || workoutActivity != nil || workoutDurationSeconds != nil {
+                        WorkoutSummaryView(
+                            entries: workoutEntries,
+                            accentColor: type.color,
+                            maxRows: 4,
+                            foreground: cardForeground,
+                            durationSeconds: workoutDurationSeconds,
+                            activity: workoutActivity == title ? nil : workoutActivity,
+                            effort: workoutEffort
+                        )
+                        .padding(.top, 2)
+                    }
+                    if let health = details?.health {
+                        HealthSummaryView(health: health, showsLength: workoutDurationSeconds == nil, foreground: cardForeground)
+                    } else if isHealthImport {
+                        HealthImportChip(foreground: cardForeground)
+                    }
+                }
+            }
+        }
+        if let noteId, let items = details?.checklist, !items.isEmpty {
+            ChecklistView(noteId: noteId, items: items, maxRows: 5, foreground: cardForeground)
+        }
     }
 
     // MARK: - Media scaffold (full-bleed media + caption-below)

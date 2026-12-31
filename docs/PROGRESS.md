@@ -1,6 +1,8 @@
 # DailyCadence — Progress
 
-**Last updated:** 2026-12-31
+**Last updated:** 2026-12-31. Books have covers from Open Library, Progress counts every year with or without a goal, there are 42 ideas, and Reminder is its own note type. Reviewed in pull request 7. Migration `20270102000001_add_reminder_note_type.sql` is applied to the live database. **Before a release:** check that Open Library is fine with how many people will use it. Update every phone before adding covers: builds up to 8 drop a book's cover when they edit that note. A cover photo of your own is kept inside the note (about 10 to 40 KB) and comes down with every list; moving it to photo storage is easier before launch than after.
+
+**Previous update:** 2026-12-31. Goals left Today: no rings there, one small line a few times a year instead, and a chart per goal at the top of Progress. On `claude/goal-lines`, which builds on PR #6. Not committed. Migration `20270101000001_app_words.sql` is applied to the live database and empty, so the app uses its own wording until a row is added.
 
 **Previous update:** 2026-12-30. Goals, the island, the new year choices and wide layouts merged to `main` in PR #5.
 

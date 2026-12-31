@@ -47,7 +47,7 @@ final class TimelineStore {
     /// to today; changed via `selectDate(_:)` / `goToPreviousDay()` / etc.
     /// Always normalized to `Calendar.current.startOfDay(for:)` so reads
     /// in views compare cleanly across re-renders.
-    private(set) var selectedDate: Date = Calendar.current.startOfDay(for: .now)
+    private(set) var selectedDate: Date = DevFlags.today ?? Calendar.current.startOfDay(for: .now)
 
     /// Phase F.1.2.midnight — observable source of truth for "what is
     /// today's local-calendar day." Views that ask "is X today?" read
@@ -71,7 +71,7 @@ final class TimelineStore {
     /// `selectedDate` moves along only when it was on today. Someone who left
     /// the app on Today overnight expects this morning's note to land on this
     /// morning; someone reading last Tuesday stays there.
-    private(set) var currentDay: Date = Calendar.current.startOfDay(for: .now)
+    private(set) var currentDay: Date = DevFlags.today ?? Calendar.current.startOfDay(for: .now)
 
     /// `true` once a load has completed for the **current** `selectedDate`.
     /// Reset to `false` on every `selectDate(_:)` so the skeleton shows
@@ -95,8 +95,8 @@ final class TimelineStore {
     var notice: Notice?
 
     enum Notice: Equatable {
-        /// A goal was checked off on this day, with nothing written about it.
-        case checkedOff(Goal, Date)
+        /// A new goal, which shows on Goals and not here.
+        case goalAdded(Goal)
         /// The note belongs to a different day than the one on screen.
         case savedToOtherDay(Date)
         case deleted(MockNote)
@@ -225,7 +225,7 @@ final class TimelineStore {
     /// write in `withAnimation` lets every observer (date header, Today
     /// pill, week strip) crossfade / slide rather than snap.
     func refreshCurrentDay() {
-        let actualDay = Calendar.current.startOfDay(for: .now)
+        let actualDay = DevFlags.today ?? Calendar.current.startOfDay(for: .now)
         guard actualDay != currentDay else { return }
         log.info("currentDay rollover: \(self.currentDay) → \(actualDay)")
         let wasOnToday = selectedDate == currentDay
@@ -466,6 +466,7 @@ final class TimelineStore {
             $0.needsInsert = true
         }
         GoalStore.shared.noteSaved(note, choices: goals)
+        ProgressStore.shared.noteChanged(on: [note.occurredAt])
         announceIfElsewhere(note)
     }
 
@@ -502,6 +503,7 @@ final class TimelineStore {
             if losesPosition { change.status.position = .clear }
         }
         GoalStore.shared.noteSaved(updated, replacing: previous, choices: goals)
+        ProgressStore.shared.noteChanged(on: [previous?.occurredAt, updated.occurredAt])
         if previous.flatMap(day(of:)) != day(of: updated) { announceIfElsewhere(updated) }
     }
 
@@ -613,6 +615,7 @@ final class TimelineStore {
         }
         Task { await LocalReminderScheduler.shared.cancel(noteId: noteId) }
         GoalStore.shared.noteRemoved(removed)
+        ProgressStore.shared.noteChanged(on: [removed.occurredAt])
         notice = .deleted(removed)
     }
 
@@ -624,6 +627,7 @@ final class TimelineStore {
         PinStore.shared.forget(card.id)
         record(card.id) { $0.status.merge(.deleted(true)) }
         GoalStore.shared.noteRemoved(card)
+        ProgressStore.shared.noteChanged(on: [card.occurredAt])
     }
 
     /// Brings a deleted note back, from the undo toast or Recently Deleted.
@@ -645,6 +649,7 @@ final class TimelineStore {
             change.status.merge(.positioned(note.position))
         }
         GoalStore.shared.noteSaved(note)
+        ProgressStore.shared.noteChanged(on: [note.occurredAt])
         announceIfElsewhere(note)
     }
 
@@ -766,6 +771,7 @@ final class TimelineStore {
         if var note = findLoadedNote(by: noteId) {
             status.apply(to: &note)
             show(note)
+            ProgressStore.shared.noteChanged(on: [note.occurredAt])
         }
         record(noteId) { $0.status.merge(status) }
     }
@@ -886,9 +892,12 @@ final class TimelineStore {
                   note.completedAt == nil, note.cancelledAt == nil,
                   !note.notificationOffsets.isEmpty
             else { return nil }
+            // Not `timelineTitle`: older kinds of note have no text of their own.
+            let words = ReminderCandidate.words(title: note.cardTitle, body: note.textBodyBlocks)
             return ReminderCandidate(
                 noteId: id,
-                title: note.timelineTitle,
+                title: words.title,
+                message: words.message,
                 occurredAt: occurredAt,
                 notificationOffsets: note.notificationOffsets
             )
