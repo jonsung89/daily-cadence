@@ -570,12 +570,16 @@ final class GoalStore {
                 // These numbers are newer than the days kept here, apart from
                 // what couldn't be sent.
                 storedMonths = storedMonths.filter { month in unsentDays.keys.contains { $0.day.monthStart == month } }
+                let outdated = dropOutdatedMonths(before: start)
                 hasLoaded = true
                 loadFailed = false
                 countEarlyNotes()
                 store()
                 onChange()
-                Task { await settle() }
+                Task {
+                    await settle()
+                    for month in outdated { await loadMonth(containing: month.date()) }
+                }
                 return
             } catch {
                 guard self.userId == userId, !Task.isCancelled else { return }
@@ -586,6 +590,25 @@ final class GoalStore {
         }
         // Too much going on to get a clean answer. `retry` asks again.
         loadFailed = true
+    }
+
+    /// Lets go of older days kept here that no longer add up to the server's
+    /// numbers, because another iPhone changed them. Months with something
+    /// unsent stay as they are until it's sent. Returns the months to fetch
+    /// again.
+    private func dropOutdatedMonths(before start: CalendarDay) -> [CalendarDay] {
+        var here = Dictionary(uniqueKeysWithValues: loadedMonths.filter { $0 < start }.map { ($0, [UUID: Int]()) })
+        for (goalId, days) in completions {
+            for day in days.keys where day < start { here[day.monthStart, default: [:]][goalId, default: 0] += 1 }
+        }
+        var there: [CalendarDay: [UUID: Int]] = [:]
+        for month in months where month.daysDone > 0 { there[month.month, default: [:]][month.goalId] = month.daysDone }
+        let unsent = Set(unsentDays.keys.map(\.day.monthStart))
+        let outdated = Set(here.keys.filter { !unsent.contains($0) && here[$0] != there[$0] ?? [:] })
+        guard !outdated.isEmpty else { return [] }
+        completions = completions.mapValues { days in days.filter { !outdated.contains($0.key.monthStart) } }
+        loadedMonths.subtract(outdated)
+        return outdated.sorted(by: >)
     }
 
     /// Fetches the days of an older month, for Calendar.

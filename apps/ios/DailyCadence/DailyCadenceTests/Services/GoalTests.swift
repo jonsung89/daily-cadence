@@ -460,6 +460,33 @@ struct GoalStoreTests {
         #expect(reopened.counts(from: day.monthStart)[goal.id, default: 0] == 0)
     }
 
+    @Test(arguments: [true, false])
+    func anOldDayChangedOnAnotherPhoneIsCorrected(_ reopens: Bool) async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let goal = Goal(name: "Run", createdAt: Calendar.current.date(byAdding: .month, value: -6, to: .now)!)
+        let month = CalendarDay.today.monthStart.adding(-100).monthStart, kept = month.adding(1), gone = month.adding(2)
+        func done(_ day: CalendarDay) -> GoalCompletion { GoalCompletion(goalId: goal.id, day: day, noteId: nil, byHand: true) }
+        server.goals[goal.id] = goal
+        server.days[goal.id] = [kept: done(kept), gone: done(gone)]
+        server.months = [GoalMonth(goalId: goal.id, month: month, daysDone: 2)]
+        var store = makeStore(root: root)
+        await store.load(userId: userId)
+        await store.loadMonth(containing: month.date())
+        #expect(store.total(goal.id) == 2)
+        store.flush()
+
+        server.days[goal.id]?[gone] = nil
+        server.months = [GoalMonth(goalId: goal.id, month: month, daysDone: 1)]
+        if reopens { store = makeStore(root: root) }
+        await store.load(userId: userId)
+        #expect(store.total(goal.id) == 1 && store.counts(from: month)[goal.id] == 1)
+        // The right days come back without anyone asking for the month.
+        for _ in 0..<200 where !store.isDone(goal.id, on: kept) { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(store.isDone(goal.id, on: kept) && !store.isDone(goal.id, on: gone))
+        #expect(store.total(goal.id) == 1)
+    }
+
     @Test func addingANoteToAnOldDayKeepsWhatWasThere() async throws {
         let (store, goal, first, day) = await oldDay()
         let second = run("Evening run", at: day.date().addingTimeInterval(3600))
