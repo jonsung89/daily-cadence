@@ -25,6 +25,8 @@ final class GoalStore {
     private(set) var hasLoaded = false
     /// The last fetch failed, so an empty list may not be the whole story.
     private(set) var loadFailed = false
+    /// Goes up with every fetch that worked.
+    @ObservationIgnored private var loads = 0
 
     private var completions: [UUID: [CalendarDay: GoalCompletion]] = [:]
     /// Counts for months whose days haven't been fetched.
@@ -88,6 +90,13 @@ final class GoalStore {
         let at: Date
     }
     @ObservationIgnored private var earlyNotes: [EarlyNote] = []
+    private struct NoteGoal: Hashable, Codable {
+        let noteId: UUID
+        let goalId: UUID
+    }
+    /// Goals the user turned off for a note. It doesn't count for them, even
+    /// when the note that did is deleted.
+    @ObservationIgnored private var turnedOff: Set<NoteGoal> = []
     @ObservationIgnored private var isSettling = false
     /// Goes up with every change and every confirmed send.
     @ObservationIgnored private var revision = 0
@@ -244,7 +253,8 @@ final class GoalStore {
     }
 
     func uncheck(_ goalId: UUID, on day: CalendarDay) {
-        guard isDone(goalId, on: day) else { return }
+        guard let completion = completion(goalId, on: day) else { return }
+        if let noteId = completion.noteId { turnedOff.insert(NoteGoal(noteId: noteId, goalId: goalId)) }
         completions[goalId]?[day] = nil
         // Asked for by the user, whatever the server has.
         unconfirmed.remove(GoalDay(goalId: goalId, day: day))
@@ -265,6 +275,12 @@ final class GoalStore {
             // Back from Recently Deleted before anyone looked.
             detachments.removeAll { $0.noteId == note.id && $0.key.day == day }
         }
+
+        for (goalId, isOn) in choices {
+            let pair = NoteGoal(noteId: note.id, goalId: goalId)
+            if isOn { turnedOff.remove(pair) } else { turnedOff.insert(pair) }
+        }
+        if !choices.isEmpty { store() }
 
         for goal in goals { count(note, replacing: previous, for: goal, choice: choices[goal.id]) }
     }
@@ -301,6 +317,10 @@ final class GoalStore {
             let matched = previous?.happened != nil && couldCount
             if counts, !matched || wasTaken {
                 guard let day, !goal.isPaused, day >= goal.firstDay else { return }
+                let pair = NoteGoal(noteId: note.id, goalId: goal.id)
+                // Turned off for it, and it's still the same kind of note.
+                guard !turnedOff.contains(pair) || (previous != nil && !couldCount) else { return }
+                turnedOff.remove(pair)
                 attach(note.id, to: goal, on: day)
             } else if matched, !counts, let day {
                 detach(note.id, from: goal, on: day)
@@ -369,6 +389,7 @@ final class GoalStore {
         guard let notes = notes ?? notesOn(day.date()) else { return detachLater(noteId, from: goal, on: day) }
         let other = notes.first {
             $0.id != noteId && goal.counts($0) && happenedDay($0, now: .now) == day
+                && !turnedOff.contains(NoteGoal(noteId: $0.id, goalId: goal.id))
         }
         completion.noteId = other?.id
         if other != nil || completion.byHand {
@@ -573,6 +594,7 @@ final class GoalStore {
                 let outdated = dropOutdatedMonths(before: start)
                 hasLoaded = true
                 loadFailed = false
+                loads += 1
                 countEarlyNotes()
                 store()
                 onChange()
@@ -590,6 +612,19 @@ final class GoalStore {
         }
         // Too much going on to get a clean answer. `retry` asks again.
         loadFailed = true
+    }
+
+    /// Fetches everything again, after a fetch that's already running. False
+    /// when the server couldn't be reached.
+    func loadLatest() async -> Bool {
+        guard let userId else { return false }
+        while isLoading {
+            guard (try? await Task.sleep(for: .milliseconds(50))) != nil else { return false }
+        }
+        guard self.userId == userId else { return false }
+        let before = loads
+        await load(userId: userId)
+        return self.userId == userId && loads != before
     }
 
     /// Lets go of older days kept here that no longer add up to the server's
@@ -679,6 +714,7 @@ final class GoalStore {
         var unconfirmed: Set<GoalDay>?
         var earlyNotes: [EarlyNote]?
         var loadedMonths: Set<CalendarDay>?
+        var turnedOff: Set<NoteGoal>?
     }
 
     /// Switches to `userId` and reads back their goals from this iPhone.
@@ -700,6 +736,7 @@ final class GoalStore {
             unconfirmed = saved.unconfirmed ?? []
             earlyNotes = saved.earlyNotes ?? []
             storedMonths = saved.loadedMonths ?? []
+            turnedOff = saved.turnedOff ?? []
         } catch {
             log.error("Unreadable goals file: \(error.localizedDescription)")
         }
@@ -733,6 +770,7 @@ final class GoalStore {
         detachments = []
         unconfirmed = []
         earlyNotes = []
+        turnedOff = []
         deleted = [:]
         hasLoaded = false
         loadFailed = false
@@ -756,7 +794,7 @@ final class GoalStore {
             goals: goals, deleted: Array(deleted.values), completions: completions.values.flatMap(\.values),
             months: months, unsentGoals: Set(unsentGoals.keys), unsentDays: Set(unsentDays.keys),
             detachments: detachments, unconfirmed: unconfirmed, earlyNotes: earlyNotes,
-            loadedMonths: loadedMonths.union(storedMonths)
+            loadedMonths: loadedMonths.union(storedMonths), turnedOff: turnedOff
         )
         do {
             let encoder = PropertyListEncoder()

@@ -69,13 +69,14 @@ struct IslandScreen: View {
         .sheet(isPresented: Binding(get: { review != nil }, set: { if !$0 { review = nil } })) {
             if let review {
                 YearReviewScreen(year: review, next: review == store.current?.year ? store.nextYear() : nil) { coming in
-                    store.sail(with: coming)
+                    guard await store.moveOn(with: coming) else { return false }
                     hasArrived = store.current?.hasLook == true
                     look(.far)
                     Task {
                         try? await Task.sleep(for: .seconds(1.6))
                         look(.home)
                     }
+                    return true
                 }
             }
         }

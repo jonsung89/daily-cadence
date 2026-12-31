@@ -177,9 +177,15 @@ private final class NoGoalServer: GoalServer {
     func save(_ goal: Goal, userId: UUID) async throws {}
     func save(_ completion: GoalCompletion, userId: UUID) async throws {}
     func remove(_ goalId: UUID, day: CalendarDay, userId: UUID) async throws {}
-    func fetchGoals(userId: UUID) async throws -> [Goal] { [] }
+    var goals: [Goal] = []
+    var months: [GoalMonth] = []
+    var isDown = false
+    func fetchGoals(userId: UUID) async throws -> [Goal] {
+        if isDown { throw URLError(.notConnectedToInternet) }
+        return goals
+    }
     func fetchCompletions(userId: UUID, from start: CalendarDay, to end: CalendarDay?) async throws -> [GoalCompletion] { [] }
-    func fetchMonths(userId: UUID) async throws -> [GoalMonth] { [] }
+    func fetchMonths(userId: UUID) async throws -> [GoalMonth] { months }
 }
 
 @MainActor
@@ -314,6 +320,33 @@ struct IslandStoreTests {
         #expect(store.islands[0].isFinished)
         #expect(store.current?.look == old.look && store.current?.hasLook == true)
         #expect(store.current?.built.isEmpty == true)
+    }
+
+    /// Days done on another iPhone since this one last looked.
+    @Test func movingOnCountsTheLatestDaysFirst() async {
+        let goalServer = NoGoalServer(), run = goal("Run"), read = goal("Read"), draw = goal("Draw")
+        // Long enough ago that only the month's count is fetched.
+        let old = CalendarDay.today.year - 1, june = CalendarDay("\(old)-06-01")!, january = CalendarDay("\(old + 1)-01-01")!
+        goalServer.goals = [run, read]
+        goalServer.months = [GoalMonth(goalId: run.id, month: june, daysDone: 2)]
+        let goals = GoalStore(root: nil, server: goalServer)
+        let store = IslandStore(root: root, server: server, goals: { goals })
+        await goals.load(userId: user)
+        store.open(for: user)
+        server.stored[old] = Island(year: old, start: CalendarDay("\(old)-01-01")!, name: "Clover", seed: 7)
+        await store.load(userId: user)
+        #expect(store.current?.tasks == 2)
+
+        goalServer.goals.append(draw)
+        goalServer.months = [GoalMonth(goalId: run.id, month: june, daysDone: 5)]
+        goalServer.isDown = true
+        #expect(await !store.moveOn(with: [run.id], today: january))
+        #expect(store.islands.count == 1 && !store.islands[0].isFinished && goals.paused.isEmpty)
+        goalServer.isDown = false
+        #expect(await store.moveOn(with: [run.id], today: january))
+        #expect(store.islands[0].isFinished && store.islands[0].tasks == 5)
+        #expect(goals.paused.map(\.id) == [read.id], "Nobody chose to leave the new one behind")
+        #expect(Set(store.current!.plots.map(\.goalId)) == [run.id, draw.id])
     }
 
     @Test func onlyTheChosenGoalsGoOnToTheNewYear() async {

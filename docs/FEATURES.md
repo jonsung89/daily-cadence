@@ -693,7 +693,7 @@ Trash button in Library's toolbar. Deleted notes, most recent first, each with *
 - **Notes from before the goals have loaded,** such as Apple Health workouts brought in right after signing in, count once the goals are here.
 - **"Photos and videos"** counts a photo post, and any note with a photo or video attached.
 - **"Any workout"** includes workouts Apple Health brought in or matched, though those cards are Activity notes.
-- **Deleting, moving or changing an older note** takes back its day too. If that month isn't on the phone, it's fetched first, or once there's a connection. A day checked by hand, or that another note counts for, stays.
+- **Deleting, moving or changing an older note** takes back its day too. If that month isn't on the phone, it's fetched first, or once there's a connection. A day checked by hand, or that another note counts for, stays. A note turned off for a goal never takes over the day. That choice is kept on the iPhone it was made on.
 - **Adding a note to an older day, or checking it off,** keeps what was already there: the first note still counts, and a check by hand stays when the note is deleted.
 - **Goals tab:** the island, then each goal with its ring and week. A goal's page has the week, plan, last five weeks, the latest days and what counts. Pause, edit and delete are there. Deleting keeps notes.
 - **On a wide screen** the island fills the whole Goals tab and the goals float over its right side, so checking one off and watching it land happen together. See "Wide screens".
@@ -742,7 +742,7 @@ One island per person per year, shared by every goal.
 - **The little person** has body, face, hair, clothes and extras, changeable anytime. They water, hammer and do other things that depend on the weather and time of day.
 - **Sky:** day, night and season follow the phone's clock and time zone. Weather is made up from the date. No location is used.
 - Tap a tree, a build or the person for details. Pinch to zoom, drag to turn. VoiceOver reads a description. Reduce Motion keeps the camera and person still.
-- **A new year:** look back at the old one (tasks, busiest month, per goal, what was built), then choose which goals come along and start a new island. Every goal in progress starts switched on, and paused ones start off. Turning one off pauses it when they sail, with its history kept. New goals can be added there. Old islands can still be visited. One begun in December is for the year ahead. What was done for a goal counts on the island of that year, even if the goal is deleted.
+- **A new year:** look back at the old one (tasks, busiest month, per goal, what was built), then choose which goals come along and start a new island. Every goal in progress starts switched on, and paused ones start off. Turning one off pauses it when they sail, with its history kept. New goals can be added there. Sailing fetches the latest goal days first, since the old island's count is final after that, so it needs a connection. Old islands can still be visited. One begun in December is for the year ahead. What was done for a goal counts on the island of that year, even if the goal is deleted.
 - **A spot for each goal:** a goal gets its spot when it's in progress. A paused one keeps the spot it has but doesn't get one on a new island until it's resumed. One waiting for January 1 gets its spot on the new year's island.
 - Settings → Goals → **Show my island** hides it. It keeps growing.
 
@@ -754,7 +754,7 @@ One island per person per year, shared by every goal.
 
 Looks back, with or without a goal. It only shows what's been logged, so someone who never lifts doesn't see Strength.
 
-- **Strength:** the six most recently logged exercises as chips (it remembers the last pick), the best set of the last four weeks it was done, the change since the start of the last year, and a line chart. A lighter day doesn't read as a step back. If the chart can't load, it says so with Try again. **All exercises** is a searchable list.
+- **Strength:** the six most recently logged exercises as chips (it remembers the last pick), the best set of the last four weeks it was done, the change since the start of the last year, and a line chart. A lighter day doesn't read as a step back. If the chart can't load, it says so with Try again. **All exercises** is a searchable list of everything ever logged.
 - **Tiles**, the last 30 days next to the 30 before: sleep, steps, workouts, mood, books, days you wrote, resting heart rate, active energy. Averages are compared only with 5 or more days in both months. Steps and energy leave out today. Something logged in the last year but not in the last 30 days keeps its tile, which says when the last entry was and opens on the shortest stretch that shows it.
 - **Each tile opens a history:** Month (days), 3 months (weeks) or Year (months). Touch the chart for one bar.
 - **Mood pattern:** one line such as "Usually better on days you work out", from the last 90 days. It needs 6 days with and 6 without, and half a step of difference on the five-step scale.

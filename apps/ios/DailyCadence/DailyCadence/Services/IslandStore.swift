@@ -132,6 +132,18 @@ final class IslandStore {
         return today.year
     }
 
+    /// Fetches the latest goal days, then sails. The old island's count is
+    /// final after that, so it can't be made from what this iPhone happened
+    /// to have. False, with nothing changed, when they can't be fetched.
+    func moveOn(with coming: Set<UUID>, today: CalendarDay? = nil) async -> Bool {
+        let store = goals(), userId = userId, known = Set(store.goals.map(\.id))
+        guard await store.loadLatest(), !Task.isCancelled, self.userId == userId else { return false }
+        // Added on another iPhone, so nobody chose to leave them behind.
+        let new = store.goals.filter { !$0.isPaused && !known.contains($0.id) }.map(\.id)
+        sail(with: coming.union(new), today: today ?? .today)
+        return true
+    }
+
     /// Leaves this island as it is and starts the next one, with the same
     /// little person. Only the goals in `coming` go on. The others are paused,
     /// with everything done for them kept.

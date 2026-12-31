@@ -200,6 +200,33 @@ struct GoalStoreTests {
         #expect(store.completion(goal.id, on: .today)?.noteId == second.id)
     }
 
+    @Test func aNoteTurnedOffForAGoalStaysOffWhenAnotherIsDeleted() {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let off = run(), second = run("Evening run"), goal = runGoal
+        var store = makeStore(root: root, notes: [off])
+        store.save(goal)
+        store.noteSaved(off, choices: [goal.id: false])
+        store.noteSaved(second)
+        #expect(store.completion(goal.id, on: .today)?.noteId == second.id)
+        store.flush()
+        // The app starts again.
+        store = makeStore(root: root, notes: [off])
+        store.noteRemoved(second)
+        #expect(!store.isDone(goal.id, on: .today))
+        // Deleted and brought back, it's still off.
+        store.noteRemoved(off)
+        store.noteSaved(off)
+        #expect(!store.isDone(goal.id, on: .today))
+        store.noteSaved(off, replacing: off, choices: [goal.id: true])
+        #expect(store.completion(goal.id, on: .today)?.noteId == off.id)
+        // Unchecking the day turns that note off too.
+        store.uncheck(goal.id, on: .today)
+        store.noteSaved(second)
+        store.noteRemoved(second)
+        #expect(!store.isDone(goal.id, on: .today))
+    }
+
     @Test func whatHasNotHappenedDoesNotCount() {
         let store = makeStore(), goal = runGoal
         let planned = run(at: .now.addingTimeInterval(3 * 86_400))

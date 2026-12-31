@@ -5,8 +5,8 @@ struct YearReviewScreen: View {
     let year: Int
     /// The year to move on to, when this one just ended.
     let next: Int?
-    /// Moves on with these goals.
-    let onSail: (Set<UUID>) -> Void
+    /// Moves on with these goals. False when that needs a connection.
+    let onSail: (Set<UUID>) async -> Bool
 
     @Environment(\.dismiss) private var dismiss
 
@@ -32,8 +32,9 @@ struct YearReviewScreen: View {
                     NewYearFooter(note: "You can visit this island anytime.") {
                         NavigationLink {
                             NewYearGoals(year: next) { coming in
+                                guard await onSail(coming) else { return false }
                                 dismiss()
-                                onSail(coming)
+                                return true
                             }
                         } label: {
                             NewYearButtonLabel("Choose goals for \(String(next))")
@@ -124,8 +125,10 @@ struct YearReviewScreen: View {
 /// Which goals go on to the next island. The rest are paused.
 private struct NewYearGoals: View {
     let year: Int
-    let onSail: (Set<UUID>) -> Void
+    let onSail: (Set<UUID>) async -> Bool
 
+    @State private var sailing: Task<Void, Never>?
+    @State private var hasFailed = false
     /// The ones turned off. New goals aren't in it, so they come along.
     @State private var staying: Set<UUID> = Set(GoalStore.shared.paused.map(\.id))
     @State private var isAdding = false
@@ -167,10 +170,23 @@ private struct NewYearGoals: View {
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
             NewYearFooter(note: note(goals)) {
-                Button { onSail(Set(goals.map(\.id)).subtracting(staying)) } label: { NewYearButtonLabel("Sail to \(String(year))") }
+                Button { sail(with: Set(goals.map(\.id)).subtracting(staying)) } label: {
+                    NewYearButtonLabel("Sail to \(String(year))", isWorking: sailing != nil)
+                }
+                .disabled(sailing != nil)
             }
         }
+        // Closing it calls it off.
+        .onDisappear { sailing?.cancel() }
         .sheet(isPresented: $isAdding) { NewGoalSheet() }
+    }
+
+    private func sail(with coming: Set<UUID>) {
+        hasFailed = false
+        sailing = Task {
+            hasFailed = !(await onSail(coming)) && !Task.isCancelled
+            sailing = nil
+        }
     }
 
     private func row(_ goal: Goal) -> some View {
@@ -190,6 +206,7 @@ private struct NewYearGoals: View {
     }
 
     private func note(_ goals: [Goal]) -> String {
+        if hasFailed { return "Couldn't get your latest goal days. Check your connection and try again." }
         if goals.isEmpty { return "You can add a goal anytime." }
         let pausing = goals.count { !$0.isPaused && staying.contains($0.id) }
         switch pausing {
@@ -223,10 +240,13 @@ private struct NewYearFooter<Action: View>: View {
 
 private struct NewYearButtonLabel: View {
     let title: String
-    init(_ title: String) { self.title = title }
+    var isWorking = false
+    init(_ title: String, isWorking: Bool = false) { (self.title, self.isWorking) = (title, isWorking) }
 
     var body: some View {
         Text(title)
+            .opacity(isWorking ? 0 : 1)
+            .overlay { if isWorking { ProgressView().tint(Color.DS.fgOnAccent) } }
             .font(.DS.sans(size: 16, weight: .semibold))
             .foregroundStyle(Color.DS.fgOnAccent)
             .frame(maxWidth: .infinity, minHeight: 50)
