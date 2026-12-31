@@ -307,7 +307,7 @@ struct TimelineScreen: View {
                         header
                             .padding(.horizontal, 16)
 
-                        if !GoalStore.shared.active.isEmpty {
+                        if !GoalStore.shared.active(on: CalendarDay(TimelineStore.shared.selectedDate)).isEmpty {
                             GoalRingsRow(
                                 day: CalendarDay(TimelineStore.shared.selectedDate),
                                 onWrite: writeAbout, onOpen: onOpenGoal, onCheckOff: announceCheckOff
@@ -404,7 +404,7 @@ struct TimelineScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 header
-                if !GoalStore.shared.active.isEmpty {
+                if !GoalStore.shared.active(on: CalendarDay(TimelineStore.shared.selectedDate)).isEmpty {
                     GoalRingsList(
                         day: CalendarDay(TimelineStore.shared.selectedDate),
                         onWrite: writeAbout, onOpen: onOpenGoal, onCheckOff: announceCheckOff

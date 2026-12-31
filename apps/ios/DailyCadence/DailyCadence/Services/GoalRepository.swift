@@ -106,6 +106,7 @@ private struct GoalRow: Codable {
     var counts: [String]
     var reminder_minutes: Int?
     var plan: GoalPlan?
+    var starts_on: String?
     var created_at: Date
     var paused_at: Date?
     var deleted_at: Date?
@@ -122,6 +123,7 @@ private struct GoalRow: Codable {
         counts = goal.counts.map(\.rawValue).sorted()
         reminder_minutes = goal.reminderMinutes
         plan = goal.plan
+        starts_on = goal.startsOn?.string
         created_at = goal.createdAt
         paused_at = goal.pausedAt
         deleted_at = goal.deletedAt
@@ -142,6 +144,7 @@ private struct GoalRow: Codable {
         try c.encode(counts, forKey: .counts)
         try c.encode(reminder_minutes, forKey: .reminder_minutes)
         try c.encode(plan, forKey: .plan)
+        try c.encode(starts_on, forKey: .starts_on)
         try c.encode(created_at, forKey: .created_at)
         try c.encode(paused_at, forKey: .paused_at)
         try c.encode(deleted_at, forKey: .deleted_at)
@@ -152,7 +155,7 @@ private struct GoalRow: Codable {
             id: id, preset: preset, name: name, symbol: symbol, color: GoalColor(rawValue: color) ?? .sage,
             timesPerWeek: times_per_week, weekdays: Set(weekdays),
             counts: Set(counts.compactMap(GoalSource.init(rawValue:))), reminderMinutes: reminder_minutes, plan: plan,
-            createdAt: created_at, pausedAt: paused_at, deletedAt: deleted_at
+            startsOn: starts_on.flatMap { CalendarDay($0) }, createdAt: created_at, pausedAt: paused_at, deletedAt: deleted_at
         )
     }
 }

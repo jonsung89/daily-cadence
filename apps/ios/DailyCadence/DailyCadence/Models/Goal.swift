@@ -23,6 +23,8 @@ struct Goal: Identifiable, Hashable, Codable {
     var reminderMinutes: Int?
     /// How to get there, for goals that have a plan.
     var plan: GoalPlan?
+    /// The first day it counts, when it was set up ahead of time.
+    var startsOn: CalendarDay?
     var createdAt: Date
     var pausedAt: Date?
     var deletedAt: Date?
@@ -30,7 +32,8 @@ struct Goal: Identifiable, Hashable, Codable {
     init(
         id: UUID = UUID(), preset: String? = nil, name: String, symbol: String = "target",
         color: GoalColor = .sage, timesPerWeek: Int = 3, weekdays: Set<Int> = [],
-        counts: Set<GoalSource> = [], reminderMinutes: Int? = nil, plan: GoalPlan? = nil, createdAt: Date = .now,
+        counts: Set<GoalSource> = [], reminderMinutes: Int? = nil, plan: GoalPlan? = nil,
+        startsOn: CalendarDay? = nil, createdAt: Date = .now,
         pausedAt: Date? = nil, deletedAt: Date? = nil
     ) {
         self.id = id
@@ -43,12 +46,38 @@ struct Goal: Identifiable, Hashable, Codable {
         self.counts = counts
         self.reminderMinutes = reminderMinutes
         self.plan = plan
+        self.startsOn = startsOn
         self.createdAt = createdAt
         self.pausedAt = pausedAt
         self.deletedAt = deletedAt
     }
 
     var isPaused: Bool { pausedAt != nil }
+
+    /// The first day it counts.
+    var firstDay: CalendarDay { startsOn ?? CalendarDay(createdAt) }
+
+    /// `false` on the days before a goal that was set up ahead of time.
+    func hasStarted(by day: CalendarDay) -> Bool { startsOn.map { $0 <= day } ?? true }
+
+    /// "Starts January 1", until it does.
+    func startNote(today: CalendarDay = .today) -> String? {
+        guard let startsOn, startsOn > today else { return nil }
+        return "Starts \(startsOn.date().formatted(.dateTime.month(.wide).day()))"
+    }
+
+    /// The January 1 a new goal could wait for. Only offered from October on.
+    static func newYear(from today: CalendarDay = .today) -> CalendarDay? {
+        today.month >= 10 ? CalendarDay("\(today.year + 1)-01-01") : nil
+    }
+
+    /// The same goal beginning on another day, with a plan that begins then.
+    func starting(_ day: CalendarDay?, today: CalendarDay = .today) -> Goal {
+        var goal = self
+        goal.startsOn = day
+        goal.plan = plan.map { PlanMaker.moved($0, to: day ?? today, for: goal) }
+        return goal
+    }
 
     /// What one time is called, like "run" and "runs".
     var unit: GoalPreset.Unit { GoalPreset.find(preset)?.unit ?? GoalPreset.Unit(one: "day", many: "days") }
@@ -64,6 +93,12 @@ struct Goal: Identifiable, Hashable, Codable {
     func onSetDays(_ usesSetDays: Bool) -> Goal {
         var goal = self
         if !usesSetDays { goal.weekdays = [] }
+        return goal
+    }
+
+    func withWeekdays(_ weekdays: Set<Int>) -> Goal {
+        var goal = self
+        goal.weekdays = weekdays
         return goal
     }
 

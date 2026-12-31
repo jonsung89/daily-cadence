@@ -49,6 +49,9 @@ create table if not exists public.goals (
     -- Minutes after midnight, in the phone's time zone. NULL = no reminder.
     reminder_minutes smallint    check (reminder_minutes between 0 and 1439),
     plan             jsonb       check (jsonb_typeof(plan) = 'object' and octet_length(plan::text) < 20000),
+    -- The first day it counts, for a goal set up ahead of time. NULL = from
+    -- the day it was made.
+    starts_on        date,
     created_at       timestamptz not null default now(),
     updated_at       timestamptz not null default now(),
     paused_at        timestamptz,

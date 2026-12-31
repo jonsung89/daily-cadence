@@ -135,7 +135,7 @@ struct GoalsScreen: View {
 
     /// On a wide screen the island fills the page and the goals float over it.
     private var floatsOnIsland: Bool {
-        isWide && AppPreferencesStore.shared.showsIsland && !GoalStore.shared.goals.isEmpty
+        isWide && AppPreferencesStore.shared.showsIsland && !GoalStore.shared.goals.isEmpty && IslandStore.shared.current != nil
     }
 
     private var island: some View {
@@ -146,9 +146,11 @@ struct GoalsScreen: View {
     private var goals: some View {
         let store = GoalStore.shared
         return VStack(alignment: .leading, spacing: 16) {
-            if !store.active.isEmpty {
-                VStack(spacing: 8) { ForEach(store.active) { row($0) } }
+            let active = store.active(on: today), upcoming = store.upcoming
+            if !active.isEmpty {
+                VStack(spacing: 8) { ForEach(active) { row($0) } }
             }
+            if !upcoming.isEmpty { group("Coming up", upcoming) }
             Button { isAdding = true } label: {
                 Label("New goal", systemImage: "plus")
                     .font(.DS.sans(size: 15, weight: .semibold))
@@ -158,22 +160,25 @@ struct GoalsScreen: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            if !store.paused.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Paused")
-                        .font(.DS.sans(size: 15, weight: .semibold))
-                        .foregroundStyle(Color.DS.ink)
-                        .accessibilityAddTraits(.isHeader)
-                    ForEach(store.paused) { row($0) }
-                }
-            }
+            if !store.paused.isEmpty { group("Paused", store.paused) }
+        }
+    }
+
+    private func group(_ title: String, _ goals: [Goal]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.DS.sans(size: 15, weight: .semibold))
+                .foregroundStyle(Color.DS.ink)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(goals) { row($0) }
         }
     }
 
     private func row(_ goal: Goal) -> some View {
-        HStack(spacing: 12) {
-            if goal.isPaused {
-                GoalIcon(symbol: goal.symbol, color: goal.color).opacity(0.6)
+        let start = goal.startNote(today: today)
+        return HStack(spacing: 12) {
+            if goal.isPaused || start != nil {
+                GoalIcon(symbol: goal.symbol, color: goal.color).opacity(goal.isPaused ? 0.6 : 1)
             } else {
                 GoalRingButton(goal: goal, day: today, onOpen: { path = [$0.id] }) {
                     GoalRing(goal: goal, day: today, size: 46)
@@ -187,10 +192,10 @@ struct GoalsScreen: View {
                         Text(goal.name)
                             .font(.DS.sans(size: 16, weight: .semibold))
                             .foregroundStyle(Color.DS.ink)
-                        Text(goal.schedule())
+                        Text(goal.isPaused ? goal.schedule() : start ?? goal.schedule())
                             .font(.DS.sans(size: 13))
                             .foregroundStyle(Color.DS.fg2)
-                        if !goal.isPaused { GoalWeekDots(goal: goal, day: today) }
+                        if !goal.isPaused, start == nil { GoalWeekDots(goal: goal, day: today) }
                     }
                     .multilineTextAlignment(.leading)
                     Spacer(minLength: 0)

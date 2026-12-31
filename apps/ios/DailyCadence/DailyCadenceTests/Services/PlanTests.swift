@@ -18,6 +18,29 @@ struct PlanMakerTests {
         return PlanMaker(preset: preset, name: name, days: days, answers: answers, start: start, isMetric: metric, written: written).make()!
     }
 
+    @Test func theBooksQuestionNamesTheYearItStarts() {
+        let read = PlanQuestions.find("read")!
+        #expect(read.aimTitle(from: CalendarDay("2027-01-01")!) == "How many books in 2027?")
+        #expect(read.aimTitle(from: CalendarDay("2026-12-30")!) == "How many books in a year?")
+        #expect(PlanQuestions.find("walk")!.aimTitle(from: CalendarDay("2027-01-01")!) == PlanQuestions.find("walk")!.aimTitle)
+    }
+
+    @Test func aPlanMovesWithTheDayTheGoalStarts() {
+        let today = CalendarDay("2026-12-01")!, january = CalendarDay("2027-01-01")!
+        var goal = Goal(preset: "strong", name: "Get stronger", plan: plan("strong").plan)
+        let moved = goal.starting(january, today: today)
+        #expect(moved.startsOn == january && moved.plan?.start == january && moved.plan?.steps == goal.plan?.steps)
+        #expect(moved.starting(nil, today: today).plan?.start == today)
+        // With a date there's less time, and it still ends then.
+        goal = goal.starting(nil, today: today)
+        goal.plan?.answers.until = january.adding(30)
+        let shorter = goal.starting(january, today: today).plan!
+        #expect(shorter.weeks == 5 && shorter.end == january.adding(30))
+        // A date before it begins is nothing to plan for.
+        goal.plan?.answers.until = today.adding(10)
+        #expect(goal.starting(january, today: today).plan?.answers.until == nil)
+    }
+
     /// Every answer to pick from, at a few paces and dates. Set
     /// `TEST_RUNNER_PLANS` to a file to read them all.
     @Test func everyCombinationMakesSense() {

@@ -73,6 +73,8 @@ struct PlanQuestions: Decodable, Hashable {
     /// Shown under "Want a plan?".
     var pitch: String?
     var aimTitle: String?
+    /// The same for a goal that begins with a year, which goes in for `%@`.
+    var yearAimTitle: String?
     var aims: [Aim]
     var levelTitle: String
     var levels: [String]
@@ -85,6 +87,11 @@ struct PlanQuestions: Decodable, Hashable {
     var badDay: String
     var milestone: String
     var stages: [String]?
+
+    func aimTitle(from start: CalendarDay) -> String? {
+        guard let yearAimTitle, start.month == 1, start.day == 1 else { return aimTitle }
+        return yearAimTitle.replacingOccurrences(of: "%@", with: String(start.year))
+    }
 
     static let all: [String: PlanQuestions] = {
         guard let url = Bundle.main.url(forResource: "goal-plans", withExtension: "json"), let data = try? Data(contentsOf: url) else { return [:] }

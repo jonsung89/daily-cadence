@@ -8,7 +8,7 @@ struct GoalDayRows: View {
     var body: some View {
         let day = CalendarDay(day)
         let isFuture = day > CalendarDay(TimelineStore.shared.currentDay)
-        let goals = GoalStore.shared.active.filter { !isFuture || $0.isSet(for: day) || $0.planned(on: day) != nil }
+        let goals = GoalStore.shared.active(on: day).filter { !isFuture || $0.isSet(for: day) || $0.planned(on: day) != nil }
         if !goals.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 Text(isFuture ? "Planned" : "Goals")
@@ -76,7 +76,7 @@ struct GoalDayMarks: View {
     static func marks(for day: CalendarDay, today: CalendarDay) -> [(goal: Goal, isDone: Bool)] {
         GoalStore.shared.goals.compactMap { goal in
             if GoalStore.shared.isDone(goal.id, on: day) { return (goal, true) }
-            return day >= today && !goal.isPaused && (goal.isSet(for: day) || goal.planned(on: day) != nil) ? (goal, false) : nil
+            return day >= today && !goal.isPaused && goal.hasStarted(by: day) && (goal.isSet(for: day) || goal.planned(on: day) != nil) ? (goal, false) : nil
         }
     }
 

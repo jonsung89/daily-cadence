@@ -147,7 +147,7 @@ struct GoalRingsRow: View {
     var body: some View {
         ScrollView(.horizontal) {
             HStack(alignment: .top, spacing: 6) {
-                ForEach(GoalStore.shared.active) { goal in
+                ForEach(GoalStore.shared.active(on: day)) { goal in
                     GoalRingButton(goal: goal, day: day, onWrite: onWrite, onOpen: onOpen, onCheckOff: onCheckOff) {
                         VStack(spacing: 4) {
                             GoalRing(goal: goal, day: day)
@@ -184,7 +184,7 @@ struct GoalRingsList: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ForEach(GoalStore.shared.active) { goal in
+            ForEach(GoalStore.shared.active(on: day)) { goal in
                 GoalRingButton(goal: goal, day: day, onWrite: onWrite, onOpen: onOpen, onCheckOff: onCheckOff) {
                     HStack(spacing: 12) {
                         GoalRing(goal: goal, day: day, size: 44)

@@ -57,10 +57,11 @@ final class IslandStore {
         let store = goals()
         if islands.isEmpty {
             // Wait for the server's answer: there may be an island already.
-            guard !store.goals.isEmpty, hasLoaded || !store.hasLoaded else { return }
+            // Goals that wait for another year don't need one yet.
             let (year, start) = Island.start(on: today)
+            guard store.goals.contains(where: { ($0.startsOn?.year ?? year) <= year }), hasLoaded || !store.hasLoaded else { return }
             var island = Island(year: year, start: start, name: Self.name(for: userId, year: year), seed: Island.seed(for: userId, year: year))
-            island.update(counts: store.counts(from: start), goals: store.goals)
+            grow(&island)
             islands = [island]
             save(island)
             return
@@ -73,9 +74,15 @@ final class IslandStore {
         save(island)
     }
 
-    private func grow(_ island: inout Island) {
-        let store = goals(), year = island.year
-        island.update(counts: store.counts(from: island.start), goals: store.goals, earlier: islands.last { $0.year < year }?.plots ?? [])
+    private func grow(_ island: inout Island, to end: CalendarDay? = nil) {
+        let store = goals(), year = island.year, counts = store.counts(from: island.start, to: end)
+        // A paused goal, or one for next year, gets a spot once it's going.
+        // One that has a spot keeps it.
+        let growing = store.goals.filter { goal in
+            island.plots.contains { $0.goalId == goal.id } || counts[goal.id, default: 0] > 0
+                || (!goal.isPaused && (goal.startsOn?.year ?? year) <= year)
+        }
+        island.update(counts: counts, goals: growing, earlier: islands.last { $0.year < year }?.plots ?? [])
     }
 
     private static func name(for userId: UUID, year: Int) -> String { Island.names[Island.seed(for: userId, year: year) % Island.names.count] }
@@ -126,15 +133,22 @@ final class IslandStore {
     }
 
     /// Leaves this island as it is and starts the next one, with the same
-    /// little person.
-    func sail(today: CalendarDay = .today) {
+    /// little person. Only the goals in `coming` go on. The others are paused,
+    /// with everything done for them kept.
+    func sail(with coming: Set<UUID>? = nil, today: CalendarDay = .today) {
         guard let userId, let next = nextYear(today: today), var old = current, let start = CalendarDay("\(next)-01-01") else { return }
         // Days in the new year belong to the new island.
         let store = goals()
-        old.update(counts: store.counts(from: old.start, to: start), goals: store.goals)
+        grow(&old, to: start)
+        // Done here in January, before moving on.
+        for goal in store.goals where (goal.startsOn?.year ?? 0) > old.year { old.removeEmptyPlot(of: goal.id) }
         old.isFinished = true
         edited.formUnion([old.year, next])
         save(old)
+        // After the old island is finished, so this can't change it.
+        if let coming {
+            for goal in store.goals where goal.isPaused == coming.contains(goal.id) { store.setPaused(!goal.isPaused, goal.id) }
+        }
         var island = Island(year: next, start: start, name: Self.name(for: userId, year: next), seed: Island.seed(for: userId, year: next))
         (island.look, island.hasLook) = (old.look, old.hasLook)
         grow(&island)

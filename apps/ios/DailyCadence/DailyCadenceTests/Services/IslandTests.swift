@@ -316,6 +316,58 @@ struct IslandStoreTests {
         #expect(store.current?.built.isEmpty == true)
     }
 
+    @Test func onlyTheChosenGoalsGoOnToTheNewYear() async {
+        let (store, goals) = make()
+        await store.load(userId: user)
+        let run = goal("Run"), read = goal("Read"), rest = goal("Rest"), draw = goal("Draw")
+        for goal in [run, read, rest, draw] { goals.save(goal) }
+        goals.setPaused(true, rest.id)
+        goals.setPaused(true, draw.id)
+        store.refresh(today: CalendarDay("2026-06-01")!)
+        store.sail(with: [run.id, rest.id], today: CalendarDay("2026-12-31")!)
+        #expect(goals.active.count == 2, "Nothing is paused before the year is over")
+        store.sail(with: [run.id, rest.id], today: CalendarDay("2027-01-01")!)
+        #expect(Set(goals.active.map(\.id)) == [run.id, rest.id])
+        #expect(Set(store.current!.plots.map(\.goalId)) == [run.id, rest.id])
+        // One that comes back later gets its spot then.
+        goals.setPaused(false, read.id)
+        store.refresh(today: CalendarDay("2027-02-01")!)
+        #expect(store.current?.plots.count == 3)
+        #expect(Set(store.islands[0].plots.map(\.goalId)) == [run.id, read.id])
+    }
+
+    @Test func aGoalForNextYearGrowsOnTheNextIsland() async {
+        let (store, goals) = make()
+        await store.load(userId: user)
+        // This year stands in for the new one, so its days can be done.
+        let january = CalendarDay("\(CalendarDay.today.year)-01-01")!
+        var read = goal("Read")
+        read.startsOn = january
+        goals.save(read)
+        store.refresh(today: january.adding(-60))
+        #expect(store.current == nil, "An island for a goal that hasn't begun would end up empty")
+        let run = goal("Run")
+        goals.save(run)
+        store.refresh(today: january.adding(-60))
+        #expect(store.current?.plots.map(\.goalId) == [run.id])
+        // Done in January, before moving on.
+        goals.checkOff(read.id, on: january)
+        store.refresh(today: january)
+        #expect(store.current?.tasks == 1)
+        store.sail(today: january)
+        #expect(store.islands[0].plots.map(\.goalId) == [run.id] && store.islands[0].tasks == 0)
+        #expect(store.current?.plots.first { $0.goalId == read.id }?.tasks == 1)
+    }
+
+    @Test func takingBackASpotKeepsTheOthersInOrder() {
+        let run = goal("Run"), read = goal("Read"), walk = goal("Walk")
+        var island = island()
+        island.update(counts: [run.id: 1, walk.id: 2], goals: [run, read, walk])
+        island.removeEmptyPlot(of: read.id)
+        island.removeEmptyPlot(of: walk.id)
+        #expect(island.plots.map(\.goalId) == [run.id, walk.id] && island.order.sorted() == [0, 1, 1])
+    }
+
     @Test func aGoalDeletedInJanuaryCountsForTheNewYearOnly() async {
         let (store, goals) = make()
         await store.load(userId: user)

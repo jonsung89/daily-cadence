@@ -687,6 +687,8 @@ Trash button in Library's toolbar. Deleted notes, most recent first, each with *
 
 - **A goal** is something to do on 1 to 7 days a week, on any days or on set days. It counts **once a day**. A missed day takes nothing away, and nothing counts misses.
 - **Starting one:** 16 ready-made goals (10 shown, the rest under More ideas) or one in your own words. Nothing is picked beforehand. The form has the name, icon and color, how often, what counts, a reminder and an optional plan.
+- **When to start:** from October to December a new goal can start today or on January 1. Today is the starting choice, and the goal keeps going into the new year. One that waits sits under "Coming up" on the Goals tab. Until its first day it has no ring, no reminders, nothing counts for it and it can't be checked off. While it waits, Edit can change it to today.
+- **Goals have no year.** They keep going until they're paused or deleted. Only islands belong to a year.
 - **What counts:** kinds of note count without asking, so a run note counts for Run. Any goal can also be checked off by hand: the ring on Today, the goal's own page (any of the last five weeks, or an earlier day) or Goals in the note editor. Unchecking a day keeps it unchecked even if a note would count.
 - **Notes from before the goals have loaded,** such as Apple Health workouts brought in right after signing in, count once the goals are here.
 - **"Photos and videos"** counts a photo post, and any note with a photo or video attached.
@@ -705,6 +707,8 @@ Trash button in Library's toolbar. Deleted notes, most recent first, each with *
 Optional, from the goal form or its page. A few questions (all skippable), then up to three stretches of weeks with steps, a first week, a bad-day version and a first milestone. "Make it gentler" and changing the days a week redo it.
 
 - **Changing a plan** makes a new one that starts today. A date that has passed is cleared.
+- **A goal that starts on January 1** has its plan start then too. Changing the start day moves the plan, and makes its steps again if there's a date to work toward.
+- **The reading question** says "How many books in 2027?" for a plan that starts on January 1, and "How many books in a year?" otherwise.
 - **Ready-made goals** use outlines in `goal-plans.json`. They work offline and always give the same answer for the same choices. When a date is too close, the plan says how far it gets instead of promising the goal.
 - **Goals in your own words** use Apple's on-device model for the answer choices and steps. The question titles stay fixed. Nothing leaves the phone. Every line goes through wording and safety checks. If the model isn't there, takes over 12 seconds or fails a check, the general plan is used.
 - **Goals about weight, quitting, pain, anxiety or investing** always get the general plan.
@@ -738,7 +742,8 @@ One island per person per year, shared by every goal.
 - **The little person** has body, face, hair, clothes and extras, changeable anytime. They water, hammer and do other things that depend on the weather and time of day.
 - **Sky:** day, night and season follow the phone's clock and time zone. Weather is made up from the date. No location is used.
 - Tap a tree, a build or the person for details. Pinch to zoom, drag to turn. VoiceOver reads a description. Reduce Motion keeps the camera and person still.
-- **A new year:** look back at the old one (tasks, busiest month, per goal, what was built), then start a new island. Old islands can still be visited. One begun in December is for the year ahead. What was done for a goal counts on the island of that year, even if the goal is deleted.
+- **A new year:** look back at the old one (tasks, busiest month, per goal, what was built), then choose which goals come along and start a new island. Every goal in progress starts switched on, and paused ones start off. Turning one off pauses it when they sail, with its history kept. New goals can be added there. Old islands can still be visited. One begun in December is for the year ahead. What was done for a goal counts on the island of that year, even if the goal is deleted.
+- **A spot for each goal:** a goal gets its spot when it's in progress. A paused one keeps the spot it has but doesn't get one on a new island until it's resumed. One waiting for January 1 gets its spot on the new year's island.
 - Settings → Goals → **Show my island** hides it. It keeps growing.
 
 ---

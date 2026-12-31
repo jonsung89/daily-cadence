@@ -48,7 +48,7 @@ daily-cadence/
 - Supabase Swift SDK (`supabase-community/supabase-swift`) called directly from iOS
 - Schema maintained as SQL migrations in `supabase/migrations/`
 - Structured data rides the `notes` table (`structured_data jsonb` — e.g. workout entries `{"kind": "workout", "entries": [...]}`), not sibling entity tables. Supporting tables exist only where a real catalog is needed (`exercises`), and SQL views (`workout_sets`, security-invoker) give chart queries flat, server-filtered access to jsonb contents
-- Goals have their own tables (`goals`, `goal_completions` with one row per goal per day, `islands` with one `jsonb` per year) and a `goal_months` view for totals. See migration `20261230000001_goals.sql`
+- Goals have their own tables (`goals`, `goal_completions` with one row per goal per day, `islands` with one `jsonb` per year) and a `goal_months` view for totals. `goals.starts_on` is only set for a goal made ahead of time. See migration `20261230000001_goals.sql`
 - `Models/NoteDetails.swift` uses the existing `notes.structured_data` column as `{"kind":"details","details":{...}}` or as a `details` key alongside an existing payload such as `workout` or `health_import`. No migration is needed, and an older app can drop the nested details when it edits a workout or Health note. `details.health` holds a matched session's numbers (`Models/HealthSummary.swift`), and `hk_uuid` names the session.
 
 **Deployment**

@@ -10,7 +10,7 @@ struct NoteGoalsSection: View {
 
     var body: some View {
         let day = CalendarDay(date)
-        let goals = GoalStore.shared.goals.filter { !$0.isPaused || isLinked($0, on: day) }
+        let goals = GoalStore.shared.goals.filter { !$0.isPaused && $0.hasStarted(by: day) || isLinked($0, on: day) }
         if !goals.isEmpty, date <= Date.now.addingTimeInterval(60) {
             let note = draft.preview(from: original, defaultDate: date)
             VStack(alignment: .leading, spacing: 0) {
@@ -65,7 +65,7 @@ struct NoteGoalsSection: View {
         guard !isTaken(goal, on: day) else { return false }
         if let choice = draft.goals[goal.id] { return choice }
         guard let original else {
-            return goal.counts(note) && !goal.isPaused && day >= CalendarDay(goal.createdAt)
+            return goal.counts(note) && !goal.isPaused && day >= goal.firstDay
         }
         if goal.counts(original) != goal.counts(note) { return goal.counts(note) }
         return GoalStore.shared.goals(countedBy: original.id, on: CalendarDay(original.occurredAt ?? date)).contains(goal)

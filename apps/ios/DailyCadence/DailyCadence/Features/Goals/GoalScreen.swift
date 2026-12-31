@@ -30,7 +30,8 @@ struct GoalScreen: View {
                         if isWide { latest(goal) }
                     }
                     VStack(alignment: .leading, spacing: 16) {
-                        weeks(goal)
+                        // Nothing to check off yet.
+                        if goal.startNote(today: today) == nil { weeks(goal) }
                         if !isWide { latest(goal) }
                     }
                 }
@@ -86,20 +87,20 @@ struct GoalScreen: View {
 
     private func summary(_ goal: Goal) -> some View {
         let store = GoalStore.shared
-        let total = store.total(goalId)
+        let total = store.total(goalId), start = goal.startNote(today: today)
         return HStack(spacing: 16) {
-            if goal.isPaused {
+            if goal.isPaused || start != nil {
                 GoalIcon(symbol: goal.symbol, color: goal.color)
             } else {
                 GoalRingButton(goal: goal, day: today) { GoalRing(goal: goal, day: today, size: 76) }
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text(goal.isPaused ? "Paused" : "\(store.doneCount(goalId, inWeekOf: today)) of \(goal.target) this week")
+                Text(goal.isPaused ? "Paused" : start ?? "\(store.doneCount(goalId, inWeekOf: today)) of \(goal.target) this week")
                     .font(.DS.sans(size: 17, weight: .semibold))
                     .foregroundStyle(Color.DS.ink)
                     .contentTransition(.numericText())
                 Text(goal.schedule())
-                Text(total == 0 ? "Not done yet" : total == 1 ? "Done once so far" : "Done \(total) times so far")
+                if start == nil { Text(total == 0 ? "Not done yet" : total == 1 ? "Done once so far" : "Done \(total) times so far") }
                 if let time = reminder(goal), !notificationsAreOff, !goal.isPaused { Text("Reminder at \(time)") }
             }
             .font(.DS.small)
@@ -170,7 +171,7 @@ struct GoalScreen: View {
     private func dayCell(_ goal: Goal, _ day: CalendarDay) -> some View {
         let store = GoalStore.shared
         let completion = store.completion(goalId, on: day)
-        let isFuture = day > today
+        let isFuture = day > today, isBefore = !goal.hasStarted(by: day)
         return Button {
             if completion?.noteId != nil {
                 onOpenDay(day.date())
@@ -182,7 +183,7 @@ struct GoalScreen: View {
         } label: {
             Text("\(day.day)")
                 .font(.DS.sans(size: 13, weight: day == today ? .bold : .medium))
-                .foregroundStyle(completion != nil ? Color.DS.fgOnAccent : isFuture ? Color.DS.fg2.opacity(0.6) : Color.DS.ink)
+                .foregroundStyle(completion != nil ? Color.DS.fgOnAccent : isFuture || isBefore ? Color.DS.fg2.opacity(0.6) : Color.DS.ink)
                 .frame(width: 34, height: 34)
                 .background(completion != nil ? goal.color.main : .clear, in: .circle)
                 .overlay {
@@ -194,11 +195,11 @@ struct GoalScreen: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(isFuture)
+        .disabled(isFuture || isBefore)
         .animation(.snappy(duration: 0.2), value: completion)
         .sensoryFeedback(.selection, trigger: completion != nil)
         .accessibilityLabel(day.date().formatted(.dateTime.weekday(.wide).month(.wide).day()))
-        .accessibilityValue(completion != nil ? "Done" : isFuture ? "" : "Not done")
+        .accessibilityValue(completion != nil ? "Done" : isFuture || isBefore ? "" : "Not done")
         .accessibilityHint(completion?.noteId != nil ? "Opens the day." : "")
     }
 

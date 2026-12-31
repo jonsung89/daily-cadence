@@ -21,6 +21,10 @@ struct GoalForm: View {
         _reminderMinutes = State(initialValue: goal.reminderMinutes ?? 17 * 60 + 30)
     }
 
+    /// January 1, for a goal that could wait for it. One that's going already
+    /// can't.
+    private var newYear: CalendarDay? { isNew || goal.startNote() != nil ? Goal.newYear() : nil }
+
     private var canSave: Bool {
         !goal.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (!usesSetDays || !goal.weekdays.isEmpty)
     }
@@ -56,6 +60,8 @@ struct GoalForm: View {
                     .contentTransition(.opacity)
             }
             .listRowBackground(Color.DS.bg2)
+
+            if let newYear { startSection(newYear) }
 
             planSection
 
@@ -101,10 +107,31 @@ struct GoalForm: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button(isNew ? "Start" : "Save", action: save)
+                Button(isNew && goal.startsOn == nil ? "Start" : "Save", action: save)
                     .disabled(!canSave)
             }
         }
+    }
+
+    // MARK: - Start
+
+    private func startSection(_ newYear: CalendarDay) -> some View {
+        Section("When to start") {
+            Picker("When to start", selection: Binding(
+                get: { goal.startsOn },
+                set: { day in withAnimation(.easeOut(duration: 0.2)) { goal = goal.onSetDays(usesSetDays).starting(day).withWeekdays(goal.weekdays) } }
+            )) {
+                Text("Today").tag(CalendarDay?.none)
+                Text(newYear.date().formatted(.dateTime.month(.wide).day())).tag(CalendarDay?.some(newYear))
+            }
+            .pickerStyle(.segmented)
+            .listRowSeparator(.hidden)
+            Text(goal.startsOn == nil ? "It counts from today and keeps going into \(String(newYear.year))." : "It waits on your Goals tab. No reminders until then.")
+                .font(.DS.small)
+                .foregroundStyle(Color.DS.fg2)
+                .contentTransition(.opacity)
+        }
+        .listRowBackground(Color.DS.bg2)
     }
 
     // MARK: - Plan

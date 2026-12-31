@@ -5,7 +5,8 @@ struct YearReviewScreen: View {
     let year: Int
     /// The year to move on to, when this one just ended.
     let next: Int?
-    let onSail: () -> Void
+    /// Moves on with these goals.
+    let onSail: (Set<UUID>) -> Void
 
     @Environment(\.dismiss) private var dismiss
 
@@ -28,27 +29,16 @@ struct YearReviewScreen: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
             .safeAreaInset(edge: .bottom) {
                 if let next {
-                    VStack(spacing: 6) {
-                        Button {
-                            dismiss()
-                            onSail()
+                    NewYearFooter(note: "You can visit this island anytime.") {
+                        NavigationLink {
+                            NewYearGoals(year: next) { coming in
+                                dismiss()
+                                onSail(coming)
+                            }
                         } label: {
-                            Text("Sail to \(String(next))")
-                                .font(.DS.sans(size: 16, weight: .semibold))
-                                .foregroundStyle(Color.DS.fgOnAccent)
-                                .frame(maxWidth: .infinity, minHeight: 50)
-                                .background(Color.DS.sage, in: .capsule)
-                                .contentShape(.capsule)
+                            NewYearButtonLabel("Choose goals for \(String(next))")
                         }
-                        .buttonStyle(.plain)
-                        Text("A new island for the new year. Your goals come along, and you can visit this one anytime.")
-                            .font(.DS.sans(size: 13))
-                            .foregroundStyle(Color.DS.fg2)
-                            .multilineTextAlignment(.center)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(.bar)
                 }
             }
         }
@@ -128,6 +118,120 @@ struct YearReviewScreen: View {
             .padding(14)
             .background(Color.DS.bg2, in: .rect(cornerRadius: 14))
         }
+    }
+}
+
+/// Which goals go on to the next island. The rest are paused.
+private struct NewYearGoals: View {
+    let year: Int
+    let onSail: (Set<UUID>) -> Void
+
+    /// The ones turned off. New goals aren't in it, so they come along.
+    @State private var staying: Set<UUID> = Set(GoalStore.shared.paused.map(\.id))
+    @State private var isAdding = false
+
+    var body: some View {
+        let goals = GoalStore.shared.goals
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if !goals.isEmpty {
+                    Text("Which ones are coming with you?")
+                        .font(.DS.body)
+                        .foregroundStyle(Color.DS.ink)
+                        .padding(.horizontal, 4)
+                    VStack(spacing: 0) {
+                        ForEach(goals) { goal in
+                            row(goal)
+                            if goal.id != goals.last?.id { Divider() }
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .background(Color.DS.bg2, in: .rect(cornerRadius: 14))
+                }
+                Button { isAdding = true } label: {
+                    Label("Add a new goal", systemImage: "plus")
+                        .font(.DS.sans(size: 15, weight: .semibold))
+                        .foregroundStyle(Color.DS.sageDeep)
+                        .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+                        .padding(.horizontal, 14)
+                        .background(Color.DS.bg2, in: .rect(cornerRadius: 14))
+                        .contentShape(.rect(cornerRadius: 14))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(16)
+            .readableWidth()
+        }
+        .background(Color.DS.bg1)
+        .navigationTitle("Goals for \(String(year))")
+        .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .bottom) {
+            NewYearFooter(note: note(goals)) {
+                Button { onSail(Set(goals.map(\.id)).subtracting(staying)) } label: { NewYearButtonLabel("Sail to \(String(year))") }
+            }
+        }
+        .sheet(isPresented: $isAdding) { NewGoalSheet() }
+    }
+
+    private func row(_ goal: Goal) -> some View {
+        let isComing = !staying.contains(goal.id)
+        return Toggle(isOn: Binding(get: { isComing }, set: { if $0 { staying.remove(goal.id) } else { staying.insert(goal.id) } })) {
+            HStack(spacing: 12) {
+                GoalIcon(symbol: goal.symbol, color: goal.color)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(goal.name).font(.DS.sans(size: 15, weight: .semibold)).foregroundStyle(Color.DS.ink)
+                    Text(goal.schedule()).font(.DS.sans(size: 13)).foregroundStyle(Color.DS.fg2)
+                }
+            }
+            .opacity(isComing ? 1 : 0.5)
+        }
+        .tint(Color.DS.sage)
+        .padding(.vertical, 10)
+    }
+
+    private func note(_ goals: [Goal]) -> String {
+        if goals.isEmpty { return "You can add a goal anytime." }
+        let pausing = goals.count { !$0.isPaused && staying.contains($0.id) }
+        switch pausing {
+        case 0: return staying.isEmpty ? "All your goals are coming along." : "You can bring a paused goal back anytime."
+        case 1: return "1 goal will be paused. You can bring it back anytime."
+        default: return "\(pausing) goals will be paused. You can bring them back anytime."
+        }
+    }
+}
+
+/// The button at the bottom, with a line under it.
+private struct NewYearFooter<Action: View>: View {
+    let note: String
+    @ViewBuilder let action: Action
+
+    var body: some View {
+        VStack(spacing: 6) {
+            action.buttonStyle(.plain)
+            Text(note)
+                .font(.DS.sans(size: 13))
+                .foregroundStyle(Color.DS.fg2)
+                .multilineTextAlignment(.center)
+                .contentTransition(.opacity)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity)
+        .background(.bar)
+    }
+}
+
+private struct NewYearButtonLabel: View {
+    let title: String
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        Text(title)
+            .font(.DS.sans(size: 16, weight: .semibold))
+            .foregroundStyle(Color.DS.fgOnAccent)
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .background(Color.DS.sage, in: .capsule)
+            .contentShape(.capsule)
     }
 }
 

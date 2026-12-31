@@ -36,7 +36,12 @@ final class GoalStore {
     /// the file, but may be out of date.
     private var storedMonths: Set<CalendarDay> = []
 
-    var active: [Goal] { goals.filter { !$0.isPaused } }
+    var active: [Goal] { active(on: .today) }
+    /// Made ahead of time and still waiting for their first day.
+    var upcoming: [Goal] { goals.filter { !$0.isPaused && !$0.hasStarted(by: .today) } }
+
+    /// The goals to do on `day`, leaving out those that begin later.
+    func active(on day: CalendarDay) -> [Goal] { goals.filter { !$0.isPaused && $0.hasStarted(by: day) } }
     var paused: [Goal] { goals.filter(\.isPaused) }
 
     // MARK: Not sent yet
@@ -197,7 +202,7 @@ final class GoalStore {
     /// The last day it was done, or the day it began, once that's a while ago.
     func quietSince(_ goal: Goal, today: CalendarDay) -> CalendarDay? {
         guard !goal.isPaused else { return nil }
-        let last = (completions[goal.id] ?? [:]).keys.max() ?? CalendarDay(goal.createdAt)
+        let last = (completions[goal.id] ?? [:]).keys.max() ?? goal.firstDay
         return last.adding(10) <= today ? last : nil
     }
 
@@ -234,7 +239,7 @@ final class GoalStore {
     // MARK: - Doing them
 
     func checkOff(_ goalId: UUID, on day: CalendarDay) {
-        guard goal(goalId) != nil, day <= .today, !isDone(goalId, on: day) else { return }
+        guard let goal = goal(goalId), day <= .today, goal.hasStarted(by: day), !isDone(goalId, on: day) else { return }
         set(GoalCompletion(goalId: goalId, day: day, noteId: nil, byHand: true))
     }
 
@@ -295,7 +300,7 @@ final class GoalStore {
             let wasTaken = oldDay.map { old in old != day && completion(goal.id, on: old)?.noteId.map { $0 != note.id } ?? false } ?? false
             let matched = previous?.happened != nil && couldCount
             if counts, !matched || wasTaken {
-                guard let day, !goal.isPaused, day >= CalendarDay(goal.createdAt) else { return }
+                guard let day, !goal.isPaused, day >= goal.firstDay else { return }
                 attach(note.id, to: goal, on: day)
             } else if matched, !counts, let day {
                 detach(note.id, from: goal, on: day)
@@ -347,6 +352,7 @@ final class GoalStore {
     }
 
     private func attach(_ noteId: UUID, to goal: Goal, on day: CalendarDay) {
+        guard goal.hasStarted(by: day) else { return }
         let key = GoalDay(goalId: goal.id, day: day)
         detachments.removeAll { $0.noteId == noteId && $0.key == key }
         var completion = completion(goal.id, on: day)

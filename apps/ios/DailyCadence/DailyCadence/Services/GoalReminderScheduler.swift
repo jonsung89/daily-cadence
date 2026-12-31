@@ -71,11 +71,13 @@ final class GoalReminderScheduler {
         isDone: (UUID, CalendarDay) -> Bool
     ) -> [Planned] {
         let today = CalendarDay(now)
-        let end = today.adding(daysAhead)
         var result: [Planned] = []
         for goal in goals where !goal.isPaused {
             guard let minutes = goal.reminderMinutes else { continue }
-            var week = Goal.week(of: today, calendar: calendar)
+            // One that's waiting gets its first two weeks now, in case the app
+            // isn't opened again before then.
+            let from = max(today, goal.startsOn ?? today), end = from.adding(daysAhead)
+            var week = Goal.week(of: from, calendar: calendar)
             while let first = week.first, first < end {
                 let done = week.count { isDone(goal.id, $0) }
                 guard done < goal.target else {
@@ -89,7 +91,7 @@ final class GoalReminderScheduler {
                 } else {
                     days = week.filter { goal.isSet(for: $0) }
                 }
-                let open = days.filter { $0 >= today && !isDone(goal.id, $0) }
+                let open = days.filter { $0 >= from && !isDone(goal.id, $0) }
                     .compactMap { fireDate(on: $0, minutes: minutes) }
                     .filter { $0 > now }
                     .prefix(goal.weekdays.isEmpty ? goal.timesPerWeek - done : 7)

@@ -25,12 +25,15 @@ struct PlanQuestionsScreen: View {
         _goal = State(initialValue: goal)
         var answers = goal.plan?.answers ?? .init()
         // A date that has passed is nothing to plan for any more.
-        if let until = answers.until, until <= .today { answers.until = nil }
+        let start = max(.today, goal.startsOn ?? .today)
+        if let until = answers.until, until <= start { answers.until = nil }
         _answers = State(initialValue: answers)
         _usesDate = State(initialValue: answers.until != nil)
-        _date = State(initialValue: answers.until?.date() ?? Calendar.current.date(byAdding: .month, value: 3, to: .now) ?? .now)
+        _date = State(initialValue: answers.until?.date() ?? Calendar.current.date(byAdding: .month, value: 3, to: start.date()) ?? .now)
     }
 
+    /// The plan begins today, or with the goal when that's later.
+    private var start: CalendarDay { max(.today, goal.startsOn ?? .today) }
     private var questions: PlanQuestions? { PlanQuestions.find(goal.preset) }
     private var isRace: Bool { PlanMaker.isRace(preset: goal.preset, name: "\(answers.aim ?? "") \(goal.name)") }
 
@@ -41,7 +44,7 @@ struct PlanQuestionsScreen: View {
                     Text("Answer what you like. Leave the rest.")
                         .font(.DS.small)
                         .foregroundStyle(Color.DS.fg2)
-                    if let title = questions.aimTitle {
+                    if let title = questions.aimTitle(from: start) {
                         PlanChoice(title: title, options: questions.aims.map(\.label), answer: $answers.aim, prompt: "What do you have in mind?")
                     }
                     dateQuestion
@@ -111,15 +114,13 @@ struct PlanQuestionsScreen: View {
                 PlanChip("Pick a date", isOn: usesDate) { withAnimation(.snappy(duration: 0.2)) { usesDate = true } }
             }
             if usesDate {
-                DatePicker("Date", selection: $date, in: tomorrow..., displayedComponents: .date)
+                DatePicker("Date", selection: $date, in: start.adding(1).date()..., displayedComponents: .date)
                     .font(.DS.body)
                     .padding(12)
                     .background(Color.DS.bg2, in: .rect(cornerRadius: 12))
             }
         }
     }
-
-    private var tomorrow: Date { Calendar.current.date(byAdding: .day, value: 1, to: .now) ?? .now }
 
     private func reasons(_ options: [String]) -> some View {
         let own = answers.reasons.filter { !options.contains($0) }
@@ -191,8 +192,9 @@ private struct PlanPreview: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        // A changed plan starts today too: the answers are about now.
-        let result = PlanMaker(preset: goal.preset, name: goal.name, days: goal.target, answers: answers, start: .today, written: written).make()
+        // A changed plan starts today too: the answers are about now. Only a
+        // goal that's still waiting has its plan begin later.
+        let result = PlanMaker(preset: goal.preset, name: goal.name, days: goal.target, answers: answers, start: max(.today, goal.startsOn ?? .today), written: written).make()
         ScrollView {
             if let result {
                 VStack(alignment: .leading, spacing: 14) {
@@ -384,12 +386,12 @@ struct PlanScreen: View {
     var body: some View {
         ScrollView {
             if let goal = GoalStore.shared.goal(goalId), let plan = goal.plan {
-                let week = plan.week(on: CalendarDay(TimelineStore.shared.currentDay))
+                let today = CalendarDay(TimelineStore.shared.currentDay), week = plan.week(on: today), start = goal.startNote(today: today)
                 VStack(alignment: .leading, spacing: 14) {
-                    Text(week > plan.weeks ? "You made it through all \(plan.weeks) weeks." : "Week \(week) of \(plan.weeks)")
+                    Text(start ?? (week > plan.weeks ? "You made it through all \(plan.weeks) weeks." : "Week \(week) of \(plan.weeks)"))
                         .font(.DS.sans(size: 15, weight: .semibold))
                         .foregroundStyle(Color.DS.ink)
-                    PlanDetails(plan: plan, color: goal.color, week: week)
+                    PlanDetails(plan: plan, color: goal.color, week: start == nil ? week : nil)
                     Button("Change the plan") { isChanging = true }
                         .font(.DS.sans(size: 15, weight: .semibold))
                         .foregroundStyle(Color.DS.sageDeep)
@@ -458,7 +460,7 @@ struct PlanCard: View {
             } label: {
                 HStack(alignment: .center, spacing: 10) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(week > plan.weeks ? "Plan finished" : "Week \(week) of \(plan.weeks)")
+                        Text(goal.startNote(today: today) != nil ? "Your first week" : (week > plan.weeks ? "Plan finished" : "Week \(week) of \(plan.weeks)"))
                             .font(.DS.sans(size: 13, weight: .semibold))
                             .foregroundStyle(goal.color.main)
                         Text(week == 1 ? plan.firstWeek : plan.step(week: week)?.step.text ?? "Keep it going, or make a new plan.")

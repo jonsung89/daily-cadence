@@ -148,6 +148,13 @@ struct Island: Codable, Hashable, Identifiable {
         }
     }
 
+    /// Takes back the spot of a goal that wasn't done here.
+    mutating func removeEmptyPlot(of goalId: UUID) {
+        guard !isFinished, let index = plots.firstIndex(where: { $0.goalId == goalId && $0.tasks == 0 }) else { return }
+        plots.remove(at: index)
+        order = order.map { $0 > index ? $0 - 1 : $0 }
+    }
+
     /// Joins this with a copy from another iPhone. Nothing built is lost, and
     /// where only one can win, this one does.
     func joined(with other: Island) -> Island {

@@ -134,6 +134,37 @@ struct GoalStoreTests {
         #expect(store.hasLoaded && !store.isLoading && store.goals == [goal])
     }
 
+    // MARK: Starting later
+
+    @Test func aGoalWaitsForItsFirstDay() async throws {
+        let store = makeStore(), tomorrow = CalendarDay.today.adding(1)
+        let waiting = Goal(name: "Run", counts: [.run], startsOn: tomorrow)
+        store.save(waiting)
+        #expect(store.active.isEmpty && store.upcoming == [waiting])
+        #expect(store.active(on: tomorrow) == [waiting])
+        let note = run()
+        store.noteSaved(note)
+        store.noteSaved(note, replacing: note, choices: [waiting.id: true])
+        store.checkOff(waiting.id, on: .today)
+        #expect(!store.isDone(waiting.id, on: .today))
+        #expect(store.quietSince(waiting, today: tomorrow.adding(9)) == nil)
+
+        store.save(waiting.starting(nil))
+        store.noteSaved(run())
+        #expect(store.active.count == 1 && store.upcoming.isEmpty && store.isDone(waiting.id, on: .today))
+    }
+
+    @Test func aNoteMovedToBeforeTheGoalBeganStopsCounting() {
+        let store = makeStore(), goal = Goal(name: "Run", counts: [.run], startsOn: .today), note = run()
+        store.save(goal)
+        store.noteSaved(note)
+        #expect(store.isDone(goal.id, on: .today))
+        var moved = note
+        moved.occurredAt = Calendar.current.date(byAdding: .day, value: -1, to: .now)
+        store.noteSaved(moved, replacing: note)
+        #expect(!store.isDone(goal.id, on: .today) && !store.isDone(goal.id, on: CalendarDay.today.adding(-1)))
+    }
+
     @Test func movingANoteMovesTheDay() {
         let store = makeStore(), goal = runGoal, note = run()
         store.save(goal)
@@ -603,6 +634,21 @@ struct GoalModelTests {
         #expect(year("2027-01-14") == 2027 && year("2027-01-15") == nil)
     }
 
+    @Test func januaryIsOfferedFromOctoberOn() {
+        #expect(Goal.newYear(from: CalendarDay("2026-09-30")!) == nil)
+        #expect(Goal.newYear(from: CalendarDay("2026-10-01")!) == CalendarDay("2027-01-01"))
+        #expect(Goal.newYear(from: CalendarDay("2026-12-31")!) == CalendarDay("2027-01-01"))
+        #expect(Goal.newYear(from: CalendarDay("2027-01-01")!) == nil)
+    }
+
+    @Test func goalsSavedBeforeStartDatesStillOpen() throws {
+        let data = try JSONEncoder().encode(Goal(name: "Run", startsOn: CalendarDay("2027-01-01")))
+        #expect(try JSONDecoder().decode(Goal.self, from: data).startsOn == CalendarDay("2027-01-01"))
+        var old = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        old["startsOn"] = nil
+        #expect(try JSONDecoder().decode(Goal.self, from: JSONSerialization.data(withJSONObject: old)).startsOn == nil)
+    }
+
     @Test func goalChoicesStayInADraft() throws {
         let draft = NoteDraftStore(), id = UUID()
         draft.goals = [id: true]
@@ -650,6 +696,14 @@ struct GoalModelTests {
         #expect(full.allSatisfy { $0 >= "2027-01-11" } && full.count == 3)
     }
 
+    @Test func aWaitingGoalIsQuietUntilItsFirstDay() {
+        var goal = Goal(name: "Run", weekdays: [2, 4], reminderMinutes: 17 * 60, startsOn: CalendarDay("2027-01-06"))
+        #expect(days(goal) == ["2027-01-06", "2027-01-11", "2027-01-13", "2027-01-18"])
+        // Further off than reminders are usually set for.
+        goal.startsOn = CalendarDay("2027-03-01")
+        #expect(days(goal) == ["2027-03-01", "2027-03-03", "2027-03-08", "2027-03-10"])
+    }
+
     @Test func pausedGoalsAndTooManyReminders() {
         var goal = Goal(name: "Run", timesPerWeek: 7, reminderMinutes: 17 * 60)
         let many = (0..<5).map { Goal(name: "\($0)", timesPerWeek: 7, reminderMinutes: 600 + $0) }
@@ -670,8 +724,10 @@ struct GoalRepositoryTests {
         let sent = try #require(server.requests.last { $0.path.hasSuffix("/goals") })
         #expect(sent.method == "POST" && sent.json["name"] as? String == "Run")
         #expect(sent.json["weekdays"] as? [Int] == [2, 4] && sent.json["counts"] as? [String] == ["run"])
-        for column in ["reminder_minutes", "paused_at", "deleted_at", "preset"] {
+        for column in ["reminder_minutes", "starts_on", "paused_at", "deleted_at", "preset"] {
             #expect(sent.json[column] is NSNull, "\(column) must be sent as null, or turning it off wouldn't stick")
         }
+        try? await repository.save(Goal(name: "Run", startsOn: CalendarDay("2027-01-01")), userId: UUID())
+        #expect(server.requests.last { $0.path.hasSuffix("/goals") }?.json["starts_on"] as? String == "2027-01-01")
     }
 }

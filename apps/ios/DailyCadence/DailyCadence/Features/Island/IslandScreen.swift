@@ -17,6 +17,8 @@ struct IslandScreen: View {
     @State private var name = ""
     /// The year being looked back on.
     @State private var review: Int?
+    /// Just sailed here.
+    @State private var hasArrived = false
 
     enum Sheet: Identifiable {
         case look, build
@@ -66,8 +68,9 @@ struct IslandScreen: View {
         .onChange(of: sheet) { if isWide { closeSheet() } }
         .sheet(isPresented: Binding(get: { review != nil }, set: { if !$0 { review = nil } })) {
             if let review {
-                YearReviewScreen(year: review, next: review == store.current?.year ? store.nextYear() : nil) {
-                    store.sail()
+                YearReviewScreen(year: review, next: review == store.current?.year ? store.nextYear() : nil) { coming in
+                    store.sail(with: coming)
+                    hasArrived = store.current?.hasLook == true
                     look(.far)
                     Task {
                         try? await Task.sleep(for: .seconds(1.6))
@@ -201,6 +204,11 @@ struct IslandScreen: View {
                 detail("Welcome to your island", "Every time you do something for a goal, a flower opens here and that goal's tree grows. You can build things too.")
                 wide("Make your little person") { openLook() }
             }
+        } else if hasArrived {
+            panel {
+                detail("Welcome to \(island.name) island", arrival)
+                wide("Look around") { hasArrived = false }
+            }
         } else if let finished {
             panel {
                 detail("\(finished.name) finished", finished.info.line)
@@ -219,6 +227,14 @@ struct IslandScreen: View {
             case .person: person
             case nil: building(island)
             }
+        }
+    }
+
+    private var arrival: String {
+        switch GoalStore.shared.active.count {
+        case 0: "Add a goal whenever you like, and something will start to grow."
+        case 1: "1 goal came with you. It has a spot ready to grow."
+        case let count: "\(count) goals came with you. Each one has a spot ready to grow."
         }
     }
 
@@ -266,12 +282,13 @@ struct IslandScreen: View {
     private func tree(_ island: Island, _ index: Int) -> some View {
         if island.plots.indices.contains(index) {
             let plot = island.plots[index], goal = GoalStore.shared.goal(plot.goalId), today = CalendarDay(TimelineStore.shared.currentDay)
+            let start = goal?.startNote(today: today)
             let times = plot.tasks == 0 ? "Just planted" : plot.tasks == 1 ? "Done once" : "Done \(plot.tasks) times"
             panel {
                 if let goal {
                     HStack(spacing: 12) {
-                        if goal.isPaused { GoalIcon(symbol: goal.symbol, color: goal.color) } else { GoalRing(goal: goal, day: today, size: 46) }
-                        detail(goal.name, goal.isPaused ? "Paused. \(times)" : "\(times). \(GoalStore.shared.doneCount(goal.id, inWeekOf: today)) of \(goal.target) this week")
+                        if goal.isPaused || start != nil { GoalIcon(symbol: goal.symbol, color: goal.color) } else { GoalRing(goal: goal, day: today, size: 46) }
+                        detail(goal.name, goal.isPaused ? "Paused. \(times)" : start ?? "\(times). \(GoalStore.shared.doneCount(goal.id, inWeekOf: today)) of \(goal.target) this week")
                     }
                     HStack(spacing: 10) {
                         wide("Open goal") {

@@ -30,8 +30,9 @@
  },
  "read": {
   "per": "nights",
-  "pitch": "For a number of books this year",
-  "aimTitle": "How many books this year?",
+  "pitch": "For a number of books in a year",
+  "aimTitle": "How many books in a year?",
+  "yearAimTitle": "How many books in %@?",
   "aims": [
    {"label": "6", "name": "Read 6 books", "weeks": 50},
    {"label": "12", "name": "Read 12 books", "weeks": 50},

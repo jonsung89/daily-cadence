@@ -55,6 +55,18 @@ struct PlanMaker {
         preset == "run" && name.range(of: "5k|10k|marathon|race", options: [.regularExpression, .caseInsensitive]) != nil
     }
 
+    /// A plan for a goal that now begins on another day. With a date to work
+    /// toward there's more or less time, so its steps are made again.
+    static func moved(_ plan: GoalPlan, to start: CalendarDay, for goal: Goal) -> GoalPlan {
+        var plan = plan
+        plan.start = start
+        guard let until = plan.answers.until else { return plan }
+        // Over before it begins. Nothing left to plan for.
+        if until <= start { plan.answers.until = nil }
+        let written = PlanWriter.Written(stages: plan.steps.map(\.text), firstWeek: plan.firstWeek, badDay: plan.badDay, milestone: plan.milestone, tip: plan.tip)
+        return PlanMaker(preset: goal.preset, name: goal.name, days: goal.target, answers: plan.answers, start: start, written: written).make()?.plan ?? plan
+    }
+
     func make() -> Result? {
         guard let questions else { return nil }
         let usual = aim?.weeks ?? questions.weeks[isStarting ? 0 : 1]
