@@ -15,6 +15,7 @@ nonisolated enum NoteType: RawRepresentable, Identifiable, Hashable, Codable, Se
     case pets
     case book
     case recipe
+    case reminder
     case appointment
     case milestone
     case media
@@ -25,7 +26,7 @@ nonisolated enum NoteType: RawRepresentable, Identifiable, Hashable, Codable, Se
     case custom(UUID)
 
     static let builtIn: [NoteType] = [
-        .general, .workout, .meal, .sleep, .mood, .activity, .pets, .book, .recipe, .appointment, .milestone, .media,
+        .general, .workout, .meal, .sleep, .mood, .activity, .pets, .book, .recipe, .reminder, .appointment, .milestone, .media,
     ]
 
     private static let customPrefix = "custom:"
@@ -43,6 +44,7 @@ nonisolated enum NoteType: RawRepresentable, Identifiable, Hashable, Codable, Se
         case .pets:        "pets"
         case .book:        "book"
         case .recipe:      "recipe"
+        case .reminder:    "reminder"
         case .appointment: "appointment"
         case .milestone:   "milestone"
         case .media:       "media"
@@ -129,15 +131,13 @@ extension NoteType {
         case .pets:     return "Pets"
         case .book:     return "Book"
         case .recipe:      return "Recipe"
+        case .reminder:    return "Reminder"
         case .appointment: return "Appointment"
         case .milestone:   return "Milestone"
         case .media:       return "Media"
         case .custom:      return custom?.name ?? "Note"
         }
     }
-
-    /// The title where a type is something to log.
-    var logTitle: String { self == .appointment ? "Reminder" : title }
 
     /// Full-saturation pigment — used for small dots, icons, and single-line
     /// accents. Never fill large areas.
@@ -164,6 +164,7 @@ extension NoteType {
         case .pets:     return .DS.blush
         case .book:     return .DS.book
         case .recipe:      return .DS.recipe
+        case .reminder:    return .DS.reminder
         case .appointment: return .DS.appointment
         case .milestone:   return .DS.milestone
         case .media:       return .DS.periwinkle
@@ -183,6 +184,7 @@ extension NoteType {
         case .pets:     return .DS.blushSoft
         case .book:     return .DS.bookSoft
         case .recipe:      return .DS.recipeSoft
+        case .reminder:    return .DS.reminderSoft
         case .appointment: return .DS.appointmentSoft
         case .milestone:   return .DS.milestoneSoft
         case .media:       return .DS.periwinkleSoft
@@ -207,6 +209,7 @@ extension NoteType {
         case .pets:     return "pawprint.fill"
         case .book:     return "book.closed.fill"
         case .recipe:      return "frying.pan.fill"
+        case .reminder:    return "bell.fill"
         case .appointment: return "calendar.badge.clock"
         case .milestone:   return "sparkles"
         case .media:       return "photo.on.rectangle"

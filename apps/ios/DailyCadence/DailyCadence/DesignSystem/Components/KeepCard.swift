@@ -57,6 +57,9 @@ struct KeepCard: View {
     /// Adds "Go to day" to the menu, for screens that mix days.
     var onOpenDay: ((MockNote) -> Void)? = nil
     var showsActions: Bool = true
+    /// Lets words flow around a photo. The Board's own cards are too narrow for
+    /// most photos, so they have it above.
+    var wrapsText: Bool = false
     /// Room for the drawing in the background, if there is one.
     var minDrawingHeight: CGFloat = 180
     var onExpandStack: (() -> Void)? = nil
@@ -258,11 +261,18 @@ struct KeepCard: View {
 
     private var textScaffold: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let coverPhotos {
+            if let coverPhotos, note.details?.showsOnlyCover(note.type) != true {
                 MediaGroupView(blocks: coverPhotos.blocks, placement: coverPhotos.placement, cornerRadius: 0,
                                mediaTapHandler: mediaTapHandler, maxShown: 4, gridSpacing: 3)
             }
-            words
+            if note.details?.showsOnlyCover(note.type) == true {
+                CardOpenArea(action: cardOpenAction) {
+                    BookCoverCard(title: note.cardTitle, details: note.details, height: 196, maxWidth: 132)
+                }
+                .padding(.vertical, 22)
+            } else {
+                words
+            }
         }
         .frame(minHeight: note.resolvedBackgroundStyle.minCardHeight(minDrawingHeight), alignment: .top)
         .background {
@@ -309,7 +319,7 @@ struct KeepCard: View {
     private var hasHeading: Bool {
         guard case .text(let title, _) = note.content else { return true }
         return !title.isEmpty || (note.type == .mood && note.details?.mood != nil)
-            || note.details?.summary(for: note.type, title: title) != nil
+            || note.details?.summary(for: note.type, title: title) != nil || note.details?.bookOnCard(note.type) != nil
     }
 
     private var head: some View {
@@ -330,7 +340,7 @@ struct KeepCard: View {
     private var contentView: some View {
         switch note.content {
         case .text(let title, let body):
-            textContent(title: title, segments: body.segments(wrapsText: false).dropFirst(coverPhotos == nil ? 0 : 1))
+            textContent(title: title, segments: body.segments(wrapsText: wrapsText).dropFirst(coverPhotos == nil ? 0 : 1))
         case .stat(let title, let value, let sub):
             statContent(title: title, value: value, sub: sub)
         case .list(let title, let items):
@@ -350,25 +360,28 @@ struct KeepCard: View {
     private func textContent(title: String, segments: some Collection<BodySegment>) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             CardOpenArea(action: hasHeading ? cardOpenAction : nil) {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        if note.type == .mood, let mood = note.details?.mood {
-                            MoodFace(mood: mood, size: moodSize)
-                                .accessibilityHidden(true)
+                BookCardHeading(title: title, details: note.details, type: note.type, height: 92, maxWidth: 68) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            if note.type == .mood, let mood = note.details?.mood {
+                                MoodFace(mood: mood, size: moodSize)
+                                    .accessibilityHidden(true)
+                            }
+                            if !title.isEmpty {
+                                Text(title)
+                                    .font(note.titleStyle.resolvedFont(defaultFontId: "inter", size: 16, weight: .semibold))
+                                    .foregroundStyle(note.titleStyle.resolvedColor(default: cardForeground.primary))
+                            }
                         }
-                        if !title.isEmpty {
-                            Text(title)
-                                .font(note.titleStyle.resolvedFont(defaultFontId: "inter", size: 16, weight: .semibold))
-                                .foregroundStyle(note.titleStyle.resolvedColor(default: cardForeground.primary))
+                        if let summary = note.details?.summary(for: note.type, title: title) {
+                            // Beside a cover there's only room for one of them on a line.
+                            Text(note.details?.bookOnCard(note.type) == nil ? summary : summary.replacing(" · ", with: "\n"))
+                                .font(.DS.small)
+                                .foregroundStyle(cardForeground.secondary)
                         }
                     }
-                    if let summary = note.details?.summary(for: note.type, title: title) {
-                        Text(summary)
-                            .font(.DS.small)
-                            .foregroundStyle(cardForeground.secondary)
-                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
             NoteBodyView(
                 segments: Array(segments), foreground: cardForeground, noteId: showsActions ? note.id : nil,

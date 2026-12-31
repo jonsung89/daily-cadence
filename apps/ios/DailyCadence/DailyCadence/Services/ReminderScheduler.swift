@@ -45,6 +45,8 @@ protocol ReminderScheduler: Sendable {
 struct ReminderCandidate: Sendable, Equatable {
     let noteId: UUID
     let title: String
+    /// What the note says, under its title. `nil` when the title says it all.
+    var message: String?
     let occurredAt: Date
     /// Minutes-before-`occurredAt` to fire. The note's
     /// `notification_offsets` column. Empty arrays don't reach the
@@ -52,4 +54,20 @@ struct ReminderCandidate: Sendable, Equatable {
     /// excludes rows with `notification_offsets IS NULL`, and the
     /// repository fetches only that index's matching set.
     let notificationOffsets: [Int]
+}
+
+extension ReminderCandidate {
+    /// What the notification says. Without a title, the first words stand in
+    /// for it and the whole text goes below, since a long one is cut off there.
+    static func words(title: String, body: [TextBlock]) -> (title: String, message: String?) {
+        let text = body.compactMap { $0.text?.trimmed.text }.filter { !$0.isEmpty }.joined(separator: "\n")
+        var title = title.isEmpty ? body.firstWords : title
+        // The lock screen cuts a title off around here. A shorter one leaves
+        // the whole text for the message.
+        if title == text, title.count > 30 {
+            let start = title.prefix(30)
+            title = start[..<(start.lastIndex(of: " ") ?? start.endIndex)] + "…"
+        }
+        return (title, text.isEmpty || text == title ? nil : text)
+    }
 }

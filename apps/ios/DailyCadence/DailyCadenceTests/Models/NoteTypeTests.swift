@@ -16,6 +16,12 @@ struct NoteTypeTests {
         #expect(NoteType.appointment.systemImage == "calendar.badge.clock")
     }
 
+    @Test func reminderSlugResolvesToCase() {
+        #expect(NoteType(rawValue: "reminder") == .reminder)
+        #expect(NoteType.reminder.title == "Reminder")
+        #expect(NoteType.textEditorPickable.contains(.reminder))
+    }
+
     @Test func milestoneSlugResolvesToCase() {
         #expect(NoteType(rawValue: "milestone") == .milestone)
         #expect(NoteType.milestone.title == "Milestone")
@@ -23,8 +29,7 @@ struct NoteTypeTests {
     }
 
     @Test func newCasesAreTextEditorPickable() {
-        // The FAB → Reminder action defaults the editor to `.appointment`;
-        // both new types must be selectable from the editor's type picker.
+        // Both types must be selectable from the editor's type picker.
         // Only `.media` is excluded (auto-assigned by MediaNoteEditorScreen).
         #expect(NoteType.textEditorPickable.contains(.appointment))
         #expect(NoteType.textEditorPickable.contains(.milestone))

@@ -7,17 +7,17 @@ extension View {
     /// - Parameters:
     ///   - onView: Opens a day. Leave it out on screens where a note landing
     ///     on another day isn't news; only deletions show there.
-    ///   - onWrite: Starts a note about a goal that was just checked off, for that day.
+    ///   - onOpenGoal: Opens a goal that was just added.
     func noticeToast(
-        onView: ((Date) -> Void)? = nil, onWrite: ((Goal, Date) -> Void)? = nil, aboveBottomBar: Bool = false
+        onView: ((Date) -> Void)? = nil, onOpenGoal: ((Goal) -> Void)? = nil, aboveBottomBar: Bool = false
     ) -> some View {
-        modifier(NoticeToast(onView: onView, onWrite: onWrite, aboveBottomBar: aboveBottomBar))
+        modifier(NoticeToast(onView: onView, onOpenGoal: onOpenGoal, aboveBottomBar: aboveBottomBar))
     }
 }
 
 private struct NoticeToast: ViewModifier {
     let onView: ((Date) -> Void)?
-    let onWrite: ((Goal, Date) -> Void)?
+    let onOpenGoal: ((Goal) -> Void)?
     let aboveBottomBar: Bool
 
     @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverOn
@@ -26,7 +26,7 @@ private struct NoticeToast: ViewModifier {
     private var notice: TimelineStore.Notice? {
         let notice = TimelineStore.shared.notice
         if case .savedToOtherDay = notice, onView == nil { return nil }
-        if case .checkedOff = notice, onWrite == nil { return nil }
+        if case .goalAdded = notice, onOpenGoal == nil { return nil }
         return notice
     }
 
@@ -62,7 +62,7 @@ private struct NoticeToast: ViewModifier {
                 switch notice {
                 case .deleted(let note): TimelineStore.shared.restore(note)
                 case .savedToOtherDay(let day): onView?(day)
-                case .checkedOff(let goal, let day): onWrite?(goal, day)
+                case .goalAdded(let goal): onOpenGoal?(goal)
                 }
             }
             .font(.DS.sans(size: 14, weight: .semibold))
@@ -82,8 +82,8 @@ private struct NoticeToast: ViewModifier {
         switch notice {
         case .deleted:
             return "Note deleted"
-        case .checkedOff(let goal, _):
-            return "\(goal.name), done"
+        case .goalAdded:
+            return "Added to Goals"
         case .savedToOtherDay(let day):
             let format = Date.FormatStyle.dateTime.weekday(.abbreviated).month(.abbreviated).day()
             // An older photo can land years back.
@@ -96,7 +96,7 @@ private struct NoticeToast: ViewModifier {
         switch notice {
         case .deleted: return "Undo"
         case .savedToOtherDay: return "View"
-        case .checkedOff: return "Write about it"
+        case .goalAdded: return "See goal"
         }
     }
 }

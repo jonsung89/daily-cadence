@@ -19,8 +19,11 @@ struct NoteDraftPresetTests {
         )
     }
 
-    @Test func reminderPresetUsesAppointmentType() {
-        #expect(NoteDraftPreset.reminder.noteType == .appointment)
+    @Test func reminderPresetUsesReminderType() {
+        #expect(NoteDraftPreset.reminder.noteType == .reminder)
+        // A dentist visit starts at the same time, as its own type.
+        let visit = NoteDraftPreset.log(.appointment)
+        #expect(visit.noteType == .appointment && visit.occurredAt == NoteDraftPreset.reminder.occurredAt)
     }
 
     @Test func reminderPresetSchedulesTomorrowAtNine() throws {

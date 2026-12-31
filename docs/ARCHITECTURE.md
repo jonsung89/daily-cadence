@@ -39,7 +39,9 @@ daily-cadence/
 - Swift Charts for progress graphs (exercise progression, Progress histories)
 - RealityKit for the island. Shapes and colors are made in code, so there are no model files. One `ARView` (no camera, no AR) is shared by the card and the full screen
 - FoundationModels (Apple's on-device model) for plans of goals people type themselves. No server and no key. `PlanWriter` checks every line, and `PlanMaker`'s built-in outlines are the fallback
+- The wording of the goal line is `Resources/goal-lines.json`. `GoalWordsStore` lays the server's `app_words` over it when that table has a row, so lines can change without a release
 - `GoalStore` and `IslandStore` save to files first and send when they can, like `NoteOutbox`. `ProgressStore` keeps a small copy of what it reads
+- Books are looked up at Open Library straight from the phone, with no account or key (`BookFinder`, `BookCovers`). The cover's number, shape and page count are in the note's `structured_data`; the pictures are cached in Caches and erased on sign-out
 - HealthKit (read-only; modern descriptor query APIs). WHOOP / Oura / Apple Watch data arrives through their Apple Health sync — no vendor OAuth in Phase 1
 - `async`/`await` for all I/O; build is Swift-6-warning-free (MainActor default isolation)
 

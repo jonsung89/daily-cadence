@@ -86,14 +86,14 @@ struct WeekStripView: View {
     /// doesn't bridge separate `TabView` pages.
     @Namespace private var todayRingNamespace
 
-    /// Range of paged weeks: ±52 weeks from this view's mount-time
-    /// "current week." 105 total — covers a full year of paging in
-    /// either direction. `TabView` is lazy so off-screen pages don't
+    /// Range of paged weeks: ±52 weeks from `baseWeekStart`. 105 total —
+    /// covers a full year of paging in either direction. `TabView` is lazy so off-screen pages don't
     /// pay layout / observation costs.
     private static let weekOffsets = Array(-52...52)
-    /// Anchor week for the dial range. Captured once at init so the
-    /// available `weekStartDates` stay stable across renders.
-    private let baseWeekStart: Date
+    /// Anchor week for the dial range. Stays put across renders, and only
+    /// moves when a day further away than the range is opened, such as an old
+    /// book from Progress.
+    @State private var baseWeekStart: Date
 
     init(
         selectedDay: Date,
@@ -110,7 +110,7 @@ struct WeekStripView: View {
         let cal = Calendar.current
         let initialWeek = Self.startOfWeek(for: selectedDay, calendar: cal)
         self._visibleWeekStart = State(initialValue: initialWeek)
-        self.baseWeekStart = Self.startOfWeek(for: .now, calendar: cal)
+        self._baseWeekStart = State(initialValue: Self.base(for: initialWeek, now: Self.startOfWeek(for: .now, calendar: cal), calendar: cal))
     }
 
     var body: some View {
@@ -126,6 +126,8 @@ struct WeekStripView: View {
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
+            // Other pages altogether, so there's nothing to slide between.
+            .id(baseWeekStart)
             // Fixed height so the TabView doesn't expand vertically.
             // Sized for 13pt number + 9pt dot + spacing + per-cell
             // vertical padding (8pt × 2) + hit-area pad (4pt × 2).
@@ -159,6 +161,11 @@ struct WeekStripView: View {
             // is a no-op for the dial (just the highlight moves).
             let newWeekStart = Self.startOfWeek(for: newValue, calendar: cal)
             guard newWeekStart != visibleWeekStart else { return }
+            let base = Self.base(for: newWeekStart, now: baseWeekStart, calendar: cal)
+            guard base == baseWeekStart else {
+                (baseWeekStart, visibleWeekStart) = (base, newWeekStart)
+                return
+            }
             withAnimation(.easeOut(duration: 0.25)) {
                 visibleWeekStart = newWeekStart
             }
@@ -179,6 +186,13 @@ struct WeekStripView: View {
     }
 
     // MARK: - Paged date rows
+
+    /// The range's middle: the one there is while the week is in reach of it,
+    /// otherwise the week itself.
+    static func base(for week: Date, now base: Date, calendar: Calendar) -> Date {
+        let days = calendar.dateComponents([.day], from: base, to: week).day ?? 0
+        return abs(days) <= weekOffsets.count / 2 * 7 ? base : week
+    }
 
     private var weekStartDates: [Date] {
         Self.weekOffsets.compactMap { offset in

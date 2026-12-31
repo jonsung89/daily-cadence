@@ -94,7 +94,7 @@ struct StrengthCard: View {
                         Text(Self.text(strength.latest, strength.metric)).font(.DS.sans(size: 24, weight: .semibold)).foregroundStyle(Color.DS.ink)
                         Text(Self.story(strength)).font(.DS.small).foregroundStyle(Color.DS.fg2)
                     }
-                    if strength.points.count > 1 { chart(strength) }
+                    if strength.points.count > 1 { StrengthChart(strength: strength) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
@@ -104,40 +104,6 @@ struct StrengthCard: View {
             }
         } else {
             ProgressView().frame(maxWidth: .infinity, minHeight: 160)
-        }
-    }
-
-    private func chart(_ strength: LookBack.Strength) -> some View {
-        let unit = AppPreferencesStore.shared.weightUnit, usesMiles = Locale.current.measurementSystem == .us
-        func shown(_ point: ExerciseProgressModel.DayPoint) -> Double { strength.metric.displayValue(point.value, weightUnit: unit, usesMiles: usesMiles) }
-        let ends = [strength.points.first, strength.points.last].compactMap { $0 }
-        return VStack(spacing: 6) {
-            Chart {
-                ForEach(strength.points) { point in
-                    LineMark(x: .value("Day", point.day), y: .value(strength.metric.title, shown(point)))
-                        .foregroundStyle(Color.DS.sage)
-                        .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
-                        .interpolationMethod(.monotone)
-                }
-                ForEach(ends) { point in
-                    PointMark(x: .value("Day", point.day), y: .value(strength.metric.title, shown(point)))
-                        .foregroundStyle(Color.DS.sage)
-                        .symbolSize(60)
-                }
-            }
-            .chartXAxis(.hidden)
-            .chartYAxis(.hidden)
-            // From its own floor, or a climb from 200 to 225 looks flat.
-            .chartYScale(domain: .automatic(includesZero: false))
-            .frame(height: 96)
-            .accessibilityHidden(true)
-            HStack {
-                Text("\(strength.first.day.formatted(.dateTime.month(.abbreviated).day())): \(Self.text(strength.first, strength.metric))")
-                Spacer()
-                Text(strength.points.last.map { Calendar.current.isDateInToday($0.day) ? "Today" : $0.day.formatted(.dateTime.month(.abbreviated).day()) } ?? "")
-            }
-            .font(.DS.sans(size: 12))
-            .foregroundStyle(Color.DS.fg2)
         }
     }
 
@@ -165,6 +131,46 @@ struct StrengthCard: View {
         if strength.gain > strength.first.value * 0.01 { return "Up \(amount(strength.gain, strength.metric)) since \(since)" }
         if strength.best.value > strength.latest.value * 1.01 { return "Your best was \(amount(strength.best.value, strength.metric)) in \(LookBack.since(strength.best.day, today: today))" }
         return "Steady since \(since)"
+    }
+}
+
+/// The best set of each day, over the last year.
+struct StrengthChart: View {
+    let strength: LookBack.Strength
+    var color = Color.DS.sage
+
+    var body: some View {
+        let unit = AppPreferencesStore.shared.weightUnit, usesMiles = Locale.current.measurementSystem == .us
+        func shown(_ point: ExerciseProgressModel.DayPoint) -> Double { strength.metric.displayValue(point.value, weightUnit: unit, usesMiles: usesMiles) }
+        let ends = [strength.points.first, strength.points.last].compactMap { $0 }
+        return VStack(spacing: 6) {
+            Chart {
+                ForEach(strength.points) { point in
+                    LineMark(x: .value("Day", point.day), y: .value(strength.metric.title, shown(point)))
+                        .foregroundStyle(color)
+                        .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                        .interpolationMethod(.monotone)
+                }
+                ForEach(ends) { point in
+                    PointMark(x: .value("Day", point.day), y: .value(strength.metric.title, shown(point)))
+                        .foregroundStyle(color)
+                        .symbolSize(60)
+                }
+            }
+            .chartXAxis(.hidden)
+            .chartYAxis(.hidden)
+            // From its own floor, or a climb from 200 to 225 looks flat.
+            .chartYScale(domain: .automatic(includesZero: false))
+            .frame(height: 96)
+            .accessibilityHidden(true)
+            HStack {
+                Text("\(strength.first.day.formatted(.dateTime.month(.abbreviated).day())): \(StrengthCard.text(strength.first, strength.metric))")
+                Spacer()
+                Text(strength.points.last.map { Calendar.current.isDateInToday($0.day) ? "Today" : $0.day.formatted(.dateTime.month(.abbreviated).day()) } ?? "")
+            }
+            .font(.DS.sans(size: 12))
+            .foregroundStyle(Color.DS.fg2)
+        }
     }
 }
 

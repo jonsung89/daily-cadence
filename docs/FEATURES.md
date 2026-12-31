@@ -294,9 +294,10 @@ iOS arbitrates between the two automatically — the same Apple Photos / Files p
 
 **Owns:** `Models/NoteIdea.swift`, `Features/Ideas/`
 
-- Twelve example notes with filters: All, Everyday, Home, Food, Trips and Health. Open them from an empty day or from **+** → **Ideas for a note**.
-- An empty day shows four examples to someone who has no notes yet. Everyone else gets a **See ideas** button.
-- Tap one to look closer. **Start from this** opens a new note with its type, background, title font, list and photo layout, and questions in place of the example's words. The questions and the sample photos are never saved.
+- 42 example notes, six for each topic: Everyday, Home, Food, Trips, Health, Books and Reminders. **All** shows every one. Open them from **See ideas** on an empty day or from **+** → **Ideas for a note**. No examples show on the day itself.
+- They cover photos side by side, photos to swipe, a photo beside the words, a photo on its own, recipes, lists, book covers and repeating reminders.
+- Tap one to open a new note with its type, background, title font, list and photo layout, and questions in place of the example's words. The questions and the sample photos are never saved.
+- A reminder idea keeps its time and how often it repeats. The time is always from tomorrow on.
 - Examples never mix with real cards, search or goals.
 
 ---
@@ -372,7 +373,10 @@ A floating bar has text style, checklist, bullets, photos, link, background and 
 - **Mood:** choose one of five faces and add suggested or custom feelings.
 - **Meal:** choose breakfast, lunch, dinner or snack, and optionally add a photo.
 - **Sleep:** enter sleep and wake times to calculate a duration, and optionally choose sleep quality. With Apple Health connected, "Use 7h 50m from Apple Health" fills in the recorded night.
-- **Book:** enter a title, author and pages read, and choose Reading or Finished.
+- **Book:** type the title and matches from Open Library show under it with cover, author and year. Picking one fills in the title, author, cover and page count. **Use "…" as the title** keeps what was typed, with a plain cover that has the title on it. Tap the cover to take or choose a photo of it, look it up again or remove it. Then pages read, and Reading or Finished.
+  - The search waits for a pause in typing and asks at most once a second. Only the typed title is sent. Nothing is looked up when an existing note opens.
+  - Covers keep their own shape and are never stretched. Fetched ones stay on the phone, so they show offline. The user's own photo is saved small, inside the note.
+  - **Show on the card:** Both (cover beside title and author, the words below at full width), Words, or Cover. The words are always kept. Books from before this look the same until a cover is added.
 
 ### Checklists
 
@@ -505,7 +509,7 @@ A reminder in DailyCadence is **a regular note with a future `occurred_at` and o
 
 The add sheet has **Reminder** (bell icon). Tapping it opens the note editor pre-configured for time-anchored use:
 
-- Note type defaults to `appointment` (broad shape covering medical visits, vehicle service, deadlines, follow-ups). The user can switch via the type chip; `milestone` is one tap away for birthdays / anniversaries.
+- Note type defaults to `reminder`. The user can switch via the type chip, for example to Appointment for the dentist or Milestone for a birthday.
 - `occurred_at` defaults to **tomorrow at 9:00 AM**.
 - Notification offsets prefilled via the time-horizon cascade (below).
 - The schedule slot is expanded and focused.
@@ -541,6 +545,8 @@ Once the user manually toggles any chip on this reminder, the cascade stops re-s
 Local notifications via `UNUserNotificationCenter` (server-push deferred to v1.1). Lazy permission flow — the system prompt fires the moment the user toggles their first notification offset on a note (or earlier, on the onboarding "Stay on track" screen). If denied, the offsets row shows an inline amber warning ("Notifications off — tap to enable in Settings") that deep-links to Settings.app and auto-clears when permission flips. Settings → **Notifications** also surfaces the current authorization state with the same deep-link.
 
 Each (note, offset) pair becomes one `UNNotificationRequest` with stable identifier `"reminder.{noteId}.{offsetMinutes}"`. iOS caps each app at ~64 pending local notifications; DailyCadence prefers the soonest offsets and re-registers on every refresh — app launch (after first sync), `scenePhase == .active`, `significantTimeChange` (midnight rollover), and post-write debounce. Triggers use `UNCalendarNotificationTrigger` with `DateComponents` resolved in the user's local time zone (fires at the wall-clock target; survives suspension and DST).
+
+The note's words go in the message under the title. Without a title, the first words are the title and the message has all of them.
 
 Notification payloads carry the note's `title`, a state-aware **subtitle** showing how soon the event is from the moment the alert fires (`In 1 hour` / `Tomorrow` / `Now` / etc.), and a `threadIdentifier` per note so multiple cascade alerts for the same reminder collapse into one expandable group in iOS's notification center.
 
@@ -694,13 +700,13 @@ Trash button in Library's toolbar. Deleted notes, most recent first, each with *
 
 ## Goals
 
-**Owns:** `Models/{Goal,GoalPreset,GoalSource,CalendarDay,GoalPlan}.swift`, `Services/{GoalStore,GoalRepository,GoalReminderScheduler,PlanMaker,PlanWriter}.swift`, `Features/Goals/*`, `Features/NoteEditor/NoteGoalsSection.swift`, `Resources/goal-plans.json`
+**Owns:** `Models/{Goal,GoalPreset,GoalSource,CalendarDay,GoalPlan}.swift`, `Services/{GoalStore,GoalRepository,GoalReminderScheduler,PlanMaker,PlanWriter}.swift`, `Features/Goals/*`, `Features/NoteEditor/NoteGoalsSection.swift`, `Resources/goal-plans.json`, `Resources/goal-lines.json`
 
 - **A goal** is something to do on 1 to 7 days a week, on any days or on set days. It counts **once a day**. A missed day takes nothing away, and nothing counts misses.
 - **Starting one:** 16 ready-made goals (10 shown, the rest under More ideas) or one in your own words. Nothing is picked beforehand. The form has the name, icon and color, how often, what counts, a reminder and an optional plan.
 - **When to start:** from October to December a new goal can start today or on January 1. Today is the starting choice, and the goal keeps going into the new year. One that waits sits under "Coming up" on the Goals tab. Until its first day it has no ring, no reminders, nothing counts for it and it can't be checked off. While it waits, Edit can change it to today.
 - **Goals have no year.** They keep going until they're paused or deleted. Only islands belong to a year.
-- **What counts:** kinds of note count without asking, so a run note counts for Run. Any goal can also be checked off by hand: the ring on Today, the goal's own page (any of the last five weeks, or an earlier day) or Goals in the note editor. Unchecking a day keeps it unchecked even if a note would count.
+- **What counts:** kinds of note count without asking, so a run note counts for Run. Any goal can also be checked off by hand: its ring on the Goals tab, its row under a day in Calendar, the goal's own page (any of the last five weeks, or an earlier day) or Goals in the note editor. Unchecking a day keeps it unchecked even if a note would count.
 - **Notes from before the goals have loaded,** such as Apple Health workouts brought in right after signing in, count once the goals are here.
 - **"Photos and videos"** counts a photo post, and any note with a photo or video attached.
 - **"Any workout"** includes workouts Apple Health brought in or matched, though those cards are Activity notes.
@@ -708,10 +714,23 @@ Trash button in Library's toolbar. Deleted notes, most recent first, each with *
 - **Adding a note to an older day, or checking it off,** keeps what was already there: the first note still counts, and a check by hand stays when the note is deleted.
 - **Goals tab:** the island, then each goal with its ring and week. A goal's page has the week, plan, last five weeks, the latest days and what counts. Pause, edit and delete are there. Deleting keeps notes.
 - **On a wide screen** the island fills the whole Goals tab and the goals float over its right side, so checking one off and watching it land happen together. See "Wide screens".
-- **Today** shows a ring per goal. Tapping it checks the goal off, with "Write about it" to add a note on the day it was checked off.
+- **Today is for notes**, so goals have no rings or lists there. A goal added from Today says "Added to Goals" with **See goal**. "Write about it", held on a ring or on a day in Calendar, opens a note on that day.
 - **After ten quiet days** the goal's page offers "Pick up from here?": did it today, one day a week less, or pause.
-- **New Year card:** "Goals for 2027" with **Pick a goal**. 26 December to 14 January on Today, only for people without goals. Dismissing it lasts until the next year.
-- **Reminders** are local and quiet on days already done and once the week is full.
+- **Reminders** are local and quiet on days already done and once the week is full. Tapping one opens the goal.
+
+### The line on Today
+
+**Owns:** `Models/{GoalLine,GoalSummary,GoalWords}.swift`, `Services/GoalWordsStore.swift`, `Features/Goals/{GoalLineRow,GoalLineSheet,GoalCharts}.swift`
+
+One small line above today's notes, a few times a year. Tapping it opens a sheet over Today. The ✕ hides it for that occasion, on that phone.
+
+- **Without a goal:** 26 December to 10 January ("Got a goal in mind for 2027?"), 11 to 20 January, 21 January to 10 February, and about the first four weeks of spring, summer and fall. Seasons go by the phone's region: flipped in the south, "autumn" outside the US and Canada, none near the equator. Southern summer has no line because New Year follows right after. The sheet has six ideas, a field for your own and More ideas.
+- **With a goal** begun between 15 December and 15 January, only the one done most gets a line:
+  - **25 January to 5 February:** "You read on 11 days this month", or "How's the reading going?" when it was less than half of what they set out to do. The sheet has January's calendar. After a quiet month it offers a smaller number of days or a pause. Nothing is chosen for them.
+  - **1 to 10 March**, after at least five times: "You've run 50 miles this year". The sheet has the weeks so far. That's the last line until the next New Year.
+- **It never says someone is behind.** With nothing good to say, it says nothing more.
+- **Distance** comes from Apple Health when a workout has it, or what was typed. A run that's in both counts once. If any run has no distance, runs are counted instead ("You've gone on 19 runs this year").
+- **Wording** is in `Resources/goal-lines.json`. A row in the server's `app_words` table can replace any line without an app update. It's asked for once a day. A line that's empty, too long or asks for a value the app doesn't have is ignored. Ready-made goals have their own words, until they're renamed.
 
 ### Plans
 
@@ -731,7 +750,7 @@ Optional, from the goal form or its page. A few questions (all skippable), then 
 For an open iPhone Duo, an iPad, or an iPhone on its side. Pages go by the space they have, never by the device or orientation, so they change live when a phone opens, closes or turns, and whatever is open stays open.
 
 - **700 pt or wider** gets two parts side by side:
-  - **Today:** the date, week and goals stay on the left while the notes scroll on the right.
+  - **Today:** the date and week stay on the left while the notes scroll on the right.
   - **Calendar:** the month on the left, the chosen day on the right. Their names share one line above, which stays put while either side scrolls. On a sideways iPhone the month's name is in the bar.
   - **Goals:** the island fills the page and the goals float over it.
   - **A goal:** its week, plan and latest days on the left, the last five weeks on the right.
@@ -765,14 +784,25 @@ One island per person per year, shared by every goal.
 
 Looks back, with or without a goal. It only shows what's been logged, so someone who never lifts doesn't see Strength.
 
+- **Books, Runs and Walks** come first and count every year, goal or not. Ones with a goal go on top.
+  - **Books:** how many in all and this year, and a shelf of covers to swipe, newest first. Tap the middle one for its day, a year to jump to it, and the header for the list by year. A book read twice is there once.
+  - **Runs and walks:** the distance of all of them, this year's, how many, and the last nine weeks. The header opens every year by month and the latest ones.
+  - A run in a note and a day checked off for a goal add up. A day with both counts by its notes. A day that was only checked off is one run with no distance.
+  - A goal that's only about one of these is a line on its card ("Goal: 2 of 3 runs this week") and opens the goal.
+- **Other goals** follow, one card per goal in progress. Tapping one opens the goal. The chart goes by what counts for it:
+  - **Sleep:** the last 30 nights next to the 30 before.
+  - **Strength:** the best sets of the lift that's in the most workouts.
+  - **Cooking, meals, photos and making things:** the photos from this month's notes, from two on.
+  - **Everything else:** a calendar of the month with the days it was done. In the first week of a month that's still empty, the month before.
+  - Under it, one good thing that's true ("You read every week this month."), or nothing.
 - **Strength:** the six most recently logged exercises as chips (it remembers the last pick), the best set of the last four weeks it was done, the change since the start of the last year, and a line chart. A lighter day doesn't read as a step back. If the chart can't load, it says so with Try again. **All exercises** is a searchable list of everything ever logged.
-- **Tiles**, the last 30 days next to the 30 before: sleep, steps, workouts, mood, books, days you wrote, resting heart rate, active energy. Averages are compared only with 5 or more days in both months. Steps and energy leave out today. Something logged in the last year but not in the last 30 days keeps its tile, which says when the last entry was and opens on the shortest stretch that shows it.
+- **Tiles**, the last 30 days next to the 30 before: sleep, steps, workouts, mood, days you wrote, resting heart rate, active energy. Averages are compared only with 5 or more days in both months. Steps and energy leave out today. Something logged in the last year but not in the last 30 days keeps its tile, which says when the last entry was and opens on the shortest stretch that shows it.
 - **Each tile opens a history:** Month (days), 3 months (weeks) or Year (months). Touch the chart for one bar.
 - **Mood pattern:** one line such as "Usually better on days you work out", from the last 90 days. It needs 6 days with and 6 without, and half a step of difference on the five-step scale.
-- **Books** count once a note says Finished, by year.
+- **Books** count once a note says Finished. Before the first one there's a tile with the book being read.
 - Sleep prefers Apple Health and uses sleep notes for other nights.
 - Reminders are on Today and Calendar, not here.
-- **Loading:** a narrow copy is kept on the phone and shown at once, then refreshed after a note changes or every ten minutes. Pull down to refresh.
+- **Loading:** a narrow copy is kept on the phone and shown at once, then refreshed after a note changes or every ten minutes. Books, runs and walks from before the last year are fetched once a week, or after one of them changes. Pull down to refresh.
 - **Apple Health** (read-only): steps, active energy, exercise minutes, resting heart rate, HRV, sleep, workout sessions and the heart rate during them. **WHOOP, Oura, and Apple Watch data arrives via their Apple Health sync — no vendor OAuth.** Until it's connected, a card at the bottom offers it.
   - Sleep rule: samples attribute to the day the session **ends** (wake-day), and anything ending after 6 PM counts toward the next morning. When several sources recorded a night, the day reports the **largest single source's total**. Overlapping samples from one source count once.
   - HealthKit's statistics queries dedupe overlapping step/energy sources natively.
@@ -906,7 +936,7 @@ Full-screen viewer presented as a `RootView` overlay (so the underlying timeline
 - Surface: `bg1` (cream / warm near-black), `bg2` (white / dark surface), `border1` / `border2`.
 - Text: `ink` (warm dark / warm off-white), `fg2` (warm gray).
 - Accents: `sage` / `sageDeep` / `sageSoft` (primary theme — computed through `ThemeStore`).
-- 10 note-type pairs: `workout`/`workoutSoft`, `meal`/`mealSoft`, `sleep`/`sleepSoft`, `mood`/`moodSoft`, `activity`/`activitySoft`, plus `general` using `warmGray`/`taupe`, `media` using `periwinkle`/`periwinkleSoft`, `pets` using `blush`/`blushSoft`, `book` using `book`/`bookSoft` (coffee-brown), and `recipe` using `recipe`/`recipeSoft` (paprika red).
+- 11 note-type pairs: `reminder`/`reminderSoft` (soft indigo), `workout`/`workoutSoft`, `meal`/`mealSoft`, `sleep`/`sleepSoft`, `mood`/`moodSoft`, `activity`/`activitySoft`, plus `general` using `warmGray`/`taupe`, `media` using `periwinkle`/`periwinkleSoft`, `pets` using `blush`/`blushSoft`, `book` using `book`/`bookSoft` (coffee-brown), and `recipe` using `recipe`/`recipeSoft` (paprika red).
 - Brand neutrals: `cream`, `taupe`, `taupeDeep`, `warmGray`.
 - Companion brights: `periwinkle`, `blush`, `honey`.
 
@@ -967,7 +997,7 @@ Full-screen viewer presented as a `RootView` overlay (so the underlying timeline
 
 ### NoteType
 
-- Built-in types are General, Workout, Meal, Sleep, Mood, Activity, Pets, Book, Recipe, Appointment, Milestone and Media. Bare photo or video notes use Media.
+- Built-in types are General, Workout, Meal, Sleep, Mood, Activity, Pets, Book, Recipe, Reminder, Appointment, Milestone and Media. Bare photo or video notes use Media.
 - Each has a title, default pigment + soft color, and a SF Symbol placeholder. Color/icon overrides via `NoteTypeStyleStore` flow into all card visuals.
 - `.custom(id)` is one of the user's own. `NoteType.builtIn` has the fixed ones, `all` puts the user's first, and `textEditorPickable` leaves out Media.
 

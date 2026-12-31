@@ -130,7 +130,7 @@ struct AddSheet: View {
         let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: dynamicTypeSize.isAccessibilitySize ? 2 : 4)
         return LazyVGrid(columns: columns, spacing: 8) {
             ForEach(Array(types.enumerated()), id: \.element) { index, type in
-                tile(type.logTitle, symbol: type == .appointment ? "bell" : type.systemImage, color: type.color, index: index) {
+                tile(type.title, symbol: type.systemImage, color: type.color, index: index) {
                     pick(.log(type))
                 }
             }

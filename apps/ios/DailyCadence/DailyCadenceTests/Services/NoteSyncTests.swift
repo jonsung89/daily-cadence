@@ -34,6 +34,16 @@ struct NoteSyncTests {
 
     // MARK: - Coming back online
 
+    @Test func theWeekStripReachesDaysFromYearsAgo() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        let now = Date(timeIntervalSince1970: 1_798_329_600) // Sunday, December 27, 2026
+        func week(_ offset: Int) -> Date { calendar.date(byAdding: .day, value: offset * 7, to: now)! }
+        #expect(WeekStripView.base(for: week(-52), now: now, calendar: calendar) == now)
+        #expect(WeekStripView.base(for: week(-53), now: now, calendar: calendar) == week(-53))
+        #expect(WeekStripView.base(for: now, now: week(-125), calendar: calendar) == now, "And back to today")
+    }
+
     @Test func theWeekStripRecoversAfterAFailedStart() async throws {
         let server = StubServer()
         let store = makeStore(server)

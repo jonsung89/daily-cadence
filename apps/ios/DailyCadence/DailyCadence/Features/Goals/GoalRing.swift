@@ -71,17 +71,22 @@ struct GoalRing: View {
     }
 }
 
+extension EnvironmentValues {
+    /// Starts a note about a goal, on the day it was or will be done. `nil`
+    /// where a note can't be started.
+    @Entry var writeAboutGoal: ((Goal, CalendarDay) -> Void)?
+}
+
 /// A ring that checks its goal off with a tap. A goal that's already done
 /// opens a menu instead, so a second tap can't undo it by accident.
 struct GoalRingButton<Label: View>: View {
     let goal: Goal
     let day: CalendarDay
-    /// Leave out where a note can't be started.
-    var onWrite: ((Goal) -> Void)?
     /// Leave out on the goal's own page.
     var onOpen: ((Goal) -> Void)?
-    var onCheckOff: (Goal) -> Void = { _ in }
     @ViewBuilder let label: () -> Label
+
+    @Environment(\.writeAboutGoal) private var onWrite
 
     var body: some View {
         let store = GoalStore.shared
@@ -90,9 +95,9 @@ struct GoalRingButton<Label: View>: View {
         Group {
             if canCheckOff {
                 Menu(content: {
-                    Button("Check it off", systemImage: "checkmark") { checkOff() }
+                    Button("Check it off", systemImage: "checkmark") { store.checkOff(goal.id, on: day) }
                     more(writes: true)
-                }, label: label, primaryAction: checkOff)
+                }, label: label, primaryAction: { store.checkOff(goal.id, on: day) })
             } else {
                 Menu {
                     if let completion {
@@ -111,7 +116,7 @@ struct GoalRingButton<Label: View>: View {
         .accessibilityValue(value(isDone: completion != nil))
         .accessibilityHint(canCheckOff ? "Checks it off." : "Shows what you can do.")
         .accessibilityActions {
-            if canCheckOff, let onWrite { Button("Write about it") { onWrite(goal) } }
+            if canCheckOff, let onWrite { Button("Write about it") { onWrite(goal, day) } }
             if let onOpen { Button("See goal") { onOpen(goal) } }
         }
     }
@@ -119,98 +124,14 @@ struct GoalRingButton<Label: View>: View {
     @ViewBuilder
     private func more(writes: Bool) -> some View {
         if writes, let onWrite {
-            Button("Write about it", systemImage: "square.and.pencil") { onWrite(goal) }
+            Button("Write about it", systemImage: "square.and.pencil") { onWrite(goal, day) }
         }
         if let onOpen { Button("See goal", systemImage: "chart.bar") { onOpen(goal) } }
-    }
-
-    private func checkOff() {
-        GoalStore.shared.checkOff(goal.id, on: day)
-        onCheckOff(goal)
     }
 
     private func value(isDone: Bool) -> String {
         let count = GoalStore.shared.doneCount(goal.id, inWeekOf: day)
         return "\(isDone ? "Done" : "Not done yet"), \(count) of \(goal.target) this week"
-    }
-}
-
-/// The rings above the notes on Today.
-struct GoalRingsRow: View {
-    let day: CalendarDay
-    let onWrite: (Goal) -> Void
-    let onOpen: (Goal) -> Void
-    let onCheckOff: (Goal) -> Void
-
-    @ScaledMetric(relativeTo: .caption) private var width: CGFloat = 76
-
-    var body: some View {
-        ScrollView(.horizontal) {
-            HStack(alignment: .top, spacing: 6) {
-                ForEach(GoalStore.shared.active(on: day)) { goal in
-                    GoalRingButton(goal: goal, day: day, onWrite: onWrite, onOpen: onOpen, onCheckOff: onCheckOff) {
-                        VStack(spacing: 4) {
-                            GoalRing(goal: goal, day: day)
-                            Text(goal.name)
-                                .font(.DS.sans(size: 12, weight: .semibold))
-                                .foregroundStyle(Color.DS.ink)
-                                .lineLimit(1)
-                            Text("\(GoalStore.shared.doneCount(goal.id, inWeekOf: day)) of \(goal.target)")
-                                .font(.DS.sans(size: 11))
-                                .foregroundStyle(Color.DS.fg2)
-                                .contentTransition(.numericText())
-                        }
-                        .frame(width: width)
-                        .padding(.vertical, 6)
-                        .contentShape(Rectangle())
-                    }
-                }
-            }
-            .padding(.horizontal, 12)
-        }
-        .scrollIndicators(.hidden)
-        .scrollClipDisabled()
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Goals this week")
-    }
-}
-
-/// The same goals as a list, for next to the day on a wide screen.
-struct GoalRingsList: View {
-    let day: CalendarDay
-    let onWrite: (Goal) -> Void
-    let onOpen: (Goal) -> Void
-    let onCheckOff: (Goal) -> Void
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ForEach(GoalStore.shared.active(on: day)) { goal in
-                GoalRingButton(goal: goal, day: day, onWrite: onWrite, onOpen: onOpen, onCheckOff: onCheckOff) {
-                    HStack(spacing: 12) {
-                        GoalRing(goal: goal, day: day, size: 44)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(goal.name)
-                                .font(.DS.sans(size: 15, weight: .semibold))
-                                .foregroundStyle(Color.DS.ink)
-                                .multilineTextAlignment(.leading)
-                            GoalWeekDots(goal: goal, day: day)
-                        }
-                        Spacer(minLength: 8)
-                        Text("\(GoalStore.shared.doneCount(goal.id, inWeekOf: day)) of \(goal.target)")
-                            .font(.DS.sans(size: 13))
-                            .foregroundStyle(Color.DS.fg2)
-                            .contentTransition(.numericText())
-                    }
-                    .padding(.vertical, 9)
-                    .contentShape(Rectangle())
-                }
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 4)
-        .background(Color.DS.bg2, in: .rect(cornerRadius: 14))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Goals this week")
     }
 }
 

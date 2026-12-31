@@ -459,6 +459,7 @@ final class NoteDraftStore {
         clear()
         selectedType = preset.noteType
         occurredAt = preset.occurredAt
+        repeatRule = preset.repeatRule
         title = preset.titleSeed ?? ""
         details = preset.details ?? NoteDetails()
         tags = preset.tags ?? []

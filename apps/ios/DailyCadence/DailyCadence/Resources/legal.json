@@ -130,7 +130,13 @@
         {
           "heading": "Reminders",
           "paragraphs": [
-            "Reminders are scheduled on your iPhone. They show the name of the card or goal, which can appear on your lock screen. You can change that in the iPhone's notification settings."
+            "Reminders are scheduled on your iPhone. They show the name of the goal, or the name and words of the card, which can appear on your lock screen. You can change that in the iPhone's notification settings."
+          ]
+        },
+        {
+          "heading": "Looking up books",
+          "paragraphs": [
+            "When you type a book's title, the app sends it to Open Library, a free library run by the Internet Archive, to find the book and its cover. Your name, account and what you write about the book aren't sent. Like any website, Open Library sees your IP address."
           ]
         },
         {

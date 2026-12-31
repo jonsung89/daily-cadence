@@ -7,18 +7,11 @@ struct IdeasScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var topic: NoteIdea.Topic?
-    @State private var path: [NoteIdea]
-
-    /// `first` opens with that one up close.
-    init(first: NoteIdea? = nil, onStart: @escaping (NoteIdea) -> Void) {
-        self.onStart = onStart
-        _path = State(initialValue: first.map { [$0] } ?? [])
-    }
 
     private var ideas: [NoteIdea] { NoteIdea.all.filter { topic == nil || $0.topic == topic } }
 
     var body: some View {
-        NavigationStack(path: $path) {
+        NavigationStack {
             ScrollView {
                 topics
                 grid
@@ -31,12 +24,6 @@ struct IdeasScreen: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") { dismiss() }
-                }
-            }
-            .navigationDestination(for: NoteIdea.self) { idea in
-                IdeaDetailScreen(idea: idea) {
-                    onStart(idea)
-                    dismiss()
                 }
             }
         }
@@ -74,49 +61,16 @@ struct IdeasScreen: View {
         let count = dynamicTypeSize.isAccessibilitySize ? 1 : 2
         return HStack(alignment: .top, spacing: 10) {
             ForEach(0..<count, id: \.self) { column in
-                VStack(spacing: 10) {
+                LazyVStack(spacing: 10) {
                     ForEach(Array(ideas.enumerated()).filter { $0.offset % count == column }, id: \.element.id) { _, idea in
-                        NavigationLink(value: idea) { IdeaCard(idea: idea) }
-                            .buttonStyle(.plain)
+                        IdeaCard(idea: idea) {
+                            onStart(idea)
+                            dismiss()
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity)
             }
         }
-    }
-}
-
-private struct IdeaDetailScreen: View {
-    let idea: NoteIdea
-    let onStart: () -> Void
-
-    var body: some View {
-        ScrollView {
-            VStack(spacing: 18) {
-                IdeaCard(idea: idea, minHeight: 440)
-                Text("Keeps the look and the layout. The words are yours.")
-                    .font(.DS.sans(size: 15, weight: .regular))
-                    .foregroundStyle(Color.DS.fg2)
-                    .multilineTextAlignment(.center)
-            }
-            .frame(maxWidth: 480)
-            .frame(maxWidth: .infinity)
-            .padding(16)
-        }
-        .background(Color.DS.bg1)
-        .safeAreaInset(edge: .bottom) {
-            Button(action: onStart) {
-                Text("Start from this")
-                    .font(.DS.sans(size: 17, weight: .semibold))
-                    .foregroundStyle(Color.DS.bg2)
-                    .frame(maxWidth: 480, minHeight: 56)
-                    .background(Color.DS.sageDeep, in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 16)
-            .padding(.bottom, 8)
-        }
-        .navigationTitle(idea.note.timelineTitle.isEmpty ? idea.note.type.title : idea.note.timelineTitle)
-        .navigationBarTitleDisplayMode(.inline)
     }
 }

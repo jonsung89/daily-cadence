@@ -233,6 +233,7 @@ final class AuthStore {
                 GoalStore.shared.erase(userId: userId)
                 IslandStore.shared.erase(userId: userId)
                 ProgressStore.shared.erase(userId: userId)
+                BookCovers.shared.erase()
             }
             try? await AppSupabase.client.auth.signOut(scope: .local)
         } catch {
@@ -357,6 +358,7 @@ final class AuthStore {
         if let previous {
             LibraryStore.shared.eraseOfflineCopy(userId: previous)
             ProgressStore.shared.erase(userId: previous)
+            BookCovers.shared.erase()
         }
         PinStore.shared.reset()
         DraftStorage.shared.close()

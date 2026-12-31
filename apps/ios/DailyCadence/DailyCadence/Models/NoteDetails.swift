@@ -13,6 +13,13 @@ struct NoteDetails: Codable, Hashable {
     var author: String?
     var pagesRead: Int?
     var bookStatus: BookStatus?
+    /// `nil` on books written about before there were covers, and when the
+    /// user took it off.
+    var cover: BookCover?
+    /// How long the book is.
+    var pageCount: Int?
+    /// `nil` is both.
+    var cardShows: BookCover.Shows?
     var checklist: [ChecklistItem]?
     /// What a watch, ring or band recorded during this workout.
     var health: HealthSummary?
@@ -76,6 +83,7 @@ struct NoteDetails: Codable, Hashable {
         if copy.author?.isEmpty == true { copy.author = nil }
         if (sleepMinutes ?? 0) <= 0 { copy.sleepMinutes = nil }
         if (pagesRead ?? 0) <= 0 { copy.pagesRead = nil }
+        if (pageCount ?? 0) <= 0 { copy.pageCount = nil }
         if healthHidden == false { copy.healthHidden = nil }
         return copy == NoteDetails() ? nil : copy
     }
@@ -108,7 +116,9 @@ struct NoteDetails: Codable, Hashable {
             add(sleepQuality.map { "\($0.title) sleep" })
         case .book:
             add(author)
-            add(pagesRead.map { $0 == 1 ? "1 page" : "\($0) pages" })
+            // "312 pages" once it's finished says how long it was.
+            if let pagesRead, let pageCount, pagesRead < pageCount { add("\(pagesRead) of \(pageCount) pages") }
+            else { add(pagesRead.map { $0 == 1 ? "1 page" : "\($0) pages" }) }
             add(bookStatus?.title)
         default: break
         }

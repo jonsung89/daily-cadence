@@ -1,6 +1,8 @@
 # DailyCadence — Progress
 
-**Last updated:** 2026-12-31
+**Last updated:** 2026-12-31. Books have covers from Open Library, Progress counts every year with or without a goal, there are 42 ideas, and Reminder is its own note type. On `claude/goal-lines`, not committed. **Before a release:** apply migration `20270102000001_add_reminder_note_type.sql` to the live database (until then a Reminder is saved as an Appointment), and check that Open Library is fine with how many people will use it.
+
+**Previous update:** 2026-12-31. Goals left Today: no rings there, one small line a few times a year instead, and a chart per goal at the top of Progress. On `claude/goal-lines`, which builds on PR #6. Not committed. Migration `20270101000001_app_words.sql` is applied to the live database and empty, so the app uses its own wording until a row is added.
 
 **Previous update:** 2026-12-30. Goals, the island, the new year choices and wide layouts merged to `main` in PR #5.
 

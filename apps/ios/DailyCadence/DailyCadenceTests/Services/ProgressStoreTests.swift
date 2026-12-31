@@ -49,4 +49,58 @@ struct ProgressStoreTests {
         await store.loadHistory(of: squat)
         #expect(store.failedHistory.isEmpty && store.history[squat] == [])
     }
+
+    private static func book(_ title: String, _ at: Date) -> LookBackNote {
+        LookBackNote(occurredAt: at, type: .book, title: title, details: NoteDetails(bookStatus: .finished))
+    }
+
+    @Test func olderYearsAreFetchedOnceAndKept() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString), userId = UUID()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let old = try #require(CalendarDay("2019-05-01")).date()
+        var asked = 0, title = "First"
+        func store() -> ProgressStore {
+            ProgressStore(root: root, fetchOlder: { _, _, _ in
+                asked += 1
+                return [Self.book(title, old)]
+            }, fetch: { _, _, _ in ([], [Self.book("New", .now)]) })
+        }
+        let first = store()
+        await first.load(userId: userId)
+        #expect(first.notes.map(\.title) == ["New", "First"] && asked == 1)
+
+        // Another day, and the older years come from the phone.
+        try await Task.sleep(for: .milliseconds(300))
+        let second = store()
+        await second.load(userId: userId)
+        #expect(second.notes.map(\.title) == ["New", "First"] && asked == 1)
+
+        // Something new doesn't touch them, a change to an old one does.
+        second.markStale()
+        second.noteChanged(on: [.now, nil])
+        await second.load(userId: userId)
+        #expect(asked == 1)
+        title = "Renamed"
+        second.markStale()
+        second.noteChanged(on: [old])
+        await second.load(userId: userId)
+        #expect(second.notes.map(\.title) == ["New", "Renamed"] && asked == 2)
+        await second.load(userId: userId, force: true)
+        #expect(asked == 3)
+    }
+
+    @Test func aFailedLookAtOlderYearsKeepsWhatIsThere() async {
+        var isOffline = false
+        let old = Date.now.addingTimeInterval(-4 * 366 * 86_400), userId = UUID()
+        let store = ProgressStore(root: nil, fetchOlder: { _, _, _ in
+            if isOffline { throw URLError(.notConnectedToInternet) }
+            return [Self.book("Old", old)]
+        }, fetch: { _, _, _ in ([], []) })
+        await store.load(userId: userId)
+        isOffline = true
+        store.markStale()
+        store.noteChanged(on: [old])
+        await store.load(userId: userId)
+        #expect(store.loadFailed && store.notes.map(\.title) == ["Old"])
+    }
 }

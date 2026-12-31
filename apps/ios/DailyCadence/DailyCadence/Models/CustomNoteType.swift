@@ -40,7 +40,7 @@ struct CustomNoteType: Identifiable, Hashable, Codable {
     static func canonicalName(_ name: String) -> String { cleaned(name).lowercased() }
 
     /// Names that would read as one of the app's own types.
-    static let builtInNames = Set(NoteType.builtIn.flatMap { [canonicalName($0.title), canonicalName($0.logTitle)] })
+    static let builtInNames = Set(NoteType.builtIn.map { canonicalName($0.title) })
 
     // MARK: - Looks
 

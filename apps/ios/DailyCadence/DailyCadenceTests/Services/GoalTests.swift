@@ -682,12 +682,6 @@ struct GoalModelTests {
         }
     }
 
-    @Test func newYearCardOnlyShowsAroundNewYear() {
-        func year(_ day: String) -> Int? { NewYearCard.year(on: CalendarDay(day)!.date()) }
-        #expect(year("2026-12-25") == nil && year("2026-12-26") == 2027)
-        #expect(year("2027-01-14") == 2027 && year("2027-01-15") == nil)
-    }
-
     @Test func januaryIsOfferedFromOctoberOn() {
         #expect(Goal.newYear(from: CalendarDay("2026-09-30")!) == nil)
         #expect(Goal.newYear(from: CalendarDay("2026-10-01")!) == CalendarDay("2027-01-01"))

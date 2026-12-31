@@ -194,6 +194,14 @@ final class GoalStore {
         return result
     }
 
+    /// Every day a goal was done that's on this phone.
+    func days(_ goalId: UUID) -> Set<CalendarDay> { Set((completions[goalId] ?? [:]).keys) }
+
+    /// The notes that counted for a goal in a month, newest first.
+    func notes(countedBy goalId: UUID, in month: CalendarDay) -> [UUID] {
+        (completions[goalId] ?? [:]).values.filter { $0.day.monthStart == month }.sorted { $0.day > $1.day }.compactMap(\.noteId)
+    }
+
     /// The latest days a goal was done, newest first.
     func latest(_ goalId: UUID, limit: Int) -> [GoalCompletion] {
         Array((completions[goalId] ?? [:]).values.sorted { $0.day > $1.day }.prefix(limit))

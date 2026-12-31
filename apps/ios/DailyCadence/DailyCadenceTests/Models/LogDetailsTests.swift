@@ -140,7 +140,7 @@ struct LogDetailsTests {
         #expect(NoteDraftPreset.log(.book).navTitle == "Log book")
         #expect(NoteDraftPreset.log(.mood).navTitle == "Log mood")
         #expect(NoteDraftPreset.log(.workout, now: now, calendar: calendar) == .workout(now: now, calendar: calendar))
-        #expect(NoteDraftPreset.log(.appointment).navTitle == NoteDraftPreset.reminder.navTitle)
+        #expect(NoteDraftPreset.log(.reminder).navTitle == NoteDraftPreset.reminder.navTitle)
     }
 
     @Test func repeatPresetsAndRecurrenceCarryOnlyReusableFields() throws {
@@ -174,8 +174,8 @@ struct LogDetailsTests {
             logged("Old", .workout, hoursAgo: 61 * 24), logged("Future", .workout, hoursAgo: -1),
             logged("General", .general, hoursAgo: 3), logged("Media", .media, hoursAgo: 3),
         ]
-        #expect(LogSuggestions.types(from: [], now: now) == [.mood, .meal, .workout, .sleep, .activity, .appointment, .book])
-        #expect(LogSuggestions.types(from: notes, limit: 4, now: now) == [.pets, .mood, .meal, .appointment])
+        #expect(LogSuggestions.types(from: [], now: now) == [.mood, .meal, .workout, .sleep, .activity, .reminder, .book])
+        #expect(LogSuggestions.types(from: notes, limit: 4, now: now) == [.pets, .mood, .meal, .reminder])
         #expect(!LogSuggestions.types(from: notes, limit: 99, now: now).contains(.general))
         #expect(!LogSuggestions.types(from: notes, limit: 99, now: now).contains(.media))
     }
@@ -190,7 +190,7 @@ struct LogDetailsTests {
             logged("Duplicate", .general, hoursAgo: 3),
         ]
         notes.append(notes[notes.count - 1])
-        let excludedTypes: [NoteType] = [.mood, .sleep, .media, .workout, .appointment]
+        let excludedTypes: [NoteType] = [.mood, .sleep, .media, .workout, .reminder, .appointment]
         for type in excludedTypes {
             notes += [logged("Excluded type", type, hoursAgo: 3), logged("Excluded type", type, hoursAgo: 5)]
         }

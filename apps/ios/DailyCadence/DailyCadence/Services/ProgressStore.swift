@@ -2,8 +2,8 @@ import Foundation
 import Observation
 import OSLog
 
-/// What Progress looks back on: a narrow copy of the last year of notes,
-/// plus Health. Kept on the phone so the screen opens at once and works
+/// What Progress looks back on: a narrow copy of the last year of notes, every
+/// book, run and walk before that, plus Health. Kept on the phone so the screen opens at once and works
 /// without a connection.
 @Observable
 @MainActor
@@ -13,8 +13,19 @@ final class ProgressStore {
     private struct Saved: Codable {
         /// When each note of the last year was, and its type.
         var marks: [Mark] = []
-        /// Moods, nights and books since the start of last year.
+        /// Moods, nights and books since the start of last year, and the
+        /// last year's runs, walks and lifts.
         var notes: [LookBackNote] = []
+        var older: Older?
+    }
+
+    /// Books, runs and walks from before what `notes` covers. They hardly ever
+    /// change, so they aren't fetched along with the rest every time.
+    struct Older: Codable, Equatable {
+        /// Everything before these is here, and nothing after.
+        var booksUntil: Date
+        var movesUntil: Date
+        var notes: [LookBackNote]
     }
 
     struct Mark: Codable, Hashable {
@@ -23,6 +34,7 @@ final class ProgressStore {
     }
 
     private(set) var marks: [Mark] = []
+    /// Books, runs and walks of all years, the rest of the last one or two.
     private(set) var notes: [LookBackNote] = []
     private(set) var hasLoaded = false
     private(set) var loadFailed = false
@@ -30,11 +42,16 @@ final class ProgressStore {
     private(set) var history: [UUID: [WorkoutSetSample]] = [:]
     /// Exercises whose history couldn't be fetched.
     private(set) var failedHistory: Set<UUID> = []
+    /// The first photo of notes asked for so far. `nil` inside for a note
+    /// without one.
+    private(set) var photos: [UUID: GoalSummary.Photo?] = [:]
     /// Goes up whenever it's worth asking for a history again.
     private(set) var historyAttempt = 0
 
     @ObservationIgnored private var userId: UUID?
     @ObservationIgnored private var isStale = true
+    @ObservationIgnored private var older: Older?
+    @ObservationIgnored private var olderIsStale = false
     @ObservationIgnored private var loadedAt = Date.distantPast
     @ObservationIgnored private var isLoading = false
     /// Goes up with every sign-out, so work for the last user can't hold up
@@ -43,22 +60,40 @@ final class ProgressStore {
     private let root: URL?
     /// The marks since the first date and the notes since the second.
     private let fetch: (UUID, Date, Date) async throws -> ([Mark], [LookBackNote])
+    /// The moves before the first date and the books before the second.
+    private let fetchOlder: (UUID, Date, Date) async throws -> [LookBackNote]
     private let fetchHistory: (UUID, UUID) async throws -> [WorkoutSetSample]
     private let log = Logger(subsystem: "com.jonsung.DailyCadence", category: "ProgressStore")
 
     init(
         root: URL?, fetchHistory: ((UUID, UUID) async throws -> [WorkoutSetSample])? = nil,
+        fetchOlder: ((UUID, Date, Date) async throws -> [LookBackNote])? = nil,
         fetch: ((UUID, Date, Date) async throws -> ([Mark], [LookBackNote]))? = nil
     ) {
         self.root = root
         self.fetchHistory = fetchHistory ?? { try await ExerciseRepository.shared.fetchHistory(exerciseId: $0, userId: $1) }
+        // A test that stands in for one stands in for both.
+        self.fetchOlder = fetchOlder ?? (fetch != nil ? { _, _, _ in [] } : { try await Self.fetchOlderNotes(userId: $0, movesUntil: $1, booksUntil: $2) })
         self.fetch = fetch ?? { try await Self.fetchNotes(userId: $0, yearAgo: $1, lastYear: $2) }
     }
 
     private static func fetchNotes(userId: UUID, yearAgo: Date, lastYear: Date) async throws -> ([Mark], [LookBackNote]) {
         async let marks = NotesRepository.shared.fetchMarks(userId: userId, since: yearAgo)
         async let notes = NotesRepository.shared.fetchLookBack(userId: userId, types: [.mood, .sleep, .book], since: lastYear)
-        return try await (marks, notes)
+        async let moves = NotesRepository.shared.fetchMoves(userId: userId, since: yearAgo)
+        return try await (marks, notes + moves)
+    }
+
+    private static func fetchOlderNotes(userId: UUID, movesUntil: Date, booksUntil: Date) async throws -> [LookBackNote] {
+        let start = Date(timeIntervalSince1970: 0)
+        async let books = NotesRepository.shared.fetchLookBack(userId: userId, types: [.book], since: start, before: booksUntil)
+        async let moves = NotesRepository.shared.fetchMoves(userId: userId, since: start, before: movesUntil)
+        return try await books + moves.compactMap { move in
+            // Strength only looks at the last year.
+            var move = move
+            move.lifts = nil
+            return move.distances == nil ? nil : move
+        }
     }
 
     private static var defaultRoot: URL? {
@@ -68,6 +103,13 @@ final class ProgressStore {
 
     /// A saved or deleted note changes what's here.
     func markStale() { isStale = true }
+
+    /// A note on one of these days was added, changed or removed. The years
+    /// before the last are only fetched again when it's about them.
+    func noteChanged(on days: [Date?]) {
+        guard let older else { return }
+        if days.contains(where: { $0.map { $0 < max(older.movesUntil, older.booksUntil) } ?? false }) { olderIsStale = true }
+    }
 
     /// Fetches when something changed or it's been a while.
     func load(userId: UUID, force: Bool = false) async {
@@ -79,14 +121,26 @@ final class ProgressStore {
         let calendar = Calendar.current, today = calendar.startOfDay(for: .now)
         guard let yearAgo = calendar.date(byAdding: .day, value: -366, to: today),
               let lastYear = calendar.date(from: DateComponents(year: calendar.component(.year, from: today) - 1)) else { return }
+        // The same copy does for a week. What was logged since then is
+        // fetched with the rest, so there's no gap in between.
+        let known = older.flatMap { older in
+            force || olderIsStale || older.movesUntil < yearAgo - 7 * 86_400 || older.booksUntil != lastYear ? nil : older
+        }
+        // A change that's still being sent isn't in the answer yet.
+        if known == nil { olderIsStale = olderIsStale && !TimelineStore.shared.unsentNoteIds.isEmpty }
         isStale = false
         do {
-            let (marks, notes) = try await fetch(userId, yearAgo, lastYear)
-            let saved = Saved(marks: marks, notes: notes)
+            async let recent = fetch(userId, known?.movesUntil ?? yearAgo, lastYear)
+            let older: Older
+            if let known { older = known } else {
+                older = Older(booksUntil: lastYear, movesUntil: yearAgo, notes: try await fetchOlder(userId, yearAgo, lastYear))
+            }
+            let (marks, notes) = try await recent
+            let saved = Saved(marks: marks, notes: notes, older: older)
             guard self.session == session else { return }
-            (self.marks, self.notes) = (saved.marks, saved.notes)
+            (self.marks, self.notes, self.older) = (saved.marks, saved.notes + older.notes, older)
             (hasLoaded, loadFailed, loadedAt) = (true, false, .now)
-            (history, failedHistory) = ([:], [])
+            (history, failedHistory, photos) = ([:], [], [:])
             historyAttempt += 1
             if let file = file(for: userId) {
                 try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -95,6 +149,7 @@ final class ProgressStore {
         } catch {
             guard self.session == session else { return }
             (isStale, loadFailed) = (true, true)
+            if known == nil { olderIsStale = true }
             log.error("Couldn't load: \(error.localizedDescription)")
         }
     }
@@ -116,6 +171,15 @@ final class ProgressStore {
         }
     }
 
+    /// Fetches each note's photo once per load.
+    func loadPhotos(of noteIds: [UUID]) async {
+        let missing = noteIds.filter { photos[$0] == nil }
+        guard let userId, !missing.isEmpty else { return }
+        let session = session
+        guard let found = try? await NotesRepository.shared.fetchPhotos(userId: userId, noteIds: missing), self.session == session else { return }
+        for id in missing { photos.updateValue(found[id], forKey: id) }
+    }
+
     func retryHistory(of exerciseId: UUID) {
         failedHistory.remove(exerciseId)
         historyAttempt += 1
@@ -128,14 +192,15 @@ final class ProgressStore {
         // Asked for before it was clear whose it is.
         historyAttempt += 1
         if let file = file(for: userId), let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode(Saved.self, from: data) {
-            (marks, notes, hasLoaded) = (saved.marks, saved.notes, true)
+            (marks, notes, older, hasLoaded) = (saved.marks, saved.notes + (saved.older?.notes ?? []), saved.older, true)
         }
     }
 
     func resetForUserChange() {
         session += 1
         isLoading = false
-        (marks, notes, history, failedHistory) = ([], [], [:], [])
+        (marks, notes, history, failedHistory, photos) = ([], [], [:], [], [:])
+        (older, olderIsStale) = (nil, false)
         (userId, hasLoaded, loadFailed, isStale, loadedAt) = (nil, false, false, true, .distantPast)
     }
 

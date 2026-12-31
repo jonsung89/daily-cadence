@@ -135,7 +135,7 @@ struct NoteTypePickerSheet: View {
         return Button { select(type) } label: {
             HStack(spacing: 10) {
                 NoteTypeIcon(type)
-                Text(title(type))
+                Text(type.title)
                     .font(.DS.sans(size: 15, weight: .medium))
                     .foregroundStyle(Color.DS.ink)
                     .multilineTextAlignment(.leading)
@@ -190,10 +190,8 @@ struct NoteTypePickerSheet: View {
     private var builtIn: [NoteType] { matching(NoteType.builtIn.filter { $0 != .media }) }
 
     private func matching(_ types: [NoteType]) -> [NoteType] {
-        isSearching ? types.filter { title($0).localizedStandardContains(newName) } : types
+        isSearching ? types.filter { $0.title.localizedStandardContains(newName) } : types
     }
-
-    private func title(_ type: NoteType) -> String { selectedType == nil ? type.logTitle : type.title }
 
     /// Why a name that wasn't found can't become a new type.
     private var noNewReason: String {

@@ -414,7 +414,11 @@ struct NoteEditorScreen: View {
         case .sleep:
             SleepNoteSection(details: $draft.details, wake: occurredAtBinding)
         case .book:
-            BookNoteSection(details: $draft.details)
+            BookNoteSection(title: draft.title, details: $draft.details, isTyping: isTitleFocused) { title in
+                draft.willChange()
+                draft.title = title
+                isTitleFocused = false
+            }
         default:
             EmptyView()
         }
