@@ -51,6 +51,7 @@ final class GoalReminderScheduler {
             .compactMap { planned in store.goal(planned.goalId).map { Self.request(for: $0, at: planned.date) } }
         let wanted = Set(requests.map(\.identifier))
         center.removePendingNotificationRequests(withIdentifiers: old.filter { !wanted.contains($0) })
+        await ChallengeReminderScheduler.makeRoom(for: requests)
         for request in requests {
             guard !Task.isCancelled else { return }
             do {

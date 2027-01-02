@@ -7,14 +7,32 @@ import UserNotifications
 @Observable
 final class ChallengeReminderScheduler {
     static let shared = ChallengeReminderScheduler()
-    static let cap = 64
+    nonisolated static let cap = 64
 
-    static let identifierPrefix = "challenge."
+    nonisolated static let identifierPrefix = "challenge."
 
     /// A reminder already scheduled and being refreshed needs only one slot.
     static func availableSlots(pending: [String], planned: [String]) -> Int {
         let others = Set(pending.filter { !$0.hasPrefix(identifierPrefix) }).union(planned)
         return max(0, cap - others.count)
+    }
+
+    /// The challenge reminders furthest away, when there isn't room for new goal
+    /// or note reminders. Challenges use every free slot, and iOS drops the rest.
+    nonisolated static func toMakeRoom(pending: [String], adding: [String]) -> [String] {
+        let extra = Set(pending).union(adding).count - cap
+        guard extra > 0 else { return [] }
+        // The identifier ends with its date.
+        return Array(pending.filter { $0.hasPrefix(identifierPrefix) }
+            .sorted { ($0.suffix(10), $0) > ($1.suffix(10), $1) }.prefix(extra))
+    }
+
+    /// Goal and note reminders call this before they're added.
+    static func makeRoom(for requests: [UNNotificationRequest]) async {
+        let center = UNUserNotificationCenter.current()
+        let pending = await center.pendingNotificationRequests().map(\.identifier)
+        let removed = toMakeRoom(pending: pending, adding: requests.map(\.identifier))
+        if !removed.isEmpty { center.removePendingNotificationRequests(withIdentifiers: removed) }
     }
 
     struct Planned: Equatable {
