@@ -98,6 +98,8 @@ The content (colors, type, cards, copy) is DailyCadence's own on every platform.
 - `isReady && currentUserId == nil` → `OnboardingScreen`.
 - `isReady && currentUserId != nil` → onboarding if it hasn't been finished, otherwise the app shell.
 
+**Opening the app** (`Navigation/OpeningPlant.swift`): when the app starts from scratch, a small brand plant (104 points, thin lines) draws itself in the middle of the plain page background and fades into the app. It shows for 0.7 seconds, or until the app knows who's signed in when that takes longer, and the app loads underneath meanwhile. Coming back to an app that's still in memory doesn't show it, and neither does a second window. Someone signed out goes straight to the sign-in page, which has its own plant. With Reduce Motion the plant is there from the start and doesn't move. The system launch screen before it is the same background color, light or dark (`LaunchBackground`).
+
 **A stored session opens the app even with an expired token or no network.** The SDK refreshes the token before the next request.
 
 **Onboarding is shown once per account.** Finishing it writes `onboarding_finished` to the account's user metadata, so it doesn't come back on a new device. Accounts from before that count as done when this device remembers it and the account has a name. A first or last name is enough on the profile page, and the page can be skipped.
@@ -916,7 +918,7 @@ Full-screen viewer presented as a `RootView` overlay (so the underlying timeline
 - **Signed in as** row — shows the user's email. Falls back to `Guest · {short-id}` for any leftover anonymous Keychain sessions; falls back to `—` / `Loading…` while `AuthStore` settles.
 - **Error** row — surfaces the latest `AuthStore.lastError` or sign-out error (workout-color text, monospaced small).
 - **Sign Out** button — destructive role. Calls `AuthStore.signOut()` → emits `.signedOut` → RootView swaps to `OnboardingScreen`. Disabled while in flight or when no user.
-- **Delete account** — opens a screen that asks for the account's email before deleting everything. Notes waiting to be sent are erased from the device too.
+- **Delete account** — opens a screen that asks for the account's email before deleting everything. Notes waiting to be sent are erased from the device too. An account with an Apple sign-in asks the person to confirm with Apple, and the link with their Apple Account is ended. If that fails or they close Apple's sheet, nothing is deleted and they can try again, delete anyway (with the steps to disconnect it in the Settings app), or cancel. If a photo or file can't be deleted, the account stays and they can try again.
 - Connecting a second sign-in provider has no UI yet — see PROGRESS.md "Critical path → App Store."
 
 ### About

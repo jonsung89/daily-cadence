@@ -202,26 +202,52 @@ final class AuthStore {
         }
     }
 
-    /// Deletes the current user's account permanently. Apple Review
-    /// Guideline 5.1.1(v) requires this be in-app and remove ALL the
-    /// developer's collected data — for us that means auth user + SQL
-    /// data (notes, backgrounds, etc. via FK CASCADE) + Storage objects
-    /// in `note-media` and `note-backgrounds`.
+    /// Nothing was deleted, because Apple didn't confirm or the server
+    /// couldn't end the link with the Apple Account.
+    struct AppleStillConnected: Error {}
+
+    /// The account can be opened with Sign in with Apple.
+    var hasAppleSignIn: Bool {
+        AppSupabase.client.auth.currentUser.flatMap(Self.appleUserID) != nil
+    }
+
+    nonisolated static func appleUserID(of user: User) -> String? {
+        let apple = user.identities?.first { $0.provider == "apple" }
+        guard case let .string(id)? = apple?.identityData?["sub"] else { return nil }
+        return id
+    }
+
+    /// Deletes the account and everything in it, here and on the server. The
+    /// `delete-account` function does the server's part, because only it can
+    /// remove the files and the account (Apple Review Guideline 5.1.1(v)).
     ///
-    /// Direct SQL `DELETE` on `storage.objects` would only remove the
-    /// metadata row, leaving the underlying S3 blob orphaned, so the
-    /// cleanup is delegated to a Supabase Edge Function
-    /// (`supabase/functions/delete-account`) running with service-role
-    /// access. The function uses the Storage SDK's `.remove()` to clean
-    /// blob + metadata together, then `auth.admin.deleteUser(uid)`.
+    /// Apple wants the link with the person's Apple Account ended too, and
+    /// takes only a fresh code for it, so an account with an Apple sign-in
+    /// asks the person to confirm with Apple first. When that can't be done
+    /// this throws `AppleStillConnected`, and `leavingAppleConnected` deletes
+    /// the account without it.
     ///
     /// The SDK declares a `.userDeleted` event but never sends it, so on
     /// success we sign out here; the resulting `.signedOut` clears the user
     /// and the RootView gate swaps to `OnboardingScreen`.
-    func deleteAccount() async throws {
+    func deleteAccount(leavingAppleConnected: Bool = false) async throws {
         let userId = currentUserId
         do {
-            _ = try await AppSupabase.client.functions.invoke("delete-account")
+            var body: [String: String] = [:]
+            // Asked of the server, so a sign-in added on another device counts.
+            if !leavingAppleConnected, let appleID = Self.appleUserID(of: try await AppSupabase.client.auth.user()) {
+                do {
+                    body["apple_code"] = try await AppleAccountCheck.code(for: appleID)
+                } catch {
+                    log.info("No code from Apple: \(error.localizedDescription)")
+                    throw AppleStillConnected()
+                }
+            }
+            do {
+                try await AppSupabase.client.functions.invoke("delete-account", options: .init(body: body))
+            } catch let error as FunctionsError where Self.saysAppleStillConnected(error) {
+                throw AppleStillConnected()
+            }
             lastError = nil
             if let userId {
                 TimelineStore.shared.eraseUnsent(userId: userId)
@@ -236,11 +262,19 @@ final class AuthStore {
                 BookCovers.shared.erase()
             }
             try? await AppSupabase.client.auth.signOut(scope: .local)
+        } catch let error as AppleStillConnected {
+            throw error
         } catch {
             lastError = error.localizedDescription
             log.error("deleteAccount failed: \(error.localizedDescription)")
             throw error
         }
+    }
+
+    nonisolated static func saysAppleStillConnected(_ error: FunctionsError) -> Bool {
+        struct Answer: Decodable { let code: String? }
+        guard case let .httpError(_, data) = error else { return false }
+        return (try? JSONDecoder().decode(Answer.self, from: data))?.code == "apple_not_disconnected"
     }
 
     /// Persists first/last name to the active user's

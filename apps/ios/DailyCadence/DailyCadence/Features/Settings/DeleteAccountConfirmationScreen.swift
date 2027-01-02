@@ -9,14 +9,13 @@ import SwiftUI
 /// destructive account operations.
 ///
 /// Pushed from Settings → Account → Delete Account row. On successful
-/// deletion, `AuthStore` catches the `.userDeleted` event from
-/// `authStateChanges`, clears `currentUserId`, and `RootView`'s auth
-/// gate swaps to `OnboardingScreen` — this view unmounts as part of
-/// that transition.
+/// deletion, `AuthStore` signs out, and `RootView`'s auth gate swaps to
+/// `OnboardingScreen`, which takes this view away.
 struct DeleteAccountConfirmationScreen: View {
     @State private var typed = ""
     @State private var inFlight = false
     @State private var errorMessage: String?
+    @State private var appleStillConnected = false
 
     var body: some View {
         let auth = AuthStore.shared
@@ -45,6 +44,13 @@ struct DeleteAccountConfirmationScreen: View {
         .background(Color.DS.bg1)
         .navigationTitle("Delete Account")
         .navigationBarTitleDisplayMode(.inline)
+        .alert("Apple sign-in is still connected", isPresented: $appleStillConnected) {
+            Button("Try again") { Task { await runDelete() } }
+            Button("Delete anyway", role: .destructive) { Task { await runDelete(leavingAppleConnected: true) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Nothing was deleted. If you delete anyway, you can disconnect it yourself: open the Settings app, tap your name, then Sign in with Apple.")
+        }
     }
 
     private var warningSection: some View {
@@ -110,6 +116,10 @@ struct DeleteAccountConfirmationScreen: View {
             }
             .disabled(!enabled)
             .listRowBackground(Color.DS.bg2)
+        } footer: {
+            if AuthStore.shared.hasAppleSignIn {
+                Text("Apple will ask you to confirm, so DailyCadence can be disconnected from your Apple Account.")
+            }
         }
     }
 
@@ -121,16 +131,19 @@ struct DeleteAccountConfirmationScreen: View {
     }
 
     @MainActor
-    private func runDelete() async {
+    private func runDelete(leavingAppleConnected: Bool = false) async {
         inFlight = true
         defer { inFlight = false }
         do {
-            try await AuthStore.shared.deleteAccount()
+            try await AuthStore.shared.deleteAccount(leavingAppleConnected: leavingAppleConnected)
             errorMessage = nil
             // RootView's auth gate handles the navigation away — this
             // view unmounts when AuthStore clears currentUserId.
+        } catch is AuthStore.AppleStillConnected {
+            errorMessage = nil
+            appleStillConnected = true
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = "We couldn't finish deleting your account. Check your connection and try again."
         }
     }
 }
