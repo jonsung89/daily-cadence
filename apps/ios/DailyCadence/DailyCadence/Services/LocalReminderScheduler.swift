@@ -113,6 +113,8 @@ final class LocalReminderScheduler: ReminderScheduler {
             })
         }
 
+        guard current == generation else { return }
+        await ChallengeReminderScheduler.makeRoom(for: requests)
         for request in requests {
             guard current == generation else { return }
             do {

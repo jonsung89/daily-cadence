@@ -42,6 +42,23 @@ struct ChallengeReminderTests {
         #expect(slots(goals + notes + ["a", "b", "c", "d"]) == 0)
     }
 
+    /// Five challenges can fill every slot before the first goal reminder is set.
+    @Test func newGoalAndNoteRemindersTakeTheFurthestChallengeSlots() {
+        let first = CalendarDay("2027-01-25")!
+        let full = (0..<64).map { "challenge.\($0 % 5).\(first.adding($0 / 5).string)" }
+        func removed(_ pending: [String], _ adding: [String]) -> [String] {
+            ChallengeReminderScheduler.toMakeRoom(pending: pending, adding: adding)
+        }
+        let goals = (0..<7).map { "goal.\($0)" }
+        let gone = removed(full, goals)
+        #expect(gone.count == 7 && Set(full).subtracting(gone).union(goals).count == 64)
+        // The last two dates hold four and five of them, so the soonest stay.
+        #expect(Set(gone) == Set(full.suffix(4)).union(gone.filter { $0.hasSuffix(first.adding(11).string) }))
+        // Refreshing one that's already there needs no more room.
+        #expect(removed(Array(full.dropLast()) + ["goal.0"], ["goal.0"]).isEmpty)
+        #expect(removed(Array(full.prefix(20)), goals).isEmpty)
+    }
+
     @Test func noPastRemindersAndNoneAfterTheLastDay() {
         let date = CalendarDay("2027-01-15")!
         let item = Challenge(name: "Walk", length: 1, tasks: [.init(kind: .walk, name: "Walk")],
