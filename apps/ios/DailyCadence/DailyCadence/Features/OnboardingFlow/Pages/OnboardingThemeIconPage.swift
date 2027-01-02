@@ -24,7 +24,7 @@ struct OnboardingThemeIconPage: View {
             pageIndex: pageIndex,
             pageCount: pageCount,
             title: "Pick your color",
-            body: "We'll match your home-screen icon to it. Change either separately in Settings.",
+            body: "We'll match your home-screen icon where we can. Change either separately in Settings.",
             primaryLabel: "Continue",
             onPrimary: onContinue,
             onSkip: onSkip
@@ -92,7 +92,7 @@ struct OnboardingThemeIconPage: View {
     private func select(_ swatch: PrimarySwatch) {
         UISelectionFeedbackGenerator().selectionChanged()
         ThemeStore.shared.select(swatch)
-        guard let choice = AppIconChoice.from(themeId: swatch.id) else { return }
+        let choice = AppIconChoice.from(themeId: swatch.id) ?? .plantSage
         UIApplication.shared.setAlternateIconName(choice.alternateIconName) { _ in
             // Errors are intentionally swallowed — Settings → App Icon
             // will surface any persistent issues. Bigger concern at

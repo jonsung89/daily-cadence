@@ -56,6 +56,9 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
         if let goalId = (userInfo["goalId"] as? String).flatMap(UUID.init(uuidString:)) {
             Task { @MainActor in NotificationRouter.shared.pendingGoalId = goalId }
         }
+        if let id = (userInfo["challengeId"] as? String).flatMap(UUID.init(uuidString:)) {
+            Task { @MainActor in NotificationRouter.shared.pendingChallengeId = id }
+        }
         completionHandler()
     }
 }

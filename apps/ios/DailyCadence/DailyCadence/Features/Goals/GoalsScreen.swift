@@ -7,7 +7,10 @@ struct GoalsScreen: View {
     /// A goal to open, set from outside this tab.
     @Binding var openedGoal: UUID?
 
-    @State private var path: [UUID] = []
+    /// A challenge to open, set from outside this tab.
+    @Binding var openedChallenge: UUID?
+
+    @State private var path = NavigationPath()
     @State private var isAdding = false
     @State private var showsIsland = false
     @Namespace private var zoom
@@ -17,6 +20,16 @@ struct GoalsScreen: View {
     @State private var pageHeight: CGFloat = .infinity
     /// Picked on the empty page, where the ideas are shown right away.
     @State private var picked: Goal?
+
+    init(
+        onOpenDay: @escaping (Date) -> Void = { _ in },
+        openedGoal: Binding<UUID?>,
+        openedChallenge: Binding<UUID?> = .constant(nil)
+    ) {
+        self.onOpenDay = onOpenDay
+        _openedGoal = openedGoal
+        _openedChallenge = openedChallenge
+    }
 
     private var today: CalendarDay { CalendarDay(TimelineStore.shared.currentDay) }
 
@@ -51,14 +64,24 @@ struct GoalsScreen: View {
             .navigationDestination(for: UUID.self) { id in
                 GoalScreen(goalId: id, onOpenDay: onOpenDay)
             }
+            .navigationDestination(for: ChallengeRoute.self) { route in
+                ChallengeDestination(route: route)
+            }
         }
+        .environment(\.challengeNavigator, .init(open: { path.append($0) }, replaceAll: replaceChallengePath))
         .onChange(of: openedGoal, initial: true) { _, id in
             guard let id else { return }
-            path = [id]
+            openGoal(id)
             openedGoal = nil
         }
+        .onChange(of: openedChallenge, initial: true) { _, id in
+            guard let id else { return }
+            showsIsland = false
+            replaceChallengePath(.day(id))
+            openedChallenge = nil
+        }
         .fullScreenCover(isPresented: $showsIsland) {
-            IslandScreen { path = [$0] }
+            IslandScreen(onOpenGoal: openGoal)
                 .navigationTransition(.zoom(sourceID: "island", in: zoom))
                 .interactiveDismissDisabled()
         }
@@ -73,12 +96,21 @@ struct GoalsScreen: View {
         }
     }
 
+    private func openGoal(_ id: UUID) {
+        path = NavigationPath([id])
+    }
+
+    private func replaceChallengePath(_ route: ChallengeRoute?) {
+        path = NavigationPath(route.map { [$0] } ?? [])
+    }
+
     private var page: some View {
         let store = GoalStore.shared
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if store.loadFailed, store.goals.isEmpty { failed }
                 if AppPreferencesStore.shared.showsIsland, !isWide { island }
+                ChallengesSection()
                 if store.goals.isEmpty { empty } else { goals }
             }
             .pagePadding()
@@ -91,7 +123,9 @@ struct GoalsScreen: View {
             guard let userId = AuthStore.shared.currentUserId else { return }
             // Its own task: pulling the list away mustn't cancel it.
             await Task {
+                async let challenges = ChallengeStore.shared.loadLatest()
                 await store.load(userId: userId)
+                _ = await challenges
                 await IslandStore.shared.retry()
             }.value
         }
@@ -148,6 +182,10 @@ struct GoalsScreen: View {
     private var goals: some View {
         let store = GoalStore.shared
         return VStack(alignment: .leading, spacing: 16) {
+            Text("Your goals")
+                .font(.DS.serif(size: 21, weight: .bold))
+                .foregroundStyle(Color.DS.ink)
+                .accessibilityAddTraits(.isHeader)
             let active = store.active(on: today), upcoming = store.upcoming
             if !active.isEmpty {
                 VStack(spacing: 8) { ForEach(active) { row($0) } }
@@ -182,7 +220,7 @@ struct GoalsScreen: View {
             if goal.isPaused || start != nil {
                 GoalIcon(symbol: goal.symbol, color: goal.color).opacity(goal.isPaused ? 0.6 : 1)
             } else {
-                GoalRingButton(goal: goal, day: today, onOpen: { path = [$0.id] }) {
+                GoalRingButton(goal: goal, day: today, onOpen: { openGoal($0.id) }) {
                     GoalRing(goal: goal, day: today, size: 46)
                         .frame(minWidth: 46, minHeight: 46)
                         .contentShape(Rectangle())

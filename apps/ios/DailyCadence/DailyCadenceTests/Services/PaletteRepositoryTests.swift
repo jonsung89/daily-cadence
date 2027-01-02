@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 import UIKit
 @testable import DailyCadence
@@ -58,8 +59,43 @@ struct PrimaryPaletteRepositoryTests {
     @Test func primarySwatchesLoadInDeclaredOrder() {
         let swatches = PrimaryPaletteRepository.shared.allSwatches()
         let ids = swatches.map(\.id)
-        #expect(ids == ["sage", "blush", "coral", "mulberry", "taupe", "lavender", "storm", "teal"],
+        #expect(ids == ["sage", "blush", "coral", "mulberry", "taupe", "lavender", "storm", "teal",
+                        "ocean", "forest", "clay", "graphite"],
                 "Primary swatch order must match JSON — settings UI shows them in declared order")
+    }
+
+    @Test(arguments: ["ocean", "forest", "clay", "graphite"])
+    func challengeThemesHaveReadableText(_ id: String) throws {
+        let swatch = try #require(PrimaryPaletteRepository.shared.swatch(id: id))
+        // App text uses ink or the accent against a surface, and fgOnAccent on buttons.
+        let light = (page: "#F5F3F0", card: "#FFFFFF", ink: "#2C2620", onAccent: "#FFFFFF")
+        let dark = (page: "#1A1714", card: "#221E1A", ink: "#F5F3F0", onAccent: "#1A1714")
+        for (colors, primary, deep, soft) in [
+            (light, swatch.primary.light, swatch.deep.light, swatch.soft.light),
+            (dark, swatch.primary.dark, swatch.deep.dark, swatch.soft.dark),
+        ] {
+            expectReadable(colors.ink, on: soft)
+            for accent in [primary, deep] {
+                expectReadable(colors.onAccent, on: accent)
+                expectReadable(accent, on: colors.page)
+                expectReadable(accent, on: colors.card)
+                expectReadable(accent, on: soft)
+            }
+        }
+    }
+
+    private func expectReadable(_ foreground: String, on background: String) {
+        let a = luminance(HexParser.parseOrZero(foreground))
+        let b = luminance(HexParser.parseOrZero(background))
+        #expect((max(a, b) + 0.05) / (min(a, b) + 0.05) >= 4.5, "\(foreground) on \(background)")
+    }
+
+    private func luminance(_ hex: UInt32) -> Double {
+        func linear(_ shift: Int) -> Double {
+            let value = Double((hex >> shift) & 0xFF) / 255
+            return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
     }
 
     @Test func defaultSwatchIsSage() {

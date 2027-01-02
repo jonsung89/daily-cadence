@@ -184,7 +184,11 @@ struct NoteCard: View {
 
     var body: some View {
         Group {
-            if let media {
+            if let challenge = details?.challenge {
+                CardOpenArea(action: onTap) {
+                    ChallengeCard(details: challenge, title: title, reservesPinSpace: isPinned)
+                }
+            } else if let media {
                 mediaScaffold(media)
             } else {
                 textScaffold
@@ -193,10 +197,12 @@ struct NoteCard: View {
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-            NoteBackgroundView(style: media == nil ? background : .none, type: type, place: .timelineCard)
+            if details?.challenge == nil {
+                NoteBackgroundView(style: media == nil ? background : .none, type: type, place: .timelineCard)
+            }
         }
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: details?.challenge == nil ? 12 : 20, style: .continuous)
                 .stroke(Color.DS.border1, lineWidth: 1)
         )
         // Reminders v1 — leading 3pt bar with state-driven color.
@@ -210,7 +216,7 @@ struct NoteCard: View {
                     .accessibilityLabel("Reminder")
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: details?.challenge == nil ? 12 : 20, style: .continuous))
         .dsShadow(.level1)
         // Phase E.5.15 — pin glyph as status indicator only. Shown
         // exclusively when the note IS pinned (tap to unpin). Pinning

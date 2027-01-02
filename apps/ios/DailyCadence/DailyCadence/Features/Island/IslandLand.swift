@@ -202,7 +202,7 @@ nonisolated enum IslandLand {
     // MARK: Things that were always there
 
     /// Rocks, driftwood, shells, grass tufts, the path and the letterbox.
-    static func scenery(_ style: IslandStyle) -> IslandMesh {
+    static func scenery(_ style: IslandStyle, excluding places: [IslandKeepsakes.Place] = []) -> IslandMesh {
         var mesh = IslandMesh(), random = IslandRandom(9)
         let rock = IslandPaint("#a9a39b")
         for (x, z, s) in [(-4.5, 2.2, 0.3), (-4.25, 2.55, 0.19), (4.75, 1.9, 0.27), (4.5, 2.25, 0.16), (-5, -1.3, 0.22), (2.5, 4.35, 0.17)] as [(Float, Float, Float)] {
@@ -213,8 +213,12 @@ nonisolated enum IslandLand {
         for _ in 0..<95 {
             let a = random.next(0...(2 * .pi)), r = random.next().squareRoot() * 4.05, x = cos(a) * r, z = sin(a) * r, paint = random.pick(blades)
             if hypot2(x - 1.75, z - 0.55) < 0.85 || (abs(x + 1.55) < 1.7 && abs(z + 1.35) < 1.5) { continue }
+            let covered = places.contains { $0.contains([x, z], margin: 0.12) }
             for k in -1...1 {
-                mesh.add(.cylinder(0.0001, 0.026, 0.18, paint, segments: 5, open: true), at: [x + Float(k) * 0.045, grass + 0.07, z], turned: euler(0, Float(k), Float(-k) * 0.38), scale: [1, random.next(0.75...1.25), 1])
+                // Draw the same random heights even when this tuft is hidden.
+                let height = random.next(0.75...1.25)
+                if covered { continue }
+                mesh.add(.cylinder(0.0001, 0.026, 0.18, paint, segments: 5, open: true), at: [x + Float(k) * 0.045, grass + 0.07, z], turned: euler(0, Float(k), Float(-k) * 0.38), scale: [1, height, 1])
             }
         }
         for i in 0..<12 {

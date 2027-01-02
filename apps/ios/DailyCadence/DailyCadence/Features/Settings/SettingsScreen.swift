@@ -406,7 +406,7 @@ struct PrimaryColorRow: View {
         let swatch = ThemeStore.shared.primary
         HStack(spacing: 14) {
             PrimaryTrioDots(swatch: swatch, dotSize: 18)
-            Text("Theme color")
+            Text("App color")
                 .font(.DS.body)
                 .foregroundStyle(Color.DS.ink)
             Spacer(minLength: 8)

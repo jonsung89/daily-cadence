@@ -58,6 +58,7 @@ enum HealthAutoImporter {
                     try await repository.insert(card, userId: userId)
                     guard AuthStore.shared.currentUserId == userId else { return }
                     GoalStore.shared.noteSaved(card)
+                    ChallengeStore.shared.noteSaved(card)
                     inserted += 1
                 } catch {
                     log.error("Import failed for \(session.activityName): \(error.localizedDescription)")

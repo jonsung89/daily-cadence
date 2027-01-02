@@ -1,17 +1,9 @@
 import SwiftUI
 
-/// Detail screen pushed from Settings → Appearance → Primary color.
-///
-/// Lists every primary theme loaded from `PrimaryPaletteRepository`. Tapping
-/// a row calls `ThemeStore.shared.select(_:)`, which persists to
-/// `UserDefaults` and triggers re-render of every view reading
-/// `Color.DS.sage` / `sageDeep` / `sageSoft` — the user sees the accent
-/// change live across the app while standing on this screen.
-///
-/// The screen doesn't pop automatically; iOS convention is to let the user
-/// try a few options and navigate back when ready. A checkmark marks the
-/// active selection in the row's trailing accessory.
+/// Changes the app's accent color at once, and offers the app icon to match
+/// where there is one. Note-type colors stay as they are.
 struct PrimaryColorPickerScreen: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var selectedId: String
     @State private var currentIcon = AppIconChoice.plantSage
     @State private var iconChangeFailed = false
@@ -26,31 +18,36 @@ struct PrimaryColorPickerScreen: View {
     }
 
     var body: some View {
-        List {
-            Section {
-                ForEach(swatches) { swatch in
-                    pickerRow(swatch)
-                        .listRowBackground(Color.DS.bg2)
-                    if swatch.id == selectedId, let suggestedIcon {
-                        iconSuggestion(suggestedIcon)
-                            .listRowBackground(Color.DS.bg2)
+        ScrollView {
+            VStack(spacing: 16) {
+                LazyVGrid(columns: columns, spacing: 10) {
+                    ForEach(swatches) { swatch in
+                        pickerTile(swatch)
                     }
                 }
-            } footer: {
-                Text("Changes the app's accent color: buttons, the floating + button, selected tabs. Note-type colors (workout, meal, sleep, mood, activity) stay fixed so the timeline keeps its data legend.")
-                    .font(.DS.small)
-                    .foregroundStyle(Color.DS.fg2)
+                ForEach(ChallengeStore.shared.current) { challenge in
+                    challengeRow(challenge)
+                }
+                if let suggestedIcon {
+                    iconSuggestion(suggestedIcon)
+                        .padding(14)
+                        .background(Color.DS.bg2, in: RoundedRectangle(cornerRadius: 20))
+                }
             }
+            .padding(16)
+            .readableWidth(560)
         }
         .animation(.default, value: suggestedIcon)
         .onAppear {
             currentIcon = .from(alternateIconName: UIApplication.shared.alternateIconName)
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
         .background(Color.DS.bg1)
-        .navigationTitle("Theme color")
+        .navigationTitle("App color")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var columns: [GridItem] {
+        [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 240 : 88), spacing: 10)]
     }
 
     /// The app icon in the chosen color, unless it already is or the user
@@ -61,8 +58,20 @@ struct PrimaryColorPickerScreen: View {
         return match
     }
 
-    /// A row under the chosen color rather than an alert, which would come
-    /// up again for every color someone tries.
+    /// A challenge's pages keep their own color, whatever the app's is.
+    private func challengeRow(_ challenge: Challenge) -> some View {
+        HStack(spacing: 12) {
+            Text(challenge.name).font(.DS.body.weight(.semibold)).foregroundStyle(Color.DS.ink)
+            Spacer(minLength: 8)
+            Text(challenge.color.title).font(.DS.body).foregroundStyle(Color.DS.fg2)
+        }
+        .padding(16)
+        .background(Color.DS.bg2, in: RoundedRectangle(cornerRadius: 20))
+        .accessibilityElement(children: .combine)
+    }
+
+    /// A row under the colors rather than an alert, which would come up
+    /// again for every color someone tries.
     private func iconSuggestion(_ icon: AppIconChoice) -> some View {
         HStack(spacing: 14) {
             ThemeIconPreview(choice: icon, size: 36)
@@ -88,35 +97,39 @@ struct PrimaryColorPickerScreen: View {
         }
     }
 
-    private func pickerRow(_ swatch: PrimarySwatch) -> some View {
-        Button {
+    private func pickerTile(_ swatch: PrimarySwatch) -> some View {
+        let isSelected = swatch.id == selectedId
+        return Button {
             ThemeStore.shared.select(swatch)
             selectedId = swatch.id
             iconChangeFailed = false
         } label: {
-            HStack(spacing: 14) {
-                PrimaryTrioDots(swatch: swatch, dotSize: 22)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(swatch.name)
-                        .font(.DS.body)
-                        .foregroundStyle(Color.DS.ink)
-                    if let description = swatch.description {
-                        Text(description)
-                            .font(.DS.small)
-                            .foregroundStyle(Color.DS.fg2)
-                    }
-                }
-                Spacer(minLength: 8)
-                if swatch.id == selectedId {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(swatch.primary.color())
+            VStack(spacing: 9) {
+                Circle()
+                    .fill(ChallengeColor(rawValue: swatch.id)?.swatch ?? swatch.primary.color())
+                    .overlay { Circle().strokeBorder(Color.DS.border2, lineWidth: 1) }
+                    .frame(width: 54, height: 54)
+                    .accessibilityHidden(true)
+                Text(swatch.name)
+                    .font(.DS.small.weight(.semibold))
+                    .foregroundStyle(Color.DS.ink)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(Color.DS.bg2, in: RoundedRectangle(cornerRadius: 20))
+            .overlay {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 20)
+                        .strokeBorder(Color.DS.sage, lineWidth: 2.5)
                 }
             }
-            .contentShape(Rectangle())
+            .contentShape(RoundedRectangle(cornerRadius: 20))
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(swatch.id == selectedId ? .isSelected : [])
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

@@ -8,6 +8,7 @@ import UIKit
 final class IslandLife {
     enum Act {
         case idle, look, pet, smell, water, build, cheer, wave, sit, read, lift, stretch
+        case weights, jacks, pushups, drink, breathe, lightsOut, home, write, photo, tea
         case swing, peek, fish, show, toss, wipe, paint, bubbles, ukulele, pat, crouch, jump, leap, swim, shake, flakes, cocoa, kite, roast, eat, reach, raise, gaze, lie, tan, angel, benchRead, lieRead
     }
 
@@ -55,6 +56,7 @@ final class IslandLife {
     private var holding: IslandTool.Kind?
 
     // How far each joint has moved. They ease toward the pose.
+    private var braced = false
     private var pose = Pose(), moving: Float = 0, sitting: Float = 0, lying: Float = 0, stride: Float = 0
 
     struct Pose {
@@ -171,7 +173,13 @@ final class IslandLife {
 
     static func nearest(_ spot: SIMD2<Float>) -> String { places.min { distance($0.value, spot) < distance($1.value, spot) }?.key ?? "front" }
 
-    private func way(to place: String) -> [SIMD2<Float>] { Self.way(from: at, to: place) }
+    private func way(to place: String) -> [SIMD2<Float>] {
+        if at.x > 4.5, at.y > 0.1, at.x < 7.4 {
+            let bank = Self.named("bank")
+            return [[at.x, 1.1], [4.72, 1.1], [4.4, 0.15], bank] + Self.way(from: bank, to: place)
+        }
+        return Self.way(from: at, to: place)
+    }
 
     /// The way to a place along the paths, so nobody walks through the house.
     static func way(from spot: SIMD2<Float>, to place: String) -> [SIMD2<Float>] {
@@ -231,6 +239,7 @@ final class IslandLife {
         fun.stop()
         (at, self.facing) = (Self.places[place] ?? at, facing)
         (path, steps, step) = ([], [], nil)
+        routine = nil
         (act, spent, isBusy) = (.idle, 0, false)
         stopWaiting()
         (moving, sitting, lying) = (0, 0, 0)
@@ -259,6 +268,7 @@ final class IslandLife {
     private func begin() {
         guard !steps.isEmpty else {
             step = nil
+            routine = nil
             (act, spent) = (.idle, 0)
             return
         }
@@ -270,6 +280,7 @@ final class IslandLife {
     /// Does something from the list of activities.
     func start(_ activity: IslandActivity) {
         guard !isBusy else { return }
+        routine = nil
         fun.start(activity)
     }
 
@@ -279,8 +290,10 @@ final class IslandLife {
     func water(_ plot: Int) async {
         guard !world.isStill, isFree else { return }
         fun.stop()
+        routine = nil
         isBusy = true
-        let bed = Self.beds[plot % Self.beds.count], tree = IslandGarden.plot(plot)
+        let tree = IslandGarden.plot(plot)
+        let bed = plot < Self.beds.count ? Self.beds[plot] : ("rear", tree + [0, 0.5])
         var route = way(to: bed.0)
         if let spot = bed.1 { route.append(spot) }
         let stand = route.last ?? at
@@ -296,6 +309,7 @@ final class IslandLife {
     /// Walks to what's being built and hammers. Returns when the piece goes in.
     func hammer(_ item: IslandItem, done part: Float) async {
         guard !world.isStill, isFree else { return }
+        routine = nil
         isBusy = true
         let (stand, look) = site(item, part)
         let home = Self.places.min { distance($0.value, stand) < distance($1.value, stand) }?.key ?? "front"
@@ -370,8 +384,50 @@ final class IslandLife {
 
     private var last: Int = 0
 
+    private var choices: [IslandRoutine] = []
+    private var routine: IslandRoutine?
+    private var pending: IslandRoutine?
+    private var previous: IslandRoutine?
+    #if DEBUG
+    var repeating: IslandRoutine?
+    #endif
+
+    func consider(_ routines: [IslandRoutine]) {
+        let sky = world.scene.sky
+        if let routine, !isBusy, !routines.contains(routine) || !routine.suits(sky) {
+            fun.stop()
+            steps = []
+            path = []
+            begin()
+        }
+        guard routines != choices else { return }
+        pending = routines.first { !choices.contains($0) && $0.suits(sky) }
+        choices = routines
+    }
+
+    private func startRoutine(_ next: IslandRoutine) {
+        routine = next
+        previous = next
+        play(next)
+    }
+
     private func wander() {
         let scene = world.scene
+        #if DEBUG
+        if let repeating { return play(repeating) }
+        #endif
+        if !choices.isEmpty {
+            let suitable = choices.filter { $0.suits(scene.sky) }
+            if suitable.contains(.sleep) { return startRoutine(.sleep) }
+            let first = pending
+            pending = nil
+            if let first, suitable.contains(first) {
+                return startRoutine(first)
+            }
+            if Bool.random(), let next = suitable.filter({ $0 != previous }).randomElement() ?? suitable.randomElement() {
+                return startRoutine(next)
+            }
+        }
         if fun.startSomething() { return }
         var ideas = ["look", "pet", "smell", "sea", "look"]
         if scene.sky.weather == .rain {
@@ -447,14 +503,22 @@ final class IslandLife {
     /// The short way around from one direction to another.
     private static func turn(_ from: Float, _ to: Float, _ k: Float) -> Float { from + atan2(sin(to - from), cos(to - from)) * k }
 
+    private var groundHeight: Float {
+        let props = world.keepsakes
+        let mat = props.mat.map { abs(at.x - $0.at.x) < 0.74 && abs(at.y - $0.at.y) < 0.34 } ?? false
+        return Self.height(at.x, at.y) + props.stepHeight(at: at) + (mat ? 0.043 : 0)
+    }
+
     private func stand() {
-        root.position = [at.x, Self.height(at.x, at.y), at.y]
+        root.isEnabled = true
+        root.position = [at.x, groundHeight, at.y]
         root.orientation = euler(0, facing, 0)
         hold(carried(isWalking: false))
         apply(Pose(), at: 0)
     }
 
     private func carried(isWalking: Bool) -> IslandTool.Kind? {
+        if act == .lightsOut, !isWalking, spent > 1.2 { return nil }
         switch step?.carry ?? .usual {
         case .nothing: return nil
         case .tool(let kind): return kind
@@ -496,7 +560,8 @@ final class IslandLife {
     private func move(_ dt: Float, walking: Float, isRunning: Bool, _ quick: Float) {
         let doing = walking > 0 ? nil : act, u = spent
         moving += (walking - moving) * quick
-        let seat: Float = [.sit, .benchRead, .ukulele, .roast, .eat].contains(doing) ? 1 : doing == .read ? 0.75 : doing == .pat ? 0.25 : 0
+        let seated = [Act.sit, .benchRead, .ukulele, .roast, .eat, .write, .breathe].contains(doing)
+        let seat: Float = seated ? 1 : doing == .read ? 0.75 : doing == .pat ? 0.25 : 0
         sitting += (seat - sitting) * quick
         lying += (([.lie, .tan, .angel, .lieRead].contains(doing) ? 1 : 0) - lying) * quick * 0.7
         stride += dt * (isRunning ? 13 : 8)
@@ -519,15 +584,17 @@ final class IslandLife {
         }
         if held == .can, doing != .water { to.right = -0.5 }
         if held == .umbrella { (to.right, to.rightOut) = (-0.95, 0) }
-        if held == .lamp, doing != .pet { to.right = -0.75 }
+        if held == .lamp, doing != .pet, doing != .lightsOut { to.right = -0.75 }
         facing += to.spin * dt
         (to.leftLeg, to.rightLeg) = (swing - 1.45 * sitting, -swing - 1.45 * sitting)
         let light: Float = held == .lamp ? 2600 : 0
         lamp.light.intensity += (light - lamp.light.intensity) * quick
 
         // Up on a seat, or down on the ground.
-        let isOnBench = act == .sit || act == .benchRead
-        let y = Self.height(at.x, at.y) + to.up + abs(sin(stride)) * (isRunning ? 0.05 : 0.022) * moving + (isOnBench ? 0.13 : -0.15) * sitting + 0.13 * lying
+        let isOnBench = act == .sit || act == .benchRead || act == .write
+        let visible = act != .home || isWalking
+        if root.isEnabled != visible { root.isEnabled = visible }
+        let y = groundHeight + to.up + abs(sin(stride)) * (isRunning ? 0.05 : 0.022) * moving + (isOnBench ? 0.13 : -0.15) * sitting + 0.13 * lying
         root.position = [at.x, y, at.y]
         root.orientation = euler(0, facing, 0)
         to.dip += sin(world.time * 2.2) * 0.004
@@ -550,6 +617,11 @@ final class IslandLife {
     }
 
     private func apply(_ pose: Pose, at u: Float) {
+        if braced {
+            braced = false
+            arms[0].scale = .one
+            arms[1].scale = .one
+        }
         arms[0].orientation = euler(pose.left, 0, -pose.leftOut)
         arms[1].orientation = euler(pose.right, 0, pose.rightOut)
         legs[0].orientation = euler(pose.leftLeg, 0, -pose.split)
@@ -557,13 +629,24 @@ final class IslandLife {
         body.orientation = euler(pose.bow, 0, pose.roll)
         body.position.y = pose.dip
         head.orientation = euler(pose.nod, pose.turn, 0)
+        if act == .pushups, !isWalking, !world.isStill { pushup(u) }
         guard let holding, let held = tools[holding] else { return }
         switch holding {
         case .can: held.root.orientation = euler(act == .water && !isWalking ? 0.95 + 0.4 * min(1, u * 3) : 0.5, 0, 0)
         case .lamp: held.root.orientation = euler(-pose.right, 0, 0)
         case .jar: held.root.orientation = (body.orientation * arms[1].orientation).inverse
-        case .cocoa:
-            let sip = act == .cocoa && !isWalking ? Self.sip(u) : 0
+        case .weights, .glass, .journal, .camera:
+            // Reach forward as the camera rises, keeping its back clear of the face.
+            if holding == .camera {
+                braced = true
+                let reach = 1 + 0.38 * smooth(1.02, 2.32, -pose.left)
+                for arm in arms { arm.scale.y = reach }
+            }
+            let left = arms[0].position + arms[0].orientation.act([0, -0.165 * arms[0].scale.y, 0])
+            let right = arms[1].position + arms[1].orientation.act([0, -0.165 * arms[1].scale.y, 0])
+            held.position(holding, left: left, right: right, time: u, needsSeat: world.keepsakes.bench == nil && !world.scene.has(.bench))
+        case .cocoa, .tea:
+            let sip = (act == .cocoa || act == .tea) && !isWalking ? Self.sip(u) : 0
             held.root.position = [0, 0.455 + 0.138 * sip, 0.2 + 0.022 * sip]
             held.root.orientation = euler(-0.5 * sip, 0, 0)
         case .stick:
@@ -576,6 +659,25 @@ final class IslandLife {
             held.root.orientation = isUp ? over : euler(0, 0, 0)
             held.root.position = isUp ? Vec3(0, 0.62, 0.42) - over.act([0, 0.33, 0.235]) : .zero
         default: break
+        }
+    }
+
+    /// Roll onto the toes, then plant the palms at fixed points on the mat.
+    /// Match the short arms to the changing height of the shoulders.
+    private func pushup(_ u: Float) {
+        braced = true
+        let down = smooth(0.35, 1.12, u) * (1 - smooth(5.35, 6.24, u))
+        let pitch = down * (1.31 - 0.075 * cos((u - 1.12) * 4.45))
+        body.orientation = euler(pitch, 0, 0)
+        body.position.y = 0.1 * sin(pitch)
+        head.orientation = euler(-0.23 * down, 0, 0)
+        for arm in arms {
+            let shoulder = body.position + body.orientation.act(arm.position)
+            let palm = Vec3(shoulder.x, 0.04, 0.46)
+            let reach = body.orientation.inverse.act(palm - shoulder)
+            let planted = smooth(1.04, 1.21, pitch)
+            arm.orientation = simd_slerp(arm.orientation, simd_quatf(from: [0, -1, 0], to: normalize(reach)), planted)
+            arm.scale.y = mix(1, length(reach) / 0.165, planted)
         }
     }
 
@@ -612,6 +714,42 @@ final class IslandLife {
         case .read, .benchRead:
             arms(-1.05, -1.05, out: -0.22)
             (p.nod, p.turn) = (0.32, sin(u * 0.9) * 0.1)
+        case .weights:
+            let q = 0.5 - 0.5 * cos(u * 3.5)
+            arms(-0.38, -0.38, out: 0.48 + 1.92 * q)
+            p.nod = -0.07 * q
+        case .jacks:
+            let phase = u * 2 * Float.pi / 0.96
+            let q = 0.5 - 0.5 * cos(phase)
+            arms(0, 0, out: 0.22 + 2.25 * q)
+            p.split = 0.42 * q
+            p.up = 0.083 * abs(sin(phase)) - 0.017 * q
+        case .pushups: arms(-1.25, -1.25, out: 0)
+        case .drink:
+            let pour = smooth(0.38, 1, u) * (1 - smooth(2.1, 2.7, u))
+            let drink = smooth(2.9, 3.65, u) * (1 - smooth(4.5, 5.2, u))
+            arms(-1.05 - 0.98 * pour, -1.06 - 1.03 * drink)
+            p.leftOut = -0.16 * pour
+            p.rightOut = -0.48 - 0.16 * drink
+            p.nod = 0.22 * pour - 0.18 * drink
+        case .breathe:
+            let breath = sin(u * 1.4)
+            arms(-0.67, -0.67, out: 0.12)
+            p.nod = 0.08 + 0.055 * breath
+            p.dip = 0.012 * breath
+        case .lightsOut:
+            p.nod = 0.26 * smooth(0.3, 1.2, u)
+            p.right = -1.2 + 0.95 * smooth(0.45, 1.3, u)
+        case .home: break
+        case .write:
+            arms(-1.04, -1.14 + 0.045 * sin(u * 12))
+            p.leftOut = -0.3
+            p.rightOut = -0.58 + 0.13 * sin(u * 3)
+            p.nod = 0.32
+        case .photo:
+            let up = smooth(0.3, 1.15, u) * (1 - smooth(3.2, 4.18, u))
+            arms(-1.02 - 1.30 * up, -1.02 - 1.30 * up, out: -0.24 + 0.12 * up)
+            p.nod = 0.24 - 0.26 * up
         case .lift: (p.right, p.rightOut) = (-0.35, 0.5 + (sin(u * 3) * 0.5 + 0.5) * 2.2)
         case .stretch:
             let q = sin(u * 1.05) * 0.5 + 0.5
@@ -660,7 +798,7 @@ final class IslandLife {
             p.turn = sin(u) * 0.3
         case .shake: (p.roll, p.leftOut, p.rightOut, p.turn) = (sin(u * 30) * 0.09, 0.7, 0.7, sin(u * 30) * 0.3)
         case .flakes: (p.nod, p.leftOut, p.rightOut, p.spin) = (-0.55, 1.15 + 0.1 * sin(u * 2), 1.15 - 0.1 * sin(u * 2), 0.6)
-        case .cocoa:
+        case .cocoa, .tea:
             let q = sip(u)
             arms(-1.42 - 0.5 * q, -1.42 - 0.5 * q, out: -0.42)
             p.nod = 0.08 - 0.16 * q

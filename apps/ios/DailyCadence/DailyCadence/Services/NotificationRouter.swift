@@ -33,6 +33,7 @@ final class NotificationRouter {
 
     /// A goal's reminder was tapped. Same path as `pendingTap`.
     var pendingGoalId: UUID?
+    var pendingChallengeId: UUID?
 
     private init() {}
 }

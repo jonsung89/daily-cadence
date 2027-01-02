@@ -2,7 +2,7 @@ import Foundation
 
 extension NoteDetails {
     func saved(for type: NoteType) -> NoteDetails? {
-        var matching = NoteDetails(checklist: checklist, health: health, healthHidden: healthHidden)
+        var matching = NoteDetails(checklist: checklist, health: health, healthHidden: healthHidden, challenge: challenge)
         switch type {
         case .mood:
             matching.mood = mood

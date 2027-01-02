@@ -4,7 +4,7 @@ import simd
 /// Things the little person carries.
 @MainActor
 struct IslandTool {
-    enum Kind: CaseIterable { case can, hammer, bell, lamp, net, rod, stick, brush, wand, cocoa, jar, fish, mower, ukulele, book, umbrella }
+    enum Kind: CaseIterable { case can, hammer, bell, lamp, net, rod, stick, brush, wand, cocoa, jar, fish, mower, ukulele, book, umbrella, weights, camera, journal, glass, tea }
 
     let root = Entity()
     /// The end that matters: a spout, a hook, the rim of a cup.
@@ -14,6 +14,9 @@ struct IslandTool {
     /// The marshmallow on a stick, which comes off to be eaten.
     var treat: ModelEntity?
     var handle: ModelEntity?
+    private var otherHand: ModelEntity?
+    private var stream: ModelEntity?
+    private var seat: ModelEntity?
 
     init(_ kind: Kind, _ look: IslandLook, in world: IslandWorld) {
         func soft(_ hex: String) -> IslandPaint { IslandPaint(hex, snow: 0) }
@@ -51,7 +54,7 @@ struct IslandTool {
             mesh.add(.sphere(0.022, steel, segments: 8), at: [0.02, 0, 0.1])
             mesh = mesh.moved(.zero, turned: euler(0.5, 0, 0))
             tipAt = euler(0.5, 0, 0).act([0, 0, 0.9])
-        case .stick, .cocoa, .umbrella, .mower, .ukulele, .book: break
+        case .stick, .cocoa, .umbrella, .mower, .ukulele, .book, .weights, .glass, .camera, .journal, .tea: break
         case .brush:
             mesh.add(rod(0.2, 0.009, wood))
             mesh.add(.sphere(0.018, soft("#4a5a80"), segments: 8), at: [0, 0, 0.16])
@@ -83,13 +86,68 @@ struct IslandTool {
             put(handle)
             put(treat)
             held.orientation = euler(0.3, 0, 0)
-        case .cocoa:
+        case .weights:
             isTwoHanded = true
-            let red = soft("#c8553d")
+            var weight = IslandMesh.cylinder(0.014, 0.014, 0.18, steel, segments: 8).moved(.zero, turned: euler(.pi / 2, 0, 0))
+            for z in [-0.084, 0.084] as [Float] {
+                weight.add(.cylinder(0.054, 0.054, 0.04, soft("#a63d62"), segments: 8), at: [0, 0, z], turned: euler(.pi / 2, 0, 0))
+            }
+            handle = world.soft(weight)
+            otherHand = world.soft(weight)
+            put(handle)
+            put(otherHand)
+        case .camera:
+            isTwoHanded = true
+            var camera = IslandMesh.box(0.18, 0.115, 0.065, dark, round: 0.014)
+            camera.add(.box(0.17, 0.025, 0.06, steel), at: [0, 0.046, 0])
+            camera.add(.cylinder(0.046, 0.046, 0.04, steel), at: [0, 0, 0.045], turned: euler(.pi / 2, 0, 0))
+            camera.add(.cylinder(0.036, 0.036, 0.012, soft("#253848")), at: [0, 0, 0.069], turned: euler(.pi / 2, 0, 0))
+            camera.add(.sphere(0.011, cream), at: [-0.013, 0.012, 0.075])
+            put(world.soft(camera))
+            handle = world.glowing(.box(0.046, 0.026, 0.008, cream))
+            handle?.position = [0.051, 0.04, 0.035]
+            put(handle)
+        case .journal:
+            isTwoHanded = true
+            var pad = IslandMesh.box(0.2, 0.018, 0.15, soft("#527661"), round: 0.007)
+            pad.add(.box(0.18, 0.012, 0.134, cream), at: [0, 0.014, 0])
+            for i in 0..<4 { pad.add(.box(0.12, 0.001, 0.004, steel), at: [0, 0.021, Float(i) * 0.022 - 0.04]) }
+            handle = world.soft(pad)
+            put(handle)
+            var pencil = IslandMesh.cylinder(0.009, 0.009, 0.13, soft("#efa738"), segments: 8)
+            pencil.add(.cone(0.009, 0.027, dark, segments: 8), at: [0, -0.077, 0], turned: euler(.pi, 0, 0))
+            otherHand = world.soft(pencil)
+            put(otherHand)
+            var stool = IslandMesh.box(0.53, 0.045, 0.31, wood, round: 0.015)
+            for x in [-0.2, 0.2] as [Float] { stool.add(.box(0.05, 0.31, 0.25, wood), at: [x, -0.17, 0]) }
+            seat = world.soft(stool)
+            seat?.position = [0, 0.19, -0.04]
+            put(seat)
+        case .glass:
+            isTwoHanded = true
+            let blue = soft("#77c7e4")
+            var cup = IslandMesh.cylinder(0.043, 0.036, 0.103, soft("#cef2fd"), segments: 16)
+            cup.add(.cylinder(0.04, 0.04, 0.006, blue), at: [0, 0.052, 0])
+            handle = world.soft(cup)
+            put(handle)
+            var pitcher = IslandMesh.cylinder(0.054, 0.062, 0.14, blue, segments: 16)
+            pitcher.add(.torus(0.039, 0.009, cream), at: [-0.064, 0, 0])
+            pitcher.add(.cylinder(0.018, 0.024, 0.068, cream), at: [0.054, 0.045, 0], turned: euler(0, 0, -0.9))
+            otherHand = world.soft(pitcher)
+            stream = world.soft(.cylinder(0.006, 0.008, 1, blue, segments: 6))
+            put(otherHand)
+            put(stream)
+        case .cocoa, .tea:
+            isTwoHanded = true
+            let red = soft(kind == .tea ? "#739686" : "#c8553d")
             var cup = IslandMesh.cylinder(0.048, 0.042, 0.085, red, segments: 18)
             cup.add(.cylinder(0.042, 0.042, 0.006, soft("#6b3f28"), segments: 18), at: [0, 0.042, 0])
             cup.add(.torus(0.026, 0.008, red, segments: 14, sides: 6), at: [0.055, 0, 0])
-            cup.add(.box(0.022, 0.014, 0.022, cream, round: 0.005), at: [0.01, 0.048, 0.005])
+            if kind == .cocoa {
+                cup.add(.box(0.022, 0.014, 0.022, cream, round: 0.005), at: [0.01, 0.048, 0.005])
+            } else {
+                cup.add(.box(0.024, 0.03, 0.004, cream), at: [-0.018, 0.012, 0.045])
+            }
             put(world.soft(cup))
             held.orientation = euler(0, -1.1, 0)
             held.scale = Vec3(repeating: 1.12)
@@ -142,5 +200,44 @@ struct IslandTool {
         tip.position = tipAt
         root.addChild(tip)
         root.isEnabled = false
+    }
+
+    /// The tools follow the palms, including while easing into a pose.
+    func position(_ kind: Kind, left: Vec3, right: Vec3, time u: Float, needsSeat: Bool) {
+        switch kind {
+        case .weights:
+            handle?.position = left
+            otherHand?.position = right
+        case .camera:
+            root.position = (left + right) * 0.5 + [0, 0.018, 0.045]
+            handle?.isEnabled = u > 2.25 && u < 2.35
+        case .journal:
+            seat?.isEnabled = needsSeat
+            let page = left + Vec3(0.08, -0.026, 0.036)
+            handle?.position = page
+            let tip = Vec3(right.x - 0.028, page.y + 0.02, right.z + 0.022)
+            let along = normalize(right - tip)
+            otherHand?.position = tip + along * 0.09
+            otherHand?.orientation = simd_quatf(from: [0, 1, 0], to: along)
+        case .glass:
+            let pour = smooth(0.38, 1, u) * (1 - smooth(2.1, 2.7, u))
+            let sip = smooth(2.9, 3.65, u) * (1 - smooth(4.5, 5.2, u))
+            let tilt = euler(0, 0, -1.15 * pour)
+            let jug = left + Vec3(0.044, 0.018, 0.038)
+            otherHand?.position = jug
+            otherHand?.orientation = tilt
+            let glass = right + Vec3(-0.037, 0.025 + sip * 0.017, 0.042)
+            handle?.position = glass
+            handle?.orientation = euler(-0.76 * sip, 0, 0)
+            let spout = jug + tilt.act([0.081, 0.066, 0])
+            let fall = glass + Vec3(0, 0.05, 0) - spout
+            stream?.isEnabled = pour > 0.79
+            if pour > 0.79 {
+                stream?.position = spout + fall * 0.5
+                stream?.orientation = simd_quatf(from: [0, 1, 0], to: normalize(fall))
+                stream?.scale.y = length(fall)
+            }
+        default: break
+        }
     }
 }

@@ -120,14 +120,18 @@ struct KeepCard: View {
 
     var body: some View {
         Group {
-            if note.isMediaNote, let media = note.mediaPayload {
+            if let challenge = note.details?.challenge {
+                CardOpenArea(action: cardOpenAction) {
+                    ChallengeCard(details: challenge, title: note.cardTitle, reservesPinSpace: showsActions && isPinned)
+                }
+            } else if note.isMediaNote, let media = note.mediaPayload {
                 mediaScaffold(media)
             } else {
                 textScaffold
             }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .frame(maxHeight: note.details?.checklist?.isEmpty == false ? nil : Self.maxHeight, alignment: .top)
+        .frame(maxHeight: note.isChallengeCard || note.details?.checklist?.isEmpty == false ? nil : Self.maxHeight, alignment: .top)
         // Reminders v1 — leading 3pt bar with state-driven color.
         // Drawn before `clipShape` so the rounded corners trim its
         // top + bottom cleanly.
@@ -139,7 +143,7 @@ struct KeepCard: View {
                     .accessibilityLabel("Reminder")
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: note.isChallengeCard ? 20 : 10, style: .continuous))
         // Phase E.5.15 — pin glyph as **status indicator only**. Shown
         // only when the card *is* pinned (Apple Notes / Mail flag /
         // iMessage pinned-conversation pattern); tapping the visible

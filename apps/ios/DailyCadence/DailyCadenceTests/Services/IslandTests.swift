@@ -159,7 +159,7 @@ struct IslandTests {
     }
 }
 
-private final class FakeIslandServer: IslandServer {
+final class FakeIslandServer: IslandServer {
     var stored: [Int: Island] = [:]
     var isDown = false
 
@@ -174,7 +174,7 @@ private final class FakeIslandServer: IslandServer {
     }
 }
 
-private final class NoGoalServer: GoalServer {
+final class NoGoalServer: GoalServer {
     func save(_ goal: Goal, userId: UUID) async throws {}
     func save(_ completion: GoalCompletion, userId: UUID) async throws {}
     func remove(_ goalId: UUID, day: CalendarDay, userId: UUID) async throws {}
@@ -198,7 +198,7 @@ struct IslandStoreTests {
     private func make() -> (IslandStore, GoalStore) {
         let goals = GoalStore(root: nil, server: NoGoalServer())
         goals.open(for: user)
-        let store = IslandStore(root: root, server: server, goals: { goals })
+        let store = IslandStore(root: root, server: server, goals: { goals }, challenges: { IslandTestChallenges() })
         store.open(for: user)
         return (store, goals)
     }
@@ -249,7 +249,7 @@ struct IslandStoreTests {
     @Test func aFailedRefreshDoesNotTakeTheIslandAway() async {
         let goalServer = NoGoalServer(), goals = GoalStore(root: nil, server: goalServer)
         goals.open(for: user)
-        let store = IslandStore(root: root, server: server, goals: { goals })
+        let store = IslandStore(root: root, server: server, goals: { goals }, challenges: { IslandTestChallenges() })
         await goals.load(userId: user)
         await store.load(userId: user)
         goalServer.isDown = true
@@ -263,7 +263,7 @@ struct IslandStoreTests {
         goalServer.goals = [goal("Run")]
         server.stored = [2027: island()]
         goals.open(for: user)
-        let store = IslandStore(root: root, server: server, goals: { goals })
+        let store = IslandStore(root: root, server: server, goals: { goals }, challenges: { IslandTestChallenges() })
         store.open(for: user)
         await goals.load(userId: user)
         store.refresh()
@@ -288,7 +288,7 @@ struct IslandStoreTests {
     /// The page can be up before it's known who's signed in.
     @Test func theIslandAppearsOnceSomeoneIsSignedIn() async {
         let goals = GoalStore(root: nil, server: NoGoalServer())
-        let store = IslandStore(root: root, server: server, goals: { goals })
+        let store = IslandStore(root: root, server: server, goals: { goals }, challenges: { IslandTestChallenges() })
         await confirmation { changed in
             withObservationTracking { #expect(store.shown == nil) } onChange: { changed() }
             goals.open(for: user)
@@ -411,7 +411,7 @@ struct IslandStoreTests {
         goalServer.goals = [run, read]
         goalServer.months = [GoalMonth(goalId: run.id, month: june, daysDone: 2)]
         let goals = GoalStore(root: nil, server: goalServer)
-        let store = IslandStore(root: root, server: server, goals: { goals })
+        let store = IslandStore(root: root, server: server, goals: { goals }, challenges: { IslandTestChallenges() })
         await goals.load(userId: user)
         store.open(for: user)
         server.stored[old] = Island(year: old, start: CalendarDay("\(old)-01-01")!, name: "Clover", seed: 7)

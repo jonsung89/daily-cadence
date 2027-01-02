@@ -61,7 +61,15 @@ struct RootView: View {
     @State private var openProgress: CGFloat = 0
 
     var body: some View {
+        #if DEBUG
+        if let page = ChallengeExample.page {
+            ChallengeExample(page: page).readsPageMargin()
+        } else {
+            gatedContent.readsPageMargin().modifier(OpeningPlant())
+        }
+        #else
         gatedContent.readsPageMargin().modifier(OpeningPlant())
+        #endif
     }
 
     /// Auth + onboarding gate. Three terminal states once `isReady`:
@@ -138,6 +146,7 @@ struct RootView: View {
                 await WorkoutDevSeeder.seedIfRequested(userId: userId)
                 await DemoWeekSeeder.seedIfRequested(userId: userId)
                 #endif
+                guard AuthStore.shared.currentUserId == userId else { return }
                 // Before anything that waits for the network: a note left
                 // open last time has to be back before the user starts one.
                 // Types come first, because a draft may have a removed one.
@@ -145,12 +154,19 @@ struct RootView: View {
                 DraftStorage.shared.open(for: userId)
                 ExerciseStore.shared.open(for: userId)
                 GoalStore.shared.open(for: userId)
+                ChallengeStore.shared.open(for: userId)
                 IslandStore.shared.open(for: userId)
+                VisionBoardStore.shared.open(for: userId)
+                Task { await VisionBoardStore.shared.load(userId: userId) }
                 if !NoteTypeStore.shared.hasLoaded { Task { await NoteTypeStore.shared.load(userId: userId) } }
                 // Its own task, so changing day doesn't cut it off.
-                if !GoalStore.shared.hasLoaded {
+                if !GoalStore.shared.hasLoaded || !ChallengeStore.shared.hasLoaded {
                     Task {
-                        await GoalStore.shared.load(userId: userId)
+                        guard AuthStore.shared.currentUserId == userId else { return }
+                        // The island grows from both, so it comes after them.
+                        async let challenges: Void = ChallengeStore.shared.refreshIfNeeded()
+                        if !GoalStore.shared.hasLoaded { await GoalStore.shared.load(userId: userId) }
+                        await challenges
                         // Someone else may have signed in meanwhile, and
                         // loading would open the last person's island.
                         guard AuthStore.shared.currentUserId == userId else { return }
@@ -205,6 +221,9 @@ struct RootView: View {
                 await LibraryStore.shared.load(userId: userId, maxAge: 12 * 3600)
                 await TimelineStore.shared.emptyOldDeletedNotes(userId: userId)
             }
+            .onChange(of: ProgressStore.shared.hasLoaded) { _, loaded in
+                if loaded { ChallengeStore.shared.bookHistoryLoaded() }
+            }
             .onChange(of: scenePhase) { _, newPhase in
                 if newPhase == .background, let userId = AuthStore.shared.currentUserId {
                     LibraryStore.shared.saveOfflineCopy(userId: userId)
@@ -214,6 +233,7 @@ struct RootView: View {
                     TimelineStore.shared.retry()
                     HealthStore.shared.syncInBackground()
                     GoalReminderScheduler.shared.refreshSoon()
+                    ChallengeStore.shared.refreshClock()
                     // Reminders v1 — re-sync OS pending notifications on
                     // every foreground transition (covers across-suspension
                     // gaps where the schedule could have drifted from the
@@ -242,6 +262,14 @@ struct RootView: View {
                 showsSettings = false
                 (openedGoal, selection) = (id, .goals)
             }
+            .onChange(of: NotificationRouter.shared.pendingChallengeId, initial: true) { _, id in
+                guard let id else { return }
+                NotificationRouter.shared.pendingChallengeId = nil
+                showsSettings = false
+                openedGoal = nil
+                selection = .goals
+                ChallengeStore.shared.opened = id
+            }
     }
 
     /// The system tab bar: Liquid Glass, gets out of the way of the keyboard
@@ -262,7 +290,7 @@ struct RootView: View {
                 CalendarScreen(onOpenDay: openDay)
             }
             Tab(RootTab.goals.title, systemImage: RootTab.goals.systemImage, value: RootTab.goals) {
-                GoalsScreen(onOpenDay: openDay, openedGoal: $openedGoal)
+                GoalsScreen(onOpenDay: openDay, openedGoal: $openedGoal, openedChallenge: Bindable(ChallengeStore.shared).opened)
             }
             Tab(RootTab.progress.title, systemImage: RootTab.progress.systemImage, value: RootTab.progress) {
                 ProgressScreen(onOpenDay: openDay, onOpenGoal: openGoal)

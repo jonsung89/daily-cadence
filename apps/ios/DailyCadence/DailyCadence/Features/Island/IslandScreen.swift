@@ -103,6 +103,7 @@ struct IslandScreen: View {
             stage.visiting = nil
             stage.isOpen = false
         }
+        .onChange(of: store.activities) { stage.sync() }
         .onChange(of: store.shown) { stage.sync() }
         .onChange(of: store.justBuilt) { showFinished() }
         .task { await stage.keepTime() }
@@ -225,11 +226,11 @@ struct IslandScreen: View {
             }
         } else if store.current == nil {
             panel {
-                if GoalStore.shared.goals.isEmpty {
-                    detail("Welcome to your island", "Pick a goal to plant your first tree. Every time you do it, a flower opens here and the tree grows.")
-                    wide("Pick a goal") { dismiss() }
+                if GoalStore.shared.goals.isEmpty && ChallengeStore.shared.challenges.isEmpty {
+                    detail("Welcome to your island", "Pick a goal or challenge to plant your first tree. Each task you finish adds a flower.")
+                    wide("See goals and challenges") { dismiss() }
                 } else {
-                    detail("Welcome to your island", "Your first tree gets planted when your goal starts.")
+                    detail("Welcome to your island", "Your first tree gets planted when you start.")
                 }
             }
         } else if store.nextYear() != nil {
@@ -239,7 +240,7 @@ struct IslandScreen: View {
             }
         } else if !island.hasLook {
             panel {
-                detail("Welcome to your island", "Every time you do something for a goal, a flower opens here and that goal's tree grows. You can build things too.")
+                detail("Welcome to your island", "Each goal or challenge gets a tree. Every task you finish adds a flower and helps you build something.")
                 wide("Make your little person") { openLook() }
             }
         } else if hasArrived {
@@ -269,7 +270,10 @@ struct IslandScreen: View {
     }
 
     private var arrival: String {
-        switch GoalStore.shared.active.count {
+        if let current = store.current, !current.challengeMonths.isEmpty {
+            return "Your challenges have a spot here. Each task you finish grows a flower."
+        }
+        return switch GoalStore.shared.active.count {
         case 0: "Add a goal whenever you like, and something will start to grow."
         case 1: "1 goal came with you. It has a spot ready to grow."
         case let count: "\(count) goals came with you. Each one has a spot ready to grow."
@@ -335,6 +339,10 @@ struct IslandScreen: View {
                         }
                         quiet("Close") { closeDetail() }
                     }
+                } else if island.challengeMonths[plot.goalId.uuidString] != nil {
+                    let name = ChallengeStore.shared.challenges.first { $0.id == plot.goalId }?.name
+                    detail(name ?? "Past challenge", plot.tasks == 1 ? "1 task done" : "\(plot.tasks) tasks done")
+                    quiet("Close") { closeDetail() }
                 } else {
                     detail("A goal you've moved on from", "\(times). The tree stays.")
                     quiet("Close") { closeDetail() }

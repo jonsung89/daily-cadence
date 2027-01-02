@@ -11,11 +11,10 @@ final class IslandStore {
     /// Oldest first. The last one is the one that grows.
     private(set) var islands: [Island] = []
     var current: Island? { islands.last }
-    /// What to show. Before the first goal it's the island they'll get, which
-    /// isn't saved until then.
+    /// Before the first goal or challenge, show the island they will get.
     var shown: Island? { current ?? coming() }
-    /// There may be an island already, or goals. The answer isn't here yet.
-    var isWaiting: Bool { current == nil && !(hasLoaded && goals().hasLoaded) }
+    /// Wait for the island, goals and challenges before promising an empty island.
+    var isWaiting: Bool { current == nil && !(hasLoaded && goals().hasLoaded && challenges().hasLoaded) }
     /// Finished with the latest task. Cleared once it's been shown.
     var justBuilt: IslandItem?
 
@@ -37,13 +36,16 @@ final class IslandStore {
     private let root: URL?
     private let server: IslandServer
     private let goals: () -> GoalStore
+    private let challenges: () -> any IslandChallengeSource
     private let queue = DispatchQueue(label: "com.jonsung.DailyCadence.islands", qos: .utility)
     private let log = Logger(subsystem: "com.jonsung.DailyCadence", category: "IslandStore")
 
-    init(root: URL?, server: IslandServer? = nil, goals: @escaping () -> GoalStore = { .shared }) {
+    init(root: URL?, server: IslandServer? = nil, goals: @escaping () -> GoalStore = { .shared },
+         challenges: @escaping () -> any IslandChallengeSource = { ChallengeStore.shared }) {
         self.root = root
         self.server = server ?? IslandRepository.shared
         self.goals = goals
+        self.challenges = challenges
     }
 
     private static var defaultRoot: URL? {
@@ -56,8 +58,10 @@ final class IslandStore {
 
     // MARK: - Changing
 
-    /// Makes the first island once there's a goal, and grows it to match.
-    /// Call after goals change.
+    var activities: [IslandRoutine] { challenges().activities }
+    var perWeek: Int { max(1, goals().active.reduce(challenges().weeklyTasks) { $0 + $1.target }) }
+
+    /// Call after either goals or challenges change.
     func refresh(today: CalendarDay = .today) {
         guard let userId else { return }
         let store = goals()
@@ -66,8 +70,11 @@ final class IslandStore {
             // Goals that wait for another year don't need one yet.
             var island = first(for: userId, today: today)
             let year = island.year
-            guard store.goals.contains(where: { ($0.startsOn?.year ?? year) <= year }), hasLoaded || !store.hasLoaded else { return }
-            grow(&island)
+            guard hasLoaded || !store.hasLoaded else { return }
+            let growth = Island.ChallengeGrowth(challenges(), island: island)
+            guard store.goals.contains(where: { ($0.startsOn?.year ?? year) <= year })
+                || (store.hasLoaded && !growth.rows.isEmpty) else { return }
+            grow(&island, growth: growth)
             islands = [island]
             save(island)
             return
@@ -85,7 +92,9 @@ final class IslandStore {
         let store = goals()
         // A refresh that fails later doesn't take it away.
         guard let userId, hasLoaded || !loadFailed, store.hasLoaded || !store.loadFailed else { return nil }
-        return first(for: userId, today: max(today, store.goals.compactMap(\.startsOn).min() ?? today))
+        guard !challenges().loadFailed || challenges().hasLoaded else { return nil }
+        let starts = store.goals.compactMap(\.startsOn) + challenges().challenges.filter { $0.leftAt == nil }.map(\.startsOn)
+        return first(for: userId, today: max(today, starts.min() ?? today))
     }
 
     private func first(for userId: UUID, today: CalendarDay) -> Island {
@@ -93,7 +102,8 @@ final class IslandStore {
         return Island(year: year, start: start, name: Self.name(for: userId, year: year), seed: Island.seed(for: userId, year: year))
     }
 
-    private func grow(_ island: inout Island, to end: CalendarDay? = nil) {
+    private func grow(_ island: inout Island, to end: CalendarDay? = nil, growth: Island.ChallengeGrowth? = nil) {
+        guard !island.isFinished else { return }
         let store = goals(), year = island.year, counts = store.counts(from: island.start, to: end)
         // A paused goal, or one for next year, gets a spot once it's going.
         // One that has a spot keeps it.
@@ -101,7 +111,8 @@ final class IslandStore {
             island.plots.contains { $0.goalId == goal.id } || counts[goal.id, default: 0] > 0
                 || (!goal.isPaused && (goal.startsOn?.year ?? year) <= year)
         }
-        island.update(counts: counts, goals: growing, earlier: islands.last { $0.year < year }?.plots ?? [])
+        let tasks = growth ?? Island.ChallengeGrowth(challenges(), island: island, end: end)
+        island.update(counts: counts, goals: growing, earlier: islands.last { $0.year < year }?.plots ?? [], challenges: tasks)
     }
 
     private static func name(for userId: UUID, year: Int) -> String { Island.names[Island.seed(for: userId, year: year) % Island.names.count] }
@@ -120,8 +131,7 @@ final class IslandStore {
     }
 
     func pick(_ item: IslandItem, tint: String) {
-        let perWeek = goals().active.reduce(0) { $0 + $1.target }
-        change { $0.pick(item, tint: tint, perWeek: max(1, perWeek)) }
+        change { $0.pick(item, tint: tint, perWeek: perWeek) }
     }
 
     func paint(_ item: IslandItem, _ tint: String) { change { $0.paint(item, tint) } }
@@ -156,7 +166,7 @@ final class IslandStore {
     /// to have. False, with nothing changed, when they can't be fetched.
     func moveOn(with coming: Set<UUID>, today: CalendarDay? = nil) async -> Bool {
         let store = goals(), userId = userId, known = Set(store.goals.map(\.id))
-        guard await store.loadLatest(), !Task.isCancelled, self.userId == userId else { return false }
+        guard await challenges().loadLatest(), await store.loadLatest(), challenges().ready, !Task.isCancelled, self.userId == userId else { return false }
         // Added on another iPhone, so nobody chose to leave them behind.
         let new = store.goals.filter { !$0.isPaused && !known.contains($0.id) }.map(\.id)
         sail(with: coming.union(new), today: today ?? .today)
@@ -167,12 +177,17 @@ final class IslandStore {
     /// little person. Only the goals in `coming` go on. The others are paused,
     /// with everything done for them kept.
     func sail(with coming: Set<UUID>? = nil, today: CalendarDay = .today) {
-        guard let userId, let next = nextYear(today: today), var old = current, let start = CalendarDay("\(next)-01-01") else { return }
+        guard challenges().ready, let userId, let next = nextYear(today: today), var old = current, let start = CalendarDay("\(next)-01-01") else { return }
         // Days in the new year belong to the new island.
         let store = goals()
         grow(&old, to: start)
         // Done here in January, before moving on.
         for goal in store.goals where (goal.startsOn?.year ?? 0) > old.year { old.removeEmptyPlot(of: goal.id) }
+        for challenge in challenges().challenges where challenge.startsOn >= start && challenge.earlierTries.isEmpty {
+            old.removeEmptyPlot(of: challenge.id)
+        }
+        let earned = old.nextProps
+        old.nextProps = nil
         old.isFinished = true
         edited.formUnion([old.year, next])
         save(old)
@@ -182,6 +197,7 @@ final class IslandStore {
         }
         var island = Island(year: next, start: start, name: Self.name(for: userId, year: next), seed: Island.seed(for: userId, year: next))
         (island.look, island.hasLook) = (old.look, old.hasLook)
+        if let earned { island.props.include(earned) }
         grow(&island)
         islands.append(island)
         save(island)
@@ -284,7 +300,12 @@ final class IslandStore {
                 result[island.year] = island
                 continue
             }
-            if unsent[island.year] != nil { result[island.year] = join(island, other) }
+            if unsent[island.year] != nil {
+                result[island.year] = join(island, other)
+            } else if !island.challengeMonths.isEmpty || island.props != IslandProps() {
+                // An older app can send back the plots without the new fields.
+                result[island.year] = other.joined(with: island)
+            }
         }
         let sorted = result.values.sorted { $0.year < $1.year }
         guard sorted != islands else { return }

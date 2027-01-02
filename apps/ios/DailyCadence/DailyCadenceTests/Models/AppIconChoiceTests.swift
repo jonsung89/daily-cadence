@@ -4,8 +4,13 @@ import Testing
 
 @MainActor
 struct AppIconChoiceTests {
-    @Test func everyThemeHasBothIconDesigns() {
+    @Test func themesWithIconsKeepBothDesigns() {
+        let colorsWithoutIcons = ["ocean", "forest", "clay", "graphite"]
         for swatch in PrimaryPaletteRepository.shared.allSwatches() {
+            if colorsWithoutIcons.contains(swatch.id) {
+                #expect(AppIconChoice.from(themeId: swatch.id) == nil)
+                continue
+            }
             #expect(AppIconChoice.sage.matching(themeId: swatch.id)?.themeId == swatch.id)
             #expect(AppIconChoice.plantTeal.matching(themeId: swatch.id)?.isPlant == true, "Keeps the plant")
         }

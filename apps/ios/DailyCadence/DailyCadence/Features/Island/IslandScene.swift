@@ -9,6 +9,7 @@ nonisolated struct IslandScene: Equatable {
         var tasks: Int
         var flower: String
         var fruit: String
+        var isChallenge = false
     }
 
     struct Built: Equatable {
@@ -29,6 +30,8 @@ nonisolated struct IslandScene: Equatable {
     var plots: [Plot] = []
     /// Which plot each finished task belongs to, oldest first.
     var order: [Int] = []
+    var props = IslandProps()
+    var activities: [IslandRoutine] = []
     var built: [Built] = []
     var build: Build?
     var look = IslandLook()
@@ -59,12 +62,13 @@ nonisolated enum IslandGarden {
         [1.5, -7.6], [-6.6, -2.4], [-3.6, -7.4], [2.7, -6.6], [-2.4, -4.6],
     ]
 
-    struct Flower: Equatable {
+    struct Flower: Hashable {
         var x: Float, z: Float
         var plot: Int
         var tall: Float, turn: Float, size: Float
         /// A second flower on the same spot, once every spot is taken.
         var isDouble = false
+        var isBud = false
     }
 
     struct Tree: Equatable {
@@ -77,46 +81,69 @@ nonisolated enum IslandGarden {
     struct Layout: Equatable {
         var flowers: [Flower] = []
         var trees: [Tree] = []
+        var keepsakes = IslandKeepsakes()
     }
 
-    static func plot(_ index: Int) -> SIMD2<Float> { plots[index % plots.count] }
+    /// Small trees on the back slope once the original beds are full.
+    static func plot(_ index: Int) -> SIMD2<Float> {
+        if index < plots.count { return plots[index] }
+        let n = index - plots.count
+        return [-3.15 + Float(n % 10) * 0.84, -5.05 - Float(n / 10) * 0.64]
+    }
 
     static func layout(_ scene: IslandScene) -> Layout {
-        var layout = Layout(), counts: [Int: Int] = [:], ends: [(Int, Int)] = []
+        let first = scene.plots.firstIndex(where: \.isChallenge)
+        let split = first.flatMap { index in scene.order.firstIndex { $0 >= index } } ?? scene.order.count
+        var layout = Layout(), counts: [Int: Int] = [:], oldTrees = 0
         for (n, plot) in scene.order.enumerated() {
             counts[plot, default: 0] += 1
             if counts[plot]! % tasksPerTree == 0, layout.trees.count < grove.count {
-                layout.trees.append(Tree(at: grove[layout.trees.count], plot: plot, tasks: 0))
-                ends.append((n, plot))
+                let remaining = scene.plots[plot].tasks - counts[plot, default: 0]
+                layout.trees.append(Tree(at: grove[layout.trees.count], plot: plot, tasks: 8 + remaining))
+                if n < split { oldTrees += 1 }
             }
         }
-        // Later tasks on the same goal help its newest trees grow.
-        for i in layout.trees.indices {
-            layout.trees[i].tasks = 8 + scene.order[(ends[i].0 + 1)...].count { $0 == ends[i].1 }
+        // Replay the original goal garden first. Adding a plot or earning
+        // the mat must never reshuffle any of its flowers.
+        var blocked = layout.trees.prefix(oldTrees).map { SIMD3<Float>($0.at.x, $0.at.y, 0.42) }
+        for i in 0..<(first ?? scene.plots.count) {
+            let home = plots[i % plots.count]
+            blocked.append([home.x, home.y, i == 0 ? 0.8 : 0.5])
         }
-
-        var blocked: [SIMD3<Float>] = layout.trees.map { [$0.at.x, $0.at.y, 0.42] }
-        for i in scene.plots.indices { blocked.append([plot(i).x, plot(i).y, i == 0 ? 0.8 : 0.5]) }
         let hasLand = scene.shows(.land)
         for item in IslandItem.allCases where item.info.room > 0 && scene.shows(item) {
             let spot = item.spot(hasLand: hasLand)
             blocked.append([spot.x, spot.z, item.info.room + 0.12])
         }
         var free = spots.filter { spot in !blocked.contains { hypot2($0.x - spot.x, $0.y - spot.z) < $0.z } }
-        var used: [Flower] = []
-        for plot in scene.order {
+        var used: [Flower] = [], next = 0, keepingGoals = true
+        func plant(_ plot: Int) {
             if free.isEmpty {
-                // Every spot has one. Go around again with a second flower.
-                guard !used.isEmpty else { break }
-                var again = used.removeFirst()
+                guard !used.isEmpty else { return }
+                var again = used[next % used.count]
+                let round = next / used.count
+                if keepingGoals && round > 0 { return }
+                next += 1
                 again.isDouble = true
-                again.x += 0.07
-                again.z += 0.05
                 again.plot = plot
+                if round == 0 && keepingGoals {
+                    again.x += 0.07
+                    again.z += 0.05
+                } else {
+                    // Short flowers around the foot of the stem. Fill the
+                    // outer ring first, then tuck smaller ones in the gaps.
+                    let angle = 1.2 + again.turn * 0.12 + Float(round) * 2.39996
+                    let radius: Float = round < 8 ? 0.148 : round < 16 ? 0.083 : 0.117 + 0.026 * sin(Float(round) * 1.7)
+                    again.x += cos(angle) * radius
+                    again.z += sin(angle) * radius
+                    again.tall *= round < 8 ? 0.36 : round < 16 ? 0.28 : 0.22
+                    again.size = round < 8 ? 0.046 : round < 16 ? 0.029 : 0.019
+                    again.isBud = true
+                }
                 layout.flowers.append(again)
-                continue
+                return
             }
-            let home = self.plot(plot)
+            let home = keepingGoals ? plots[plot % plots.count] : self.plot(plot)
             var best = 0, nearest = Float.infinity
             for (i, spot) in free.enumerated() {
                 // Spots in front of the tree come first: that's where you look.
@@ -128,6 +155,29 @@ nonisolated enum IslandGarden {
             layout.flowers.append(flower)
             used.append(flower)
         }
+        for plot in scene.order.prefix(split) { plant(plot) }
+        guard first != nil else { return layout }
+        let keepsakes = IslandKeepsakes(scene, keeping: layout.flowers)
+        layout.keepsakes = keepsakes
+        // Keep the future locations free too. The next prop must not
+        // displace flowers earned before it.
+        let places = IslandKeepsakes.garden
+        func clear(_ f: Flower) -> Bool {
+            let point = SIMD2<Float>(f.x, f.z)
+            return !places.contains { $0.contains(point, margin: 0.36) }
+                && !IslandLand.path.enumerated().contains { i, p in
+                    distance(point, p + [0.16, 0]) < 0.44 || (i % 2 == 1 && distance(point, p + [-0.2, 0.1]) < 0.34)
+                }
+                && !plots.contains { distance(point, $0) < ($0 == plots[0] ? 0.8 : 0.5) }
+                && !grove.contains { distance(point, $0) < 0.42 }
+        }
+        free.removeAll { !clear($0) }
+        used.removeAll { !clear($0) }
+        next = 0
+        keepingGoals = false
+        // An older garden could have more saved checks than drawable
+        // flowers. Keep those it drew and add the remaining ones as buds.
+        for plot in scene.order.dropFirst(layout.flowers.count) { plant(plot) }
         return layout
     }
 

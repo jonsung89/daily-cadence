@@ -32,6 +32,8 @@ Catching a doc/code drift later is much harder than keeping them in step.
 - [Calendar tab](#calendar-tab)
 - [Library tab](#library-tab)
 - [Goals](#goals)
+- [Challenges](#challenges)
+- [Vision board](#vision-board)
 - [Island](#island)
 - [Progress and Apple Health](#progress-and-apple-health)
 - [Photo crop tool](#photo-crop-tool)
@@ -47,7 +49,7 @@ Catching a doc/code drift later is much harder than keeping them in step.
 ## Global concerns
 
 ### Theming
-- Single user-pickable **primary color** (sage default + 7 alternates: blush, coral, mulberry, taupe, lavender, storm, teal). Drives the add button, active-tab indicator, accent buttons. Persisted to local prefs.
+- Single user-pickable **primary color** (sage default + 11 alternates: blush, coral, mulberry, taupe, lavender, storm, teal, ocean, forest, clay, graphite), called App color in Settings. The last four have no app icon of their own. Drives the add button, active-tab indicator, accent buttons. Persisted to local prefs.
 - All design-system color tokens are **dark-mode aware** via runtime trait checks. Light + dark palettes match the design system's `colors_and_type.css`.
 - Per-note background: a design, a color, or a photo with adjustable strength.
 - Per-note-type **semantic color overrides** — user can repaint Workout / Meal / Sleep / Mood / Activity / General with any palette swatch from Settings → Note types.
@@ -745,6 +747,40 @@ Optional, from the goal form or its page. A few questions (all skippable), then 
 - **Goals in your own words** use Apple's on-device model for the answer choices and steps. The question titles stay fixed. Nothing leaves the phone. Every line goes through wording and safety checks. If the model isn't there, takes over 12 seconds or fails a check, the general plan is used.
 - **Goals about weight, quitting, pain, anxiety or investing** always get the general plan.
 
+## Challenges
+
+**Owns:** `Models/{Challenge,ChallengeDay,ChallengeColor,ChallengeCatalog}.swift`, `Services/{ChallengeStore,ChallengeRepository,ChallengeMatcher,ChallengeTimeline,ChallengeReminderScheduler}.swift`, `Features/Challenges/*`
+
+A challenge is a set of daily tasks for a set number of days, like 75 Hard. It sits under the island on the Goals tab.
+
+- **Ready-made ones** are in `ChallengeCatalog`: 75 Hard, 75 Soft and your own 75 (one page with a switch), Alcohol-free month, No spend month and Walk every day. Adding one there puts it in the list. The list can be searched, filtered by kind and sorted.
+- **Joining:** what's in it, then "Make it yours": tasks and amounts, color (8), first day, a reminder, what happens on a missed day, and a vision board if they want one. The type of a task decides what can check it off.
+- **Before it starts** it says when it starts. The first day can be changed in its settings until then.
+- **The day page:** the day number, a ring with one piece per task, the tasks, the book being read, and the way to the days, photos and vision board. A tap checks a task.
+- **Checks itself off:** a workout or Apple Health session, a run or walk, a book note and a journal note count for the matching task when they're long enough. One note counts for one task. Deleting or changing the note takes it back, unless it was also checked by hand. A late note counts for the day it's dated, the last day included.
+- **The day can end later than midnight,** 2:00 AM to start with.
+- **A photo or video** (up to 10 seconds) checks the photo task. Tapping the task again opens the photos. They're kept in the challenge, not on the Timeline, and can be played one after another.
+- **When every task is done** the sticky note for that day gets its mark: check, cross, star, smile or heart. A newly finished day starts with the last one picked, and older days keep theirs. The note doesn't move. The page can be shared, and can add one card to the Timeline. That card shows the day's mark and count as they are now.
+- **Days:** calendar, sticky notes or hearts, remembered. Above them: days done, days in a row, days to go and the last day.
+- **Missed days** are asked about the next time it's opened, after the latest from other phones is in. They can be marked done. Otherwise it starts over, keeps going or asks, as chosen. Starting over keeps the earlier days and photos.
+- **Tasks can change midway.** Earlier days keep the tasks they had.
+- **The end page** has totals from its own tasks, the photos and the sticky notes. Finished and left challenges are under Your challenges, and their days, photos and vision board can still be opened.
+- **Deleting** one removes its days, photos and vision board for good. Cards already on the Timeline stay.
+- **Settings:** color, Timeline cards, reminder, tasks, when the day ends, missed days, leave.
+
+## Vision board
+
+**Owns:** `Models/VisionBoard.swift`, `Services/{VisionBoardStore,VisionBoardRepository}.swift`, `Features/VisionBoard/*`
+
+One per challenge, made like a story: photos, short videos, words in five looks, stickers, drawing and a background color.
+
+- One finger moves an item, two fingers size and turn it. Undo and redo, front and back, and VoiceOver actions for each. New words go where no other words are, and everything else fades while typing. The eraser takes whole lines.
+- **Layouts** place the photos as a collage, magazine or polaroids.
+- Stickers for the day, today's ring and the dates stay up to date.
+- **Saves as it's made.** When two phones change the same board, the changes are joined item by item.
+- **Save for wallpaper** puts a picture in Photos at the phone's own size. Add to Timeline and Share use the whole board.
+- A board made while setting up a challenge is only kept if the challenge starts.
+
 ## Wide screens
 
 **Owns:** `DesignSystem/Components/WideLayout.swift`
@@ -769,6 +805,7 @@ For an open iPhone Duo, an iPad, or an iPhone on its side. Pages go by the space
 One island per person per year, shared by every goal.
 
 - **Each finished task** adds a flower, waters that goal's tree and adds one piece to what's being built. Each goal has a tree and gets another every 25 tasks. Without a build picked, trees and flowers still grow.
+- **Challenges grow it too.** Each finished task adds a flower and a piece of the build, and each challenge has a blossom tree in its color with flowers to match. Workout tasks bring a mat and weights, water a table with glasses, walks a bench with sneakers, reading a pile of books. What's checked off today decides what the little person does, such as lifting, jogging or reading. No alcohol brings tea and no spend brings fishing.
 - **Builds** come in stages. The first ones take 5 tasks. Building four opens the next stage.
 - **Two kittens** live on every island: one with short black fur, and a slightly smaller long-haired tabby. They explore, wash, stretch, nap, lie in the sun, chase each other, cuddle, climb the roof, rub around the little person's legs, and sleep on their belly when they lie down (reading in the grass, sunbathing, watching the clouds or stars). They sleep more at night and in bad weather, and never go in the sea or start up the roof in the rain. They have no names and nothing to tap. With Reduce Motion they stay still.
 - **The little person** has body, face, hair, clothes and extras, changeable anytime. They water, hammer and do other things that depend on the weather and time of day.

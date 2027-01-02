@@ -62,5 +62,33 @@
     "primary": { "light": "#3F7A7C", "dark": "#6BA6A8" },
     "deep":    { "light": "#285353", "dark": "#92C2C4" },
     "soft":    { "light": "#CEDEDF", "dark": "#1F2F30" }
+  },
+  {
+    "id": "ocean",
+    "name": "Ocean",
+    "primary": { "light": "#1F5673", "dark": "#93C9E3" },
+    "deep":    { "light": "#18455D", "dark": "#B2DAEC" },
+    "soft":    { "light": "#D6E5ED", "dark": "#2D5266" }
+  },
+  {
+    "id": "forest",
+    "name": "Forest",
+    "primary": { "light": "#3F6B4F", "dark": "#A5CF9F" },
+    "deep":    { "light": "#2F5A3C", "dark": "#C0E0BA" },
+    "soft":    { "light": "#D9E5D1", "dark": "#365440" }
+  },
+  {
+    "id": "clay",
+    "name": "Clay",
+    "primary": { "light": "#8A4425", "dark": "#F0AB88" },
+    "deep":    { "light": "#75381D", "dark": "#F5C3AA" },
+    "soft":    { "light": "#F3DCCF", "dark": "#643E2D" }
+  },
+  {
+    "id": "graphite",
+    "name": "Graphite",
+    "primary": { "light": "#5C6068", "dark": "#D3D8DE" },
+    "deep":    { "light": "#33383F", "dark": "#E3E7EA" },
+    "soft":    { "light": "#E1E4E7", "dark": "#444A52" }
   }
 ]

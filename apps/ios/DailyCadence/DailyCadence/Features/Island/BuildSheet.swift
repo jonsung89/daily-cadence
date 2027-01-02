@@ -156,7 +156,7 @@ struct BuildSheet: View {
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
-    private var perWeek: Int { max(1, GoalStore.shared.active.reduce(0) { $0 + $1.target }) }
+    private var perWeek: Int { IslandStore.shared.perWeek }
 
     private func pick(_ item: IslandItem, _ color: String, _ island: Island) {
         picked = item
