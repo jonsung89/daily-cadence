@@ -122,13 +122,13 @@ private struct DayPage: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
-            ChallengeRing(done: done, total: challenge.tasks(on: record.day).count, color: color, size: 124, line: 13, track: color.card) {
+            ChallengeRing(done: done, total: challenge.tasks(on: record.day).count, color: color, size: 92, line: 8, track: color.card) {
                 if record.isComplete(for: challenge) {
-                    Image(systemName: "checkmark").font(.system(size: 38, weight: .bold)).foregroundStyle(color.accent)
+                    Image(systemName: "checkmark").font(.system(size: 26, weight: .bold)).foregroundStyle(color.accent)
                 } else {
                     VStack(spacing: 0) {
-                        Text("\(done)").font(.DS.serif(size: 31, weight: .bold))
-                        Text("of \(challenge.tasks(on: record.day).count)").font(.DS.sans(size: 13)).foregroundStyle(color.secondary)
+                        Text("\(done)").font(.DS.serif(size: 25, weight: .bold))
+                        Text("of \(challenge.tasks(on: record.day).count)").font(.DS.sans(size: 12)).foregroundStyle(color.secondary)
                     }
                     .dynamicTypeSize(...DynamicTypeSize.xLarge)
                 }
@@ -166,7 +166,7 @@ private struct DayPage: View {
                 .font(.system(size: 18))
                 .foregroundStyle(color.accent)
                 .frame(width: 40, height: 40)
-                .background(done ? color.card : color.tint, in: Circle())
+                .background(color.tint, in: Circle())
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(task.dayTitle).font(.DS.sans(size: 16, weight: .semibold))
@@ -186,7 +186,7 @@ private struct DayPage: View {
         .padding(.vertical, 9)
         .padding(.horizontal, 14)
         .frame(minHeight: 60)
-        .background(done ? color.tint : color.card, in: .rect(cornerRadius: 18))
+        .background(color.card, in: .rect(cornerRadius: 18))
         .contentShape(Rectangle())
     }
 }

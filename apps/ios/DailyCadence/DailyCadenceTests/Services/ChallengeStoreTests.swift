@@ -641,6 +641,67 @@ struct ChallengeStoreTests {
         #expect(server.days.count == 1)
     }
 
+    /// Coming back without a connection used to read as "All done" and close the question.
+    @Test func anOpenMissedDayQuestionStaysThroughAFailedFetch() async {
+        var clock = now, item = challenge
+        item.startsOn = today.adding(-1)
+        item.missRule = .ask
+        let store = ChallengeStore(server: server, now: { clock })
+        await store.load(userId: user)
+        store.save(item)
+        await store.retry()
+        await store.refreshIfNeeded()
+        var page = ChallengeDayPresentation()
+        page.previous = ChallengeCheck(store.day(item.id, on: today), for: item)
+        page.review(item.id, day: today, checksMisses: true, in: store)
+        #expect(page.sheet?.id == "missed")
+        server.offline = true
+        clock.addTimeInterval(65)
+        await store.refreshIfNeeded()
+        #expect(store.loadFailed && !store.knowsMissedDays && item.missingTasks(in: store).count == 0)
+        #expect(item.missingTasks(in: store, evenIfUpdating: true).days == [item.startsOn])
+        page.review(item.id, day: today, checksMisses: true, in: store)
+        #expect(page.sheet?.id == "missed")
+        // Swiped away. The same question doesn't come back when the connection does.
+        page.closed()
+        page.review(item.id, day: today, checksMisses: true, in: store)
+        server.offline = false
+        clock.addTimeInterval(65)
+        await store.refreshIfNeeded()
+        #expect(store.knowsMissedDays)
+        page.review(item.id, day: today, checksMisses: true, in: store)
+        #expect(page.sheet == nil)
+    }
+
+    @Test func signingOutKeepsAFileThatCouldNotBeRead() throws {
+        try files.write(Data("broken".utf8), named: "state.plist", userId: user)
+        try files.write(Data("picture".utf8), named: "waiting.jpg", userId: user)
+        let store = phone()
+        #expect(!store.hasUnsent)
+        store.resetForUserChange()
+        #expect(files.contains("waiting.jpg", userId: user) && files.hasSetAside(user))
+        phone().erase(userId: user)
+        #expect(!files.contains("waiting.jpg", userId: user) && !files.hasSetAside(user))
+    }
+
+    /// Storage may have the files even when the answer never came back.
+    @Test func removingAPhotoThatLooksUnsentStillDeletesItsFiles() async throws {
+        let storage = StubStorage(), item = challenge
+        let store = phone(media: storage)
+        store.save(item)
+        await store.retry()
+        server.offline = true
+        try await store.addPhoto(.image(image), challenge: item.id, on: today)
+        let photo = try #require(store.day(item.id, on: today).photos.first)
+        #expect(photo.full == nil)
+        store.removePhoto(photo.id, challenge: item.id, on: today)
+        server.offline = false
+        await store.retry()
+        let start = user.uuidString.lowercased() + "/challenge-" + photo.id.uuidString.lowercased()
+        #expect(Set(storage.deletedPaths).count == 2 && storage.deletedPaths.allSatisfy { $0.hasPrefix(start) })
+        #expect(!store.hasUnsent)
+    }
+
     @Test func unreadableStateIsSetAsideBeforeNewEdits() throws {
         try files.write(Data("broken".utf8), named: "state.plist", userId: user)
         let store = phone()
@@ -810,7 +871,8 @@ struct ChallengeStoreTests {
         stale.removePhoto(waiting.id, challenge: item.id, on: today)
         await stale.retry()
         #expect(server.days[sent.id]?.state.isDone(item.tasks[1].id) == false)
-        #expect(storageForRemoval.deletedPaths.count == 2 && !stale.hasUnsent)
+        let sentPaths = [photo.full, photo.thumbnail].compactMap { $0?.path }
+        #expect(Set(storageForRemoval.deletedPaths).isSuperset(of: sentPaths) && !stale.hasUnsent)
     }
 
     @Test func photoQueueReopensAndRemovalDoesNotUndoAManualCheck() async throws {

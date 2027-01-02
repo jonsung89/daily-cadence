@@ -50,9 +50,6 @@ struct ChallengeSetupScreen: View {
                 editsBoard = false
             }
         }
-        .onDisappear {
-            if isNew && !editsBoard && !didSave { VisionBoardStore.shared.discardDraft(for: challenge.id) }
-        }
         .alert(isNew ? "Can't start challenge" : "Can't save changes", isPresented: Binding(
             get: { saveIssue != nil }, set: { if !$0 { saveIssue = nil } }
         )) {

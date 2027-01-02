@@ -38,16 +38,15 @@ struct StickyNote: View {
             .shadow(color: .black.opacity(0.18), radius: 2, y: 3)
             .overlay(alignment: corner ? .topLeading : .center) {
                 Text(String(number))
-                    .font(.custom("Noteworthy-Light", fixedSize: corner ? fontSize * 0.62 : fontSize).bold())
+                    .font(.custom("Noteworthy-Light", fixedSize: corner ? fontSize * 0.54 : fontSize).bold())
                     .foregroundStyle(ChallengeColor.noteInk)
-                    .padding(.leading, corner ? size * 0.08 : 0)
+                    .padding(.leading, corner ? size * 0.06 : 0)
             }
             .overlay {
                 if let mark {
                     NoteMark(mark: mark, draws: drawsMark)
                         .foregroundStyle(color.noteMark)
-                        .frame(width: size * 0.8, height: size * 0.8)
-                        .offset(y: size * 0.04)
+                        .frame(width: size * (corner ? 0.66 : 0.8), height: size * (corner ? 0.66 : 0.8))
                         .id(mark)
                 }
             }
@@ -69,7 +68,10 @@ private struct NoteMark: View {
     var body: some View {
         GeometryReader { proxy in
             let unit = proxy.size.width / 24
-            path.applying(CGAffineTransform(scaleX: unit, y: unit))
+            let box = path.boundingRect
+            // The shapes don't all fill their 24 by 24 square evenly.
+            path.offsetBy(dx: 12 - box.midX, dy: 12 - box.midY)
+                .applying(CGAffineTransform(scaleX: unit, y: unit))
                 .trim(from: 0, to: drawn || !draws || reduceMotion ? 1 : 0)
                 .stroke(style: StrokeStyle(lineWidth: unit * 2.3, lineCap: .round, lineJoin: .round))
         }

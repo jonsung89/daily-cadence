@@ -100,7 +100,7 @@ final class VisionBoardStore {
 
     func resetForUserChange() {
         flush()
-        if let userId, !hasUnsent { files.erase(userId) }
+        if let userId, !hasUnsent, !files.hasSetAside(userId) { files.erase(userId) }
         session += 1
         scheduled?.cancel()
         sending?.cancel()
@@ -140,6 +140,11 @@ final class VisionBoardStore {
         persist()
         flush()
         schedule()
+    }
+
+    /// Setup was left without starting. One that's still open in the editor goes at the next launch.
+    func discardDrafts() {
+        for id in drafts where !editing.contains(id) { discardDraft(for: id) }
     }
 
     func discardDraft(for id: UUID) {
@@ -527,6 +532,13 @@ nonisolated final class BoardFiles: Sendable {
             try? write(data, name, user)
             remove("boards.json", user)
         }
+    }
+
+    /// A file that couldn't be read may be the only copy of something.
+    func hasSetAside(_ user: UUID) -> Bool {
+        let names = root.map { (try? FileManager.default.contentsOfDirectory(atPath: $0.appending(path: user.uuidString).path)) ?? [] }
+            ?? memory.withLock { Array(($0[user] ?? [:]).keys) }
+        return names.contains { $0.hasPrefix("boards-") }
     }
 
     func erase(_ user: UUID) {

@@ -34,9 +34,9 @@ extension Challenge {
     }
 
     /// A day can gain a missing task without changing the list of missed dates.
-    func missingTasks(in store: ChallengeStore) -> MissedTaskRows {
+    func missingTasks(in store: ChallengeStore, evenIfUpdating: Bool = false) -> MissedTaskRows {
         var rows = MissedTaskRows()
-        guard let current = store.challenge(id), let last = store.missedDay(current) else { return rows }
+        guard let current = store.challenge(id), let last = store.missedDay(current, evenIfUpdating: evenIfUpdating) else { return rows }
         for number in 1...current.number(of: last) {
             let day = current.day(numbered: number)
             guard !current.keptGoing.contains(day) else { continue }

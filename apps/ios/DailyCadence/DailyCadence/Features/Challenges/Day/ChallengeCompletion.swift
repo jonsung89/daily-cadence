@@ -66,7 +66,7 @@ struct ChallengeDayPresentation {
         guard !closing, let before = previous, let current = store.challenge(id) else { return }
         if case .missed = page {
             // Don't reopen a sheet the user swiped away unless something changes.
-            prompted = current.missingTasks(in: store)
+            prompted = current.missingTasks(in: store, evenIfUpdating: true)
         }
         guard page == nil else { return }
         let today = store.today(for: current)
@@ -76,7 +76,7 @@ struct ChallengeDayPresentation {
             page = .finished(day)
             return
         }
-        guard checksMisses else { return }
+        guard checksMisses, store.knowsMissedDays else { return }
         let missed = current.missingTasks(in: store)
         if missed.count == 0 {
             prompted = missed
@@ -120,7 +120,7 @@ struct ChallengeDayActions: ViewModifier {
             .onChange(of: challenge.missRule) { review() }
             .task(id: today) {
                 guard checksMisses else { return }
-                // Ask even when it can't connect. The list updates if more arrives.
+                // Without a connection it asks once the other phones' checks are in.
                 _ = await store.prepareForMissedDays()
                 guard !Task.isCancelled else { return }
                 caughtUp = today

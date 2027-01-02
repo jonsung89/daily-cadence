@@ -68,6 +68,10 @@ struct GoalsScreen: View {
                 ChallengeDestination(route: route)
             }
         }
+        // Going to another tab also hides setup, so only its page leaving drops the board made there.
+        .onChange(of: path) { old, new in
+            if new.count <= old.count { VisionBoardStore.shared.discardDrafts() }
+        }
         .environment(\.challengeNavigator, .init(open: { path.append($0) }, replaceAll: replaceChallengePath))
         .onChange(of: openedGoal, initial: true) { _, id in
             guard let id else { return }

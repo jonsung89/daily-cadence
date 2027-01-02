@@ -186,10 +186,14 @@ final class ChallengeStore {
         return ChallengeProgress(challenge, today: today(for: challenge)) { self.day(challenge.id, on: $0).isComplete(for: challenge) }
     }
 
+    /// Whether the other phones' checks are in, so a day without one was really missed.
+    var knowsMissedDays: Bool { server == nil || (fetchedAt != nil && fetching == nil) }
+
     /// The latest day that's over, wasn't finished, and hasn't been answered yet.
-    func missedDay(_ challenge: Challenge) -> CalendarDay? {
+    /// A question that's already open uses `evenIfUpdating`, so a fetch can't answer it.
+    func missedDay(_ challenge: Challenge, evenIfUpdating: Bool = false) -> CalendarDay? {
         guard let challenge = self.challenge(challenge.id), !saved.incomplete.contains(challenge.id),
-              server == nil || (fetchedAt != nil && fetching == nil) else { return nil }
+              evenIfUpdating || knowsMissedDays else { return nil }
         let today = today(for: challenge)
         guard challenge.status(today: today) == .active else { return nil }
         for number in (1..<challenge.number(of: today)).reversed() {
@@ -286,7 +290,13 @@ final class ChallengeStore {
     }
 
     private func queueRemoval(_ photo: ChallengeDay.Photo, key: Key) {
-        for ref in [photo.full, photo.thumbnail].compactMap({ $0 }) {
+        // An upload can arrive without its answer reaching the phone. The names
+        // are known, and deleting a file that isn't there does nothing.
+        func expected(_ small: Bool) -> MediaRef? {
+            guard let media, let userId else { return nil }
+            return MediaRef(provider: media.providerId, path: userId.uuidString.lowercased() + "/" + photo.filename(small))
+        }
+        for ref in [photo.full ?? expected(false), photo.thumbnail ?? expected(true)].compactMap({ $0 }) {
             // A bad reference in a day must never delete a note's file.
             if let media, ref.provider != media.providerId { continue }
             if ref.provider == SupabaseStorageImpl.id {
@@ -1162,7 +1172,7 @@ final class ChallengeStore {
         uploading = nil
         rollover?.cancel()
         rollover = nil
-        if let userId, !hasUnsent, saved.incomplete.isEmpty { files.erase(userId) }
+        if let userId, !hasUnsent, saved.incomplete.isEmpty, !files.hasSetAside(userId) { files.erase(userId) }
         userId = nil
         saved = Saved()
         challenges = []
@@ -1244,6 +1254,13 @@ final class ChallengeFiles {
             let data = memory[userId]?.removeValue(forKey: "state.plist")
             memory[userId]?[name] = data
         }
+    }
+
+    /// A file that couldn't be read may be the only copy of something.
+    func hasSetAside(_ userId: UUID) -> Bool {
+        let names = folder(userId).map { (try? FileManager.default.contentsOfDirectory(atPath: $0.path)) ?? [] }
+            ?? Array((memory[userId] ?? [:]).keys)
+        return names.contains { $0.hasPrefix("state-") }
     }
 
     func erase(_ userId: UUID) {

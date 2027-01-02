@@ -12,7 +12,7 @@ struct MissedChallengeDays: View {
 
     var body: some View {
         ChallengePage(id: challengeId) { challenge, today in
-            let missing = challenge.missingTasks(in: store)
+            let missing = challenge.missingTasks(in: store, evenIfUpdating: true)
             let remaining = missing.days
             let rows = missing.keeping(opened, for: challenge, today: today)
             ScrollView {
@@ -116,7 +116,7 @@ struct MissedChallengeDays: View {
         .background(color.bottom)
         .alert("Start again at day 1?", isPresented: $confirming) {
             Button("Start again", role: .destructive) {
-                guard let current = store.challenge(challenge.id), store.missedDay(current) != nil else { return }
+                guard let current = store.challenge(challenge.id), store.missedDay(current, evenIfUpdating: true) != nil else { return }
                 store.startOver(challenge.id)
                 dismiss()
             }
