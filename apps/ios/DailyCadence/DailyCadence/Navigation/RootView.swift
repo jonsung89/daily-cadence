@@ -61,7 +61,7 @@ struct RootView: View {
     @State private var openProgress: CGFloat = 0
 
     var body: some View {
-        gatedContent.readsPageMargin()
+        gatedContent.readsPageMargin().modifier(OpeningPlant())
     }
 
     /// Auth + onboarding gate. Three terminal states once `isReady`:
@@ -75,10 +75,8 @@ struct RootView: View {
     private var gatedContent: some View {
         let auth = AuthStore.shared
         if !auth.isReady {
-            ZStack {
-                Color.DS.bg1.ignoresSafeArea()
-                ProgressView().tint(Color.DS.sage)
-            }
+            // `OpeningPlant` is over this.
+            Color.DS.bg1.ignoresSafeArea()
         } else if auth.currentUserId == nil {
             OnboardingScreen()
         } else if !auth.hasFinishedOnboarding,
