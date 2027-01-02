@@ -44,7 +44,7 @@ enum GoalSource: String, Codable, CaseIterable, Identifiable {
 
     func matches(_ note: MockNote) -> Bool {
         switch self {
-        case .any:      true
+        case .any:      !note.isChallengeCard
         case .run:      Self.isExercise(note) && Self.mentions(Self.runWords, in: note)
             && !note.timelineTitle.lowercased().contains("errand")
         case .walk:     Self.isExercise(note) && Self.mentions(Self.walkWords, in: note)

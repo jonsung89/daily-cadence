@@ -25,6 +25,22 @@ struct NoteDetails: Codable, Hashable {
     var health: HealthSummary?
     /// The user took the recorded numbers off. They aren't added again.
     var healthHidden: Bool?
+    /// The day a Timeline card came from.
+    var challenge: ChallengeCard?
+
+    struct ChallengeCard: Codable, Hashable {
+        let challengeId: UUID
+        let name: String
+        let dayNumber: Int
+        let day: CalendarDay
+        var tasksDone: Int
+        var total: Int
+        let color: ChallengeColor
+        var mark: ChallengeDay.Mark
+
+        var title: String { "\(name), day \(dayNumber)" }
+        var summary: String { tasksDone == total ? "All \(total) done" : "\(tasksDone) of \(total) done" }
+    }
 
     enum Mood: Int, Codable, CaseIterable, Identifiable {
         case awful = 1, low, okay, good, great
@@ -103,6 +119,7 @@ struct NoteDetails: Codable, Hashable {
     /// The short line under the title on a card. Leaves out what the title
     /// already says.
     func summary(for type: NoteType, title: String) -> String? {
+        if let challenge { return challenge.summary }
         var parts: [String] = []
         func add(_ text: String?) { if let text, text != title { parts.append(text) } }
         switch type {
@@ -130,4 +147,8 @@ struct NoteDetails: Codable, Hashable {
         if hours == 0 { return "\(rest)m" }
         return rest == 0 ? "\(hours)h" : "\(hours)h \(rest)m"
     }
+}
+
+extension MockNote {
+    var isChallengeCard: Bool { details?.challenge != nil }
 }

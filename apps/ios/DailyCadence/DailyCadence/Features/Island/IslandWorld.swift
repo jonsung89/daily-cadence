@@ -12,6 +12,7 @@ final class IslandWorld {
     let camera = IslandCamera()
     let palette = IslandPalette()
     private(set) var scene = IslandScene()
+    private(set) var keepsakes = IslandKeepsakes()
     /// The little person. Nil on islands drawn as small pictures.
     private(set) var life: IslandLife?
     private(set) var cats: IslandCats?
@@ -174,13 +175,16 @@ final class IslandWorld {
     }
 
     private func change(to next: IslandScene, animated: Bool) async {
-        let wanted = Self.wanted(next)
+        let layout = IslandGarden.layout(next)
+        let wanted = Self.wanted(next, layout: layout)
         let changed = wanted.filter { parts[$0.key]?.value != $0.value }
         let made = await withTaskGroup(of: (Int, Pieces).self) { group in
             for (i, part) in changed.enumerated() { group.addTask(priority: .userInitiated) { (i, part.make()) } }
             return await group.reduce(into: [Int: Pieces]()) { $0[$1.0] = $1.1 }
         }
+        keepsakes = layout.keepsakes
         scene = next
+        life?.consider(next.activities)
         for key in parts.keys where !wanted.contains(where: { $0.key == key }) {
             parts.removeValue(forKey: key)?.root.removeFromParent()
         }
@@ -247,7 +251,7 @@ final class IslandWorld {
 
     // MARK: What's on the island
 
-    private static func wanted(_ scene: IslandScene) -> [Wanted] {
+    private static func wanted(_ scene: IslandScene, layout: IslandGarden.Layout) -> [Wanted] {
         let style = scene.style, y = IslandLand.grass
         var list: [Wanted] = []
         func add(_ key: String, _ value: some Hashable & Sendable, at: Vec3 = .zero, turned: simd_quatf = euler(0, 0, 0), scale: Float = 1, isBig: Bool = false, _ make: @escaping @Sendable () -> Pieces) {
@@ -259,7 +263,10 @@ final class IslandWorld {
             mesh.add(IslandLand.hillMesh(), at: [IslandLand.hill.x, y - 0.02, IslandLand.hill.y])
             return Pieces(solid: mesh)
         }
-        add("scenery", style.seed, isBig: true) { Pieces(solid: IslandLand.scenery(style)) }
+        let garden = layout.keepsakes.places.filter { !$0.onPier }
+        add("scenery", SceneryValue(seed: style.seed, garden: garden), isBig: true) {
+            Pieces(solid: IslandLand.scenery(style, excluding: garden))
+        }
         add("home", style.seed, at: IslandHome.at, turned: IslandHome.turned, scale: IslandHome.scale, isBig: true) {
             let cottage = IslandHome.cottage(style)
             return Pieces(solid: cottage.solid, glow: cottage.glow)
@@ -272,19 +279,24 @@ final class IslandWorld {
         // One tree for each goal, then one more for every 25 tasks.
         func tree(_ key: String, _ tree: IslandTrees.Tree, at: SIMD2<Float>, turn: Float, scale: Float = 1, bed: Float) {
             let lift = IslandLand.rise(at.x, at.y)
-            add(key, tree.grown * 1000 + Float(tree.seed) + (tree.isBig ? 5000 : 0) + Float(abs(tree.fruit.hashValue % 97)) * 10000, at: [at.x, y - 0.02 + lift, at.y], turned: euler(0, turn, 0), scale: tree.scale * scale) {
+            add(key, tree, at: [at.x, y - 0.02 + lift, at.y], turned: euler(0, turn, 0), scale: tree.scale * scale) {
                 let made = IslandTrees.meshes(tree)
                 return Pieces(solid: made.trunk, sway: made.crown, swayAt: made.crownAt)
             }
             if bed > 0 { add("bed-" + key, 0, at: [at.x, y, at.y], isBig: true) { Pieces(solid: IslandTrees.bed(bed)) } }
         }
         let leaves = ["#7fb45c", "#6ea35d", "#8cbf62", "#97c06a", "#79b060"]
-        for (i, plot) in scene.plots.enumerated() where i < IslandGarden.plots.count {
-            let grown = IslandTrees.Tree(grown: IslandTrees.Tree.grown(after: plot.tasks), leaves: leaves[i % 5], fruit: plot.fruit, isBig: i == 0, seed: i * 7 + 11)
-            tree("plot\(i)", grown, at: IslandGarden.plot(i), turn: Float(i) * 1.3 * (i == 0 ? 0 : 1), bed: i == 0 ? 1 : 0.62)
+        for (i, plot) in scene.plots.enumerated() where i < IslandGarden.plots.count || plot.isChallenge {
+            let grown = IslandTrees.Tree(grown: IslandTrees.Tree.grown(after: plot.tasks), leaves: plot.isChallenge ? plot.flower : leaves[i % 5], fruit: plot.fruit, isBig: i == 0, seed: i * 7 + 11)
+            tree("plot\(i)", grown, at: IslandGarden.plot(i), turn: Float(i) * 1.3 * (i == 0 ? 0 : 1), scale: i < IslandGarden.plots.count ? 1 : 0.42, bed: i >= IslandGarden.plots.count ? 0 : i == 0 ? 1 : 0.62)
         }
         if scene.plots.isEmpty { add("bed-plot0", 0, at: [IslandGarden.plot(0).x, y, IslandGarden.plot(0).y], isBig: true) { Pieces(solid: IslandTrees.bed(1)) } }
-        let layout = IslandGarden.layout(scene)
+        if !layout.keepsakes.places.isEmpty {
+            let props = scene.props, places = layout.keepsakes
+            add("keepsakes", KeepsakeValue(props: props, places: places, seed: style.seed), at: [0, y, 0], isBig: true) {
+                places.pieces(props, style: style)
+            }
+        }
         for (i, grove) in layout.trees.enumerated() {
             let fruit = scene.plots.indices.contains(grove.plot) ? scene.plots[grove.plot].fruit : "#e07a45"
             let grown = IslandTrees.Tree(grown: min(1, 0.36 + 0.64 * Float(grove.tasks) / 40), leaves: leaves[(grove.plot + i) % 5], fruit: fruit, isBig: false, seed: i * 5 + 31)
@@ -295,14 +307,14 @@ final class IslandWorld {
         let newest = min(3, layout.flowers.count), settled = Array(layout.flowers.dropLast(newest)), colors = scene.plots.map(\.flower)
         @Sendable nonisolated func color(_ plot: Int) -> String { colors.indices.contains(plot) ? colors[plot] : "#f2c64b" }
         var hash = Hasher()
-        for f in settled { hash.combine(f.x); hash.combine(f.z); hash.combine(color(f.plot)) }
+        for f in settled { hash.combine(f); hash.combine(color(f.plot)) }
         add("flowers", hash.finalize(), isBig: true) {
             var mesh = IslandMesh()
-            for f in settled { mesh.add(IslandTrees.flower(color(f.plot), height: f.tall, turn: f.turn, size: f.size), at: [f.x, y, f.z]) }
+            for f in settled { mesh.add(IslandTrees.flower(f, color(f.plot)), at: [f.x, y, f.z]) }
             return Pieces(solid: mesh)
         }
         for (i, f) in layout.flowers.suffix(newest).enumerated() {
-            add("flower\(settled.count + i)", color(f.plot), at: [f.x, y, f.z]) { Pieces(solid: IslandTrees.flower(color(f.plot), height: f.tall, turn: f.turn, size: f.size)) }
+            add("flower\(settled.count + i)", "\(color(f.plot))-\(f.tall)-\(f.isBud)-\(f.turn)", at: [f.x, y, f.z]) { Pieces(solid: IslandTrees.flower(f, color(f.plot))) }
         }
 
         // Everything that's been built, and what's going up now.
@@ -328,6 +340,15 @@ final class IslandWorld {
             tree("land-tree2", IslandTrees.Tree(grown: 1, leaves: "#86b862", fruit: "#d9553f", isBig: false, seed: 72), at: [-10.0, 2.3], turn: 2, scale: 0.66, bed: 0)
         }
         return list
+    }
+
+    private nonisolated struct SceneryValue: Hashable, Sendable {
+        var seed: Int
+        var garden: [IslandKeepsakes.Place]
+    }
+
+    private nonisolated struct KeepsakeValue: Hashable, Sendable {
+        var props: IslandProps, places: IslandKeepsakes, seed: Int
     }
 
     private nonisolated struct ThingValue: Hashable, Sendable {
@@ -380,6 +401,7 @@ final class IslandWorld {
     /// Changes only the light, weather and season.
     func setSky(_ sky: IslandSky) async {
         scene.sky = sky
+        life?.consider(scene.activities)
         await applySky()
         await life?.dress()
         palette.update()

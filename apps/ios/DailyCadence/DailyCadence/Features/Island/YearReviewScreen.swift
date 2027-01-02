@@ -11,13 +11,14 @@ struct YearReviewScreen: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
+        let review = self.review
+        return NavigationStack {
             ScrollView {
                 if let review {
                     VStack(alignment: .leading, spacing: 16) {
                         counts(review)
                         if review.total > 0 { months(review) }
-                        ForEach(review.lines) { line($0) }
+                        ForEach(review.lines) { line($0, island: review.island) }
                         built(review.island)
                     }
                     .padding(16)
@@ -29,7 +30,7 @@ struct YearReviewScreen: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
             .safeAreaInset(edge: .bottom) {
                 if let next {
-                    NewYearFooter(note: "You can visit this island anytime.") {
+                    NewYearFooter(note: review?.island.challengeMonths.isEmpty == false ? "Ongoing challenges come with you. You can visit this island anytime." : "You can visit this island anytime.") {
                         NavigationLink {
                             NewYearGoals(year: next) { coming in
                                 guard await onSail(coming) else { return false }
@@ -47,7 +48,17 @@ struct YearReviewScreen: View {
 
     private var review: YearReview? {
         guard let island = IslandStore.shared.islands.first(where: { $0.year == year }), let end = CalendarDay("\(year + 1)-01-01") else { return nil }
-        return YearReview(island: island, monthly: GoalStore.shared.monthly(from: island.start, to: end), goals: GoalStore.shared.goals)
+        var reviewed = island
+        let store = ChallengeStore.shared
+        if !island.isFinished, store.ready, !island.challengeMonths.isEmpty {
+            // January checks made before sailing belong to the new year.
+            let goals = GoalStore.shared
+            let known = Set(island.plots.map(\.goalId))
+            reviewed.update(counts: goals.counts(from: island.start, to: end), goals: goals.goals.filter { known.contains($0.id) },
+                            challenges: .init(store, island: island, end: end))
+        }
+        let monthly = GoalStore.shared.monthly(from: reviewed.start, to: end)
+        return reviewed.review(monthly: monthly, goals: GoalStore.shared.goals)
     }
 
     private func counts(_ review: YearReview) -> some View {
@@ -80,19 +91,28 @@ struct YearReviewScreen: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func line(_ line: YearReview.Line) -> some View {
-        HStack(spacing: 12) {
-            GoalIcon(symbol: line.goal?.symbol ?? "leaf", color: line.color)
+    private func line(_ line: YearReview.Line, island: Island) -> some View {
+        let challenge = ChallengeStore.shared.challenges.first { $0.id == line.id }
+        let isChallenge = island.challengeMonths[line.id.uuidString] != nil
+        let title = isChallenge ? challenge?.name ?? "Past challenge" : line.goal?.name ?? "A goal you've moved on from"
+        let one = isChallenge ? "task" : line.goal?.unit.one ?? "day"
+        let many = isChallenge ? "tasks" : line.goal?.unit.many ?? "days"
+        return HStack(spacing: 12) {
+            if isChallenge {
+                Image(systemName: "flag.fill").foregroundStyle(challenge?.color.accent ?? Color.DS.sage)
+            } else {
+                GoalIcon(symbol: line.goal?.symbol ?? "leaf", color: line.color)
+            }
             VStack(alignment: .leading, spacing: 2) {
-                Text(line.goal?.name ?? "A goal you've moved on from")
+                Text(title)
                     .font(.DS.sans(size: 15, weight: .semibold))
                     .foregroundStyle(Color.DS.ink)
-                Text("\(line.total) \(line.total == 1 ? line.goal?.unit.one ?? "day" : line.goal?.unit.many ?? "days")")
+                Text("\(line.total) \(line.total == 1 ? one : many)")
                     .font(.DS.small)
                     .foregroundStyle(Color.DS.fg2)
             }
             Spacer(minLength: 8)
-            MonthBars(months: line.months, color: line.color.main, height: 30).frame(width: 96)
+            MonthBars(months: line.months, color: challenge?.color.accent ?? line.color.main, height: 30).frame(width: 96)
         }
         .padding(14)
         .background(Color.DS.bg2, in: .rect(cornerRadius: 14))
@@ -206,7 +226,7 @@ private struct NewYearGoals: View {
     }
 
     private func note(_ goals: [Goal]) -> String {
-        if hasFailed { return "Couldn't get your latest goal days. Check your connection and try again." }
+        if hasFailed { return "Couldn't get your latest goals and challenges. Check your connection and try again." }
         if goals.isEmpty { return "You can add a goal anytime." }
         let pausing = goals.count { !$0.isPaused && staying.contains($0.id) }
         switch pausing {
@@ -279,5 +299,20 @@ private struct MonthBars: View {
         }
         .frame(height: height + (showsLabels ? 18 : 0), alignment: .bottom)
         .accessibilityHidden(true)
+    }
+}
+
+extension Island {
+    func review(monthly: [UUID: [CalendarDay: Int]], goals: [Goal]) -> YearReview {
+        var monthly = monthly
+        for (key, months) in challengeMonths {
+            guard let id = UUID(uuidString: key) else { continue }
+            for (date, count) in months {
+                if let day = CalendarDay(date), (1...12).contains(day.month), day.year <= year {
+                    monthly[id, default: [:]][day] = count
+                }
+            }
+        }
+        return YearReview(island: self, monthly: monthly, goals: goals)
     }
 }

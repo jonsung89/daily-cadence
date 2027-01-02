@@ -206,8 +206,11 @@ final class TimelineStore {
         guard let userId = currentUserId() else { return }
         Task { await ExerciseStore.shared.sendUnsent() }
         Task { await noteTypes.retry() }
+        Task { await VisionBoardStore.shared.retry() }
         Task {
+            async let challenges: Void = ChallengeStore.shared.refreshIfNeeded()
             await GoalStore.shared.retry()
+            await challenges
             await IslandStore.shared.retry()
         }
         if loadFailed {
@@ -466,6 +469,7 @@ final class TimelineStore {
             $0.needsInsert = true
         }
         GoalStore.shared.noteSaved(note, choices: goals)
+        ChallengeStore.shared.noteSaved(note)
         ProgressStore.shared.noteChanged(on: [note.occurredAt])
         announceIfElsewhere(note)
     }
@@ -503,6 +507,7 @@ final class TimelineStore {
             if losesPosition { change.status.position = .clear }
         }
         GoalStore.shared.noteSaved(updated, replacing: previous, choices: goals)
+        ChallengeStore.shared.noteSaved(updated, replacing: previous)
         ProgressStore.shared.noteChanged(on: [previous?.occurredAt, updated.occurredAt])
         if previous.flatMap(day(of:)) != day(of: updated) { announceIfElsewhere(updated) }
     }
@@ -615,6 +620,7 @@ final class TimelineStore {
         }
         Task { await LocalReminderScheduler.shared.cancel(noteId: noteId) }
         GoalStore.shared.noteRemoved(removed)
+        ChallengeStore.shared.noteRemoved(removed)
         ProgressStore.shared.noteChanged(on: [removed.occurredAt])
         notice = .deleted(removed)
     }
@@ -627,11 +633,12 @@ final class TimelineStore {
         PinStore.shared.forget(card.id)
         record(card.id) { $0.status.merge(.deleted(true)) }
         GoalStore.shared.noteRemoved(card)
+        ChallengeStore.shared.noteRemoved(card)
         ProgressStore.shared.noteChanged(on: [card.occurredAt])
     }
 
     /// Brings a deleted note back, from the undo toast or Recently Deleted.
-    func restore(_ note: MockNote) {
+    func restore(_ note: MockNote, keepingServerCopy: Bool = false) {
         notice = nil
         var note = noteTypes.current(note)
         // The day's order was reset while this one was away.
@@ -644,11 +651,12 @@ final class TimelineStore {
             // restore. `insert` updates the row when there is one.
             change.note = note
             change.needsInsert = true
-            change.insertOnlyIfMissing = false
+            change.insertOnlyIfMissing = keepingServerCopy
             change.status.merge(.deleted(false))
             change.status.merge(.positioned(note.position))
         }
         GoalStore.shared.noteSaved(note)
+        ChallengeStore.shared.noteSaved(note)
         ProgressStore.shared.noteChanged(on: [note.occurredAt])
         announceIfElsewhere(note)
     }
@@ -726,7 +734,10 @@ final class TimelineStore {
     func markCompleted(noteId: UUID) {
         guard let original = findLoadedNote(by: noteId) else { return }
         changeStatus(noteId, .completed())
-        if let done = findLoadedNote(by: noteId) { GoalStore.shared.noteSaved(done) }
+        if let done = findLoadedNote(by: noteId) {
+            GoalStore.shared.noteSaved(done)
+            ChallengeStore.shared.noteSaved(done)
+        }
         Task { await LocalReminderScheduler.shared.cancel(noteId: noteId) }
 
         // `nextOccurrence` always gives the same id for the same note, so
@@ -751,7 +762,10 @@ final class TimelineStore {
     /// Marks a reminder as "didn't happen". It won't fire.
     func markCancelled(noteId: UUID) {
         changeStatus(noteId, .cancelled())
-        if let cancelled = findLoadedNote(by: noteId) { GoalStore.shared.noteRemoved(cancelled) }
+        if let cancelled = findLoadedNote(by: noteId) {
+            GoalStore.shared.noteRemoved(cancelled)
+            ChallengeStore.shared.noteRemoved(cancelled)
+        }
         Task { await LocalReminderScheduler.shared.cancel(noteId: noteId) }
     }
 
@@ -763,8 +777,13 @@ final class TimelineStore {
         guard let before, let note = findLoadedNote(by: noteId) else { return }
         // Done early and undone: it hasn't happened after all. Cancelled and
         // put back: it counts again if its time has passed.
-        if let at = note.occurredAt, at > .now { GoalStore.shared.noteRemoved(note) }
-        else if before.cancelledAt != nil { GoalStore.shared.noteSaved(note) }
+        if let at = note.occurredAt, at > .now {
+            GoalStore.shared.noteRemoved(note)
+            ChallengeStore.shared.noteRemoved(note)
+        } else if before.cancelledAt != nil {
+            GoalStore.shared.noteSaved(note)
+            ChallengeStore.shared.noteSaved(note)
+        }
     }
 
     private func changeStatus(_ noteId: UUID, _ status: NoteStatusChange) {

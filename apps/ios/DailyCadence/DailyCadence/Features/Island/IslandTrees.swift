@@ -12,7 +12,7 @@ nonisolated enum IslandTrees {
     static let round: [Clump] = [[0, 0.5, 0, 0.72], [-0.5, 0.25, 0.2, 0.5], [0.52, 0.28, 0.15, 0.5], [0.05, 0.95, 0, 0.52]]
 
     /// One goal's tree at a point in its life.
-    struct Tree: Equatable {
+    struct Tree: Hashable {
         /// 0 for bare soil to 1 for fully grown.
         var grown: Float
         var leaves: String
@@ -87,6 +87,28 @@ nonisolated enum IslandTrees {
         for (x, y, z, r) in [(0, 0.28, 0, 0.42), (0.36, 0.2, 0.08, 0.3), (-0.36, 0.2, 0.05, 0.3)] as [(Float, Float, Float, Float)] {
             mesh.add(clump(r, leaves: 110, "#6f9f58", .bush, &random), at: [x, y, z])
         }
+        return mesh
+    }
+
+    /// The small flowers in a full garden are drawn in the same mesh.
+    static func flower(_ f: IslandGarden.Flower, _ hex: String) -> IslandMesh {
+        guard f.isBud else { return flower(hex, height: f.tall, turn: f.turn, size: f.size) }
+        var mesh = IslandMesh()
+        let green = IslandPaint("#6d9e54"), petal = IslandPaint(hex, snow: 0.35)
+        let center = Vec3(0, f.tall, 0), r = f.size
+        for i in 0..<5 {
+            let angle = f.turn + Float(i) * 1.2566
+            let outward = Vec3(cos(angle), 0, sin(angle)), side = Vec3(-outward.z, 0, outward.x)
+            let middle = center + outward * (r * 0.66), edge = side * (r * 0.41)
+            mesh.polygon([center, middle + edge, center + outward * r + [0, r * 0.18, 0], middle - edge], petal)
+            if i < 3 {
+                let a = Float(i) * 2.0944, b = a + 2.0944
+                let left = Vec3(cos(a), 0, sin(a)) * (r * 0.14), right = Vec3(cos(b), 0, sin(b)) * (r * 0.14)
+                mesh.polygon([left, center + left, center + right, right], green)
+            }
+        }
+        let d = r * 0.33, top = center + Vec3(0, 0.003, 0)
+        mesh.polygon([top + [-d, 0, 0], top + [0, 0, d], top + [d, 0, 0], top + [0, 0, -d]], IslandPaint("#f3c65f"))
         return mesh
     }
 

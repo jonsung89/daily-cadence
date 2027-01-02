@@ -15,6 +15,7 @@ Log your workouts, meals, sleep, mood, and activities throughout your day on a c
 - Customizable note types with colors, icons, and themes
 - Progress charts and calendar views
 - Goals with optional plans, and an island that grows as you keep them
+- Challenges like 75 Hard, with daily tasks, photos and a vision board
 
 ## Tech Stack
 

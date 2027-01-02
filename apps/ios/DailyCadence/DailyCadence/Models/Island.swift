@@ -1,7 +1,7 @@
 import Foundation
 
 /// One year's island, as it's saved. It only holds what can't be worked out:
-/// trees and flowers follow from the days goals were done.
+/// trees and flowers follow from goal days and challenge tasks.
 struct Island: Codable, Hashable, Identifiable {
     /// The year it's for. One begun in December is for the next year.
     let year: Int
@@ -16,6 +16,16 @@ struct Island: Codable, Hashable, Identifiable {
     var built: [Built] = []
     var build: Build?
     var plots: [Plot] = []
+    /// Keyed separately so an unfamiliar value can never spoil the plots.
+    var challengeMonths: [String: [String: Int]] = [:]
+    var props = IslandProps()
+    /// Earned in January while the old island is still open.
+    var nextProps: IslandProps?
+    var visibleProps: IslandProps {
+        var shown = props
+        if let nextProps { shown.include(nextProps) }
+        return shown
+    }
     /// Which plot each finished task belongs to, oldest first.
     var order: [Int] = []
     /// Finished tasks that have already been watered on screen.
@@ -38,7 +48,8 @@ struct Island: Codable, Hashable, Identifiable {
         var from: Int
     }
 
-    /// A goal's place: one tree, and flowers around it.
+    /// A goal or challenge keeps one tree. The original key also holds
+    /// challenge IDs so older phones preserve them like a deleted goal.
     struct Plot: Codable, Hashable {
         var goalId: UUID
         var flower: String
@@ -52,7 +63,7 @@ struct Island: Codable, Hashable, Identifiable {
 
     // MARK: Reading older or newer versions
 
-    private enum CodingKeys: String, CodingKey { case year, start, name, seed, look, hasLook, built, build, plots, order, seen, isFinished }
+    private enum CodingKeys: String, CodingKey { case year, start, name, seed, look, hasLook, built, build, plots, order, seen, isFinished, challengeMonths, props, nextProps }
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
@@ -66,9 +77,13 @@ struct Island: Codable, Hashable, Identifiable {
         built = ((try? box.decode([Maybe<Built>].self, forKey: .built)) ?? []).compactMap(\.value)
         build = try? box.decodeIfPresent(Build.self, forKey: .build)
         plots = (try? box.decode([Plot].self, forKey: .plots)) ?? []
+        props = (try? box.decode(IslandProps.self, forKey: .props)) ?? IslandProps()
+        nextProps = try? box.decodeIfPresent(IslandProps.self, forKey: .nextProps)
+        challengeMonths = (try? box.decode([String: [String: Int]].self, forKey: .challengeMonths)) ?? [:]
         order = ((try? box.decode([Int].self, forKey: .order)) ?? []).filter { plots.indices.contains($0) }
-        for i in plots.indices { plots[i].tasks = order.count { $0 == i } }
-        seen = min((try? box.decode(Int.self, forKey: .seen)) ?? 0, order.count)
+        for i in plots.indices { plots[i].tasks = 0 }
+        for i in order { plots[i].tasks += 1 }
+        seen = max(0, min((try? box.decode(Int.self, forKey: .seen)) ?? 0, order.count))
         isFinished = (try? box.decode(Bool.self, forKey: .isFinished)) ?? false
     }
 
@@ -88,7 +103,11 @@ struct Island: Codable, Hashable, Identifiable {
     var builtItems: Set<IslandItem> { Set(built.map(\.item)) }
 
     /// How many tasks an item would take now, at this many days a week.
-    func needed(_ item: IslandItem, perWeek: Int) -> Int { item.tasks(perWeek: perWeek, isFirst: built.isEmpty) }
+    func needed(_ item: IslandItem, perWeek: Int) -> Int {
+        let usual = item.tasks(perWeek: perWeek, isFirst: built.isEmpty)
+        // Keep the first quick build, but give it more than one day's checks.
+        return challengeMonths.isEmpty ? usual : max(usual, (perWeek + 6) / 7 + 1)
+    }
 
     /// Starts building something. Changing what's being built keeps the
     /// tasks already done on it.
@@ -115,7 +134,7 @@ struct Island: Codable, Hashable, Identifiable {
     ///   - goals: The goals there are, oldest first. One that was deleted
     ///     keeps its tree and flowers, and gets them if it was done.
     ///   - earlier: Last year's plots, for how a deleted goal looked.
-    mutating func update(counts: [UUID: Int], goals: [Goal], earlier: [Plot] = []) {
+    mutating func update(counts: [UUID: Int], goals: [Goal], earlier: [Plot] = [], challenges: ChallengeGrowth = .init()) {
         guard !isFinished else { return }
         func add(_ goalId: UUID, _ usual: (String, String)) {
             guard !plots.contains(where: { $0.goalId == goalId }) else { return }
@@ -128,20 +147,41 @@ struct Island: Codable, Hashable, Identifiable {
         // The same order on every iPhone.
         let gone = counts.filter { $0.value > 0 && !known.contains($0.key) }.keys.sorted { $0.uuidString < $1.uuidString }
         for goalId in gone { add(goalId, earlier.first { $0.goalId == goalId }.map { ($0.flower, $0.fruit) } ?? usual) }
-        for i in plots.indices {
-            let count = counts[plots[i].goalId] ?? 0
-            while plots[i].tasks < count {
-                plots[i].tasks += 1
-                order.append(i)
-            }
-            // A deleted goal nothing is known about keeps what it has.
-            guard known.contains(plots[i].goalId) || counts[plots[i].goalId] != nil else { continue }
-            while plots[i].tasks > count, let last = order.lastIndex(of: i) {
-                plots[i].tasks -= 1
-                order.remove(at: last)
-            }
+        var counts = counts
+        props.include(challenges.props)
+        if challenges.nextProps != IslandProps() {
+            var next = nextProps ?? IslandProps()
+            next.include(challenges.nextProps)
+            nextProps = next
         }
-        seen = min(seen, order.count)
+        for row in challenges.rows {
+            let id = row.challenge.id, colors = Self.colors(for: row.challenge.color)
+            if let i = plots.firstIndex(where: { $0.goalId == id }) {
+                (plots[i].flower, plots[i].fruit) = colors
+            } else {
+                plots.append(Plot(goalId: id, flower: colors.flower, fruit: colors.fruit))
+            }
+            challengeMonths[id.uuidString] = row.months
+            counts[id] = row.count
+        }
+        // Remove the last checks of each plot in one pass. A check taken
+        // back before the unseen ones mustn't mark one of those as watered.
+        let kept = plots.map { plot in counts[plot.goalId] ?? (known.contains(plot.goalId) ? 0 : plot.tasks) }
+        if plots.indices.contains(where: { plots[$0].tasks > kept[$0] }) {
+            var left = kept, watered = 0, position = 0
+            order.removeAll { i in
+                defer { position += 1 }
+                guard left[i] > 0 else { return true }
+                left[i] -= 1
+                if position < seen { watered += 1 }
+                return false
+            }
+            seen = watered
+        }
+        for i in plots.indices {
+            if kept[i] > plots[i].tasks { order.append(contentsOf: repeatElement(i, count: kept[i] - plots[i].tasks)) }
+            plots[i].tasks = kept[i]
+        }
         if let build, tasks - build.from >= build.needed {
             built.append(Built(item: build.item, tint: build.tint))
             self.build = nil
@@ -151,6 +191,7 @@ struct Island: Codable, Hashable, Identifiable {
     /// Takes back the spot of a goal that wasn't done here.
     mutating func removeEmptyPlot(of goalId: UUID) {
         guard !isFinished, let index = plots.firstIndex(where: { $0.goalId == goalId && $0.tasks == 0 }) else { return }
+        challengeMonths.removeValue(forKey: goalId.uuidString)
         plots.remove(at: index)
         order = order.map { $0 > index ? $0 - 1 : $0 }
     }
@@ -166,10 +207,61 @@ struct Island: Codable, Hashable, Identifiable {
         if !hasLook, other.hasLook { (result.look, result.hasLook, result.name) = (other.look, true, other.name) }
         // A finished year has its final count. A copy that wasn't finished may
         // still have tasks that belong to the next one.
-        let takesOther = isFinished == other.isFinished ? other.order.count > order.count : other.isFinished
+        // A new phone may have many checks before it sees the original garden.
+        // In that case keep the old goal beds first, even on the smaller copy.
+        let takesOther: Bool
+        if isFinished != other.isFinished {
+            takesOther = other.isFinished
+        } else if !isFinished, plots.first?.goalId != other.plots.first?.goalId,
+                  !plots.isEmpty, !other.plots.isEmpty, challengeMonths.isEmpty != other.challengeMonths.isEmpty {
+            takesOther = other.challengeMonths.isEmpty
+        } else {
+            takesOther = other.order.count > order.count
+        }
         if takesOther { (result.plots, result.order) = (other.plots, other.order) }
-        result.seen = min(max(seen, other.seen), result.order.count)
+        result.props.include(other.props)
+        let primary = takesOther ? other : self, secondary = takesOther ? self : other
+        result.challengeMonths = primary.challengeMonths
+        for plot in result.plots {
+            let key = plot.goalId.uuidString
+            if result.challengeMonths[key] == nil { result.challengeMonths[key] = secondary.challengeMonths[key] }
+        }
+        // One phone may have more goal days, the other more challenge
+        // checks. Append only the missing occurrences, in their saved order.
+        // The stores reconcile unchecks once their days are available.
+        if !primary.isFinished {
+            let mixed = !primary.challengeMonths.isEmpty || !secondary.challengeMonths.isEmpty
+            var additions: [Int: Int] = [:], skip: [Int: Int] = [:]
+            for (i, plot) in secondary.plots.enumerated() {
+                if let j = result.plots.firstIndex(where: { $0.goalId == plot.goalId }) {
+                    guard mixed, plot.tasks > result.plots[j].tasks else { continue }
+                    additions[i] = j
+                    skip[i] = result.plots[j].tasks
+                    result.plots[j] = plot
+                } else {
+                    additions[i] = result.plots.count
+                    result.plots.append(plot)
+                }
+                let key = plot.goalId.uuidString
+                if let months = secondary.challengeMonths[key] { result.challengeMonths[key] = months }
+            }
+            if !additions.isEmpty {
+                for i in secondary.order {
+                    guard let index = additions[i] else { continue }
+                    if skip[i, default: 0] > 0 { skip[i, default: 0] -= 1 }
+                    else { result.order.append(index) }
+                }
+            }
+        }
+        result.seen = min(max(seen, other.seen), primary.order.count)
         result.isFinished = isFinished || other.isFinished
+        if result.isFinished {
+            result.nextProps = nil
+        } else if let next = other.nextProps {
+            var earned = nextProps ?? IslandProps()
+            earned.include(next)
+            result.nextProps = earned
+        }
         return result
     }
 
@@ -185,7 +277,10 @@ struct Island: Codable, Hashable, Identifiable {
     var scene: IslandScene {
         var scene = IslandScene()
         scene.style = IslandStyle(seed: seed)
-        scene.plots = plots.map { .init(tasks: $0.tasks, flower: $0.flower, fruit: $0.fruit) }
+        scene.props = visibleProps
+        scene.plots = plots.map {
+            .init(tasks: $0.tasks, flower: $0.flower, fruit: $0.fruit, isChallenge: challengeMonths[$0.goalId.uuidString] != nil)
+        }
         scene.order = order
         scene.built = built.map { .init(item: $0.item, tint: $0.tint) }
         scene.build = build.map { .init(item: $0.item, tint: $0.tint, done: progress, needed: $0.needed) }
@@ -197,14 +292,16 @@ struct Island: Codable, Hashable, Identifiable {
     var sceneBeforeNew: IslandScene {
         var scene = scene
         scene.order = Array(order.prefix(seen))
-        for i in scene.plots.indices { scene.plots[i].tasks = scene.order.count { $0 == i } }
+        for i in scene.plots.indices { scene.plots[i].tasks = 0 }
+        for i in scene.order { scene.plots[i].tasks += 1 }
         scene.build?.done = max(0, progress - (tasks - seen))
         return scene
     }
 
-    /// Goals whose trees haven't had their water yet, by plot.
+    /// Trees that haven't had their water yet, by plot.
     var thirsty: [Int] {
-        order.suffix(tasks - seen).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+        var visited: Set<Int> = []
+        return order.dropFirst(seen).filter { visited.insert($0).inserted }
     }
 
     var treeCount: Int { plots.count { $0.tasks > 0 } + min(IslandGarden.grove.count, plots.reduce(0) { $0 + $1.tasks / IslandGarden.tasksPerTree }) }

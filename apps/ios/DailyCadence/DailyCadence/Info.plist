@@ -342,6 +342,8 @@
 	<string>DailyCadence does not write to your health data. This permission is only exercised by development builds to seed sample data in the iOS Simulator.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>DailyCadence records audio with video captures so the clip plays back with sound.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>DailyCadence saves the pictures you make to your photo library.</string>
 	<key>SupabaseAnonKey</key>
 	<string>$(SUPABASE_ANON_KEY)</string>
 	<key>SupabaseURL</key>

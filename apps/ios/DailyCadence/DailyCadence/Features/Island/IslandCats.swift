@@ -145,6 +145,7 @@ final class IslandCats {
             // As far as the beach, if they're going for a swim.
             var end = (life.goal ?? life.at) + [0.4, 0.25]
             if !Self.isDry(end) { end = IslandLife.named("sand") }
+            if !world.keepsakes.roomForCat(end) { end = IslandLife.named(end.x > 4.35 ? "bank" : "mid") }
             begin(i, next, [Step(moves: walk(cat.ground, to: end), speed: 0.85, pose: .sit, seconds: 3, isHappy: true)])
         case .belly: nap(i, on: life)
         case .roof: climb(i)
@@ -286,7 +287,10 @@ final class IslandCats {
 
     private func walk(_ from: SIMD2<Float>, to place: String, spread: Float = 0) -> [IslandCat.Move] {
         var way = IslandLife.way(from: from, to: place)
-        if spread > 0, let last = way.popLast() { way.append(last + [.random(in: -spread...spread), .random(in: -spread...spread) * 0.7]) }
+        if spread > 0, let last = way.popLast() {
+            let end = last + SIMD2<Float>(.random(in: -spread...spread), .random(in: -spread...spread) * 0.7)
+            way.append(world.keepsakes.roomForCat(end) ? end : last)
+        }
         return way.map { .walk($0) }
     }
 

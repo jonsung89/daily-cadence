@@ -258,6 +258,8 @@ final class AuthStore {
                 NoteTypeStore.shared.erase(userId: userId)
                 GoalStore.shared.erase(userId: userId)
                 IslandStore.shared.erase(userId: userId)
+                ChallengeStore.shared.erase(userId: userId)
+                VisionBoardStore.shared.erase(userId: userId)
                 ProgressStore.shared.erase(userId: userId)
                 BookCovers.shared.erase()
             }
@@ -385,6 +387,9 @@ final class AuthStore {
         NoteTypeStore.shared.resetForUserChange()
         GoalStore.shared.resetForUserChange()
         IslandStore.shared.resetForUserChange()
+        ChallengeStore.shared.resetForUserChange()
+        VisionBoardStore.shared.resetForUserChange()
+        NotificationRouter.shared.pendingChallengeId = nil
         IslandStage.shared.forget()
         ProgressStore.shared.resetForUserChange()
         MonthSummaryStore.shared.resetForUserChange()
@@ -399,6 +404,7 @@ final class AuthStore {
         NoteDraftStore.shared.clear()
         ProfileImageCache.shared.invalidate()
         Task {
+            await ChallengeReminderScheduler.shared.cancelAll()
             await LocalReminderScheduler.shared.cancelAll()
             await GoalReminderScheduler.shared.cancelAll()
         }

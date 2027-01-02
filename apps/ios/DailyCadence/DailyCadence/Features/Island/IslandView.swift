@@ -177,9 +177,9 @@ extension IslandWorld {
             if distance < radius, distance / radius < best?.1 ?? .infinity { best = (what, distance / radius) }
         }
         if let life { consider(.person, life.place + [0, 0.5, 0], reach: 0.35) }
-        for (i, plot) in scene.plots.enumerated() where i < IslandGarden.plots.count {
+        for (i, plot) in scene.plots.enumerated() where i < IslandGarden.plots.count || plot.isChallenge {
             let at = IslandGarden.plot(i), top = IslandTrees.Tree(grown: IslandTrees.Tree.grown(after: plot.tasks), leaves: "", fruit: "", isBig: i == 0, seed: 0).top
-            consider(.tree(i), [at.x, IslandLand.grass + top * 0.6, at.y], reach: max(0.4, top * 0.36))
+            consider(.tree(i), [at.x, IslandLand.grass + IslandLand.rise(at.x, at.y) + top * (i < IslandGarden.plots.count ? 0.6 : 0.25), at.y], reach: max(0.4, top * 0.36))
         }
         let hasLand = scene.shows(.land)
         for item in scene.built.map(\.item) where item != .land && item != .fence && item != .lights {
