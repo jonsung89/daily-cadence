@@ -376,8 +376,10 @@ struct IslandStoreTests {
         goals.save(run)
         store.refresh()
         store.pick(.bench, tint: "")
-        for day in 0..<5 {
-            goals.checkOff(run.id, on: CalendarDay.today.monthStart.adding(day))
+        // All today, because days ahead can't be checked off.
+        for goal in [run] + (1..<5).map({ goal("Goal \($0)") }) {
+            goals.save(goal)
+            goals.checkOff(goal.id, on: .today)
             store.refresh()
         }
         #expect(store.justBuilt == .bench)

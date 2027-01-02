@@ -916,7 +916,7 @@ Full-screen viewer presented as a `RootView` overlay (so the underlying timeline
 - **Signed in as** row — shows the user's email. Falls back to `Guest · {short-id}` for any leftover anonymous Keychain sessions; falls back to `—` / `Loading…` while `AuthStore` settles.
 - **Error** row — surfaces the latest `AuthStore.lastError` or sign-out error (workout-color text, monospaced small).
 - **Sign Out** button — destructive role. Calls `AuthStore.signOut()` → emits `.signedOut` → RootView swaps to `OnboardingScreen`. Disabled while in flight or when no user.
-- **Delete account** — opens a screen that asks for the account's email before deleting everything. Notes waiting to be sent are erased from the device too.
+- **Delete account** — opens a screen that asks for the account's email before deleting everything. Notes waiting to be sent are erased from the device too. An account with an Apple sign-in asks the person to confirm with Apple, and the link with their Apple Account is ended. If that fails or they close Apple's sheet, nothing is deleted and they can try again, delete anyway (with the steps to disconnect it in the Settings app), or cancel. If a photo or file can't be deleted, the account stays and they can try again.
 - Connecting a second sign-in provider has no UI yet — see PROGRESS.md "Critical path → App Store."
 
 ### About

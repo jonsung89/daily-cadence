@@ -25,6 +25,28 @@ The live project was set up by hand and has no migration history, so there `db p
 
 For ad-hoc / dashboard application: open the SQL editor in the Supabase dashboard and paste the file contents in order. Migrations are idempotent (`if not exists`, `do $$ begin … exception when duplicate_object then null; end $$;`, `drop policy if exists`) so re-running is safe.
 
+## Functions
+
+`functions/delete-account` deletes the caller's account, notes and files, and ends the link with their Apple Account. `index.ts` connects it to Supabase, `handler.ts` has the steps.
+
+It needs four secrets for the Apple part. Without them, an account with an Apple sign-in can only be deleted with "Delete anyway".
+
+| Secret | What it is |
+|---|---|
+| `APPLE_TEAM_ID` | The developer team's id |
+| `APPLE_CLIENT_ID` | The app's bundle id, `com.jonsung.DailyCadence` |
+| `APPLE_KEY_ID` | The id of a key with Sign in with Apple turned on |
+| `APPLE_PRIVATE_KEY` | The text of that key's `.p8` file. Never commit it |
+
+Tests need Node and TypeScript. From `functions/delete-account`:
+
+```sh
+mkdir -p /tmp/built && echo '{"type":"module"}' > /tmp/built/package.json
+tsc --strict --target es2022 --module esnext --moduleResolution bundler --lib es2022,dom,dom.iterable \
+  --allowImportingTsExtensions --rewriteRelativeImportExtensions --outDir /tmp/built handler.ts
+BUILT=/tmp/built node --test handler.test.mjs
+```
+
 ## Schema decisions
 
 See `docs/PROGRESS.md` Phase F section for the full design discussion. Summary:
